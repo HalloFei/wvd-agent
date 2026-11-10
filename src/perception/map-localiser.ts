@@ -23,6 +23,7 @@
  */
 import type { RgbaImage } from '../contracts.ts';
 import { MAP_STRIP, MAP_ZOOM, zoomFactor } from './worldmap-atlas.ts';
+import { WORLD_MAP_ATLAS_FULL_IMAGE } from './worldmap-atlas-full.ts';
 import { WORLD_MAP_ATLAS_IMAGE } from './worldmap-atlas-image.ts';
 
 /** The stored atlas, as the generated module writes it. */
@@ -133,6 +134,24 @@ export function createAtlas(image: AtlasImageData): LocaliserAtlas {
 }
 
 let cached: LocaliserAtlas | null = null;
+
+let cachedFull: LocaliserAtlas | null = null;
+
+/**
+ * The **hand-made full atlas** (2026-11-11, `testdata/worldmap/2026-11-11-level2-hand/world-map.jpg`),
+ * built on first use and kept for the session. It is the same pixel scale as the committed stitch
+ * (a live level-2 frame registers at factor ~1.5, score 0.70) but covers the whole world instead of
+ * the partial stitch, so it is the better atlas where it is used: `WVD_ATLAS=full`.
+ */
+export function worldMapAtlasFull(): LocaliserAtlas {
+  if (cachedFull === null) {
+    cachedFull = createAtlas({
+      ...WORLD_MAP_ATLAS_FULL_IMAGE,
+      gray: Uint8Array.from(Buffer.from(WORLD_MAP_ATLAS_FULL_IMAGE.gray, 'base64')),
+    });
+  }
+  return cachedFull;
+}
 
 /** The committed atlas, built on first use and kept for the session. */
 export function worldMapAtlas(): LocaliserAtlas {

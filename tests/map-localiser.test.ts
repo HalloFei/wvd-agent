@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import jpeg from 'jpeg-js';
 import { describe, expect, it } from 'vitest';
-import { createAtlas, localiseView, worldMapAtlas } from '../src/perception/map-localiser.ts';
+import { createAtlas, localiseView, worldMapAtlas, worldMapAtlasFull } from '../src/perception/map-localiser.ts';
 import { LABEL_ANCHORS, MAP_STRIP, WORLD_MAP_SITES, ZOOM_LADDER, zoomFactor } from '../src/perception/worldmap-atlas.ts';
 import { findTemplate } from '../src/perception/match.ts';
 
@@ -93,6 +93,18 @@ describe('localiseView', () => {
     expect(Math.abs(three!.origin.y - 54)).toBeLessThanOrEqual(12);
     expect(three!.score).toBeGreaterThan(0.7);
   });
+
+  it('reads the live level-2 frame with the hand-made full atlas', () => {
+    // Operator's atlas (2026-11-11): the same pixel scale as the stitch - factor 1.5, where the frame
+    // registered at 0.699 - and a bigger, complete map instead of the partial stitch.
+    const pose = localiseView(frame('level-in-2.jpg'), worldMapAtlasFull(), {
+      factor: 1.5,
+      refineScale: false,
+      minScore: -1,
+    });
+    expect(pose).not.toBeNull();
+    expect(pose!.score).toBeGreaterThan(0.6);
+  }, 120_000);
 
   it('agrees with the banner locator on a zoomed frame', () => {
     // The banners are fixed-size screen art, so the pose from two of them is independent evidence:

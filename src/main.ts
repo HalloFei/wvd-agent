@@ -45,6 +45,7 @@ import { ChestPerceiver } from './perception/chest.ts';
 import { ocrReader } from './perception/readers/index.ts';
 import { activePartyMember } from './perception/party.ts';
 import { CompositePerceiver } from './perception/composite.ts';
+import { worldMapAtlasFull } from './perception/map-localiser.ts';
 import { ACTING_CONFIDENCE_FLOOR, screenRecognisers } from './perception/reader-set.ts';
 import { TRAVEL_IDS } from './perception/locations.ts';
 import { MapPerceiver, tileOnScreen } from './perception/map.ts';
@@ -410,6 +411,9 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
           // The pose source for the atlas travel: the banners (default) or the registration localiser
           // (perception/map-localiser.ts). WVD_LOCALISER=registration switches it.
           localiser: process.env.WVD_LOCALISER === 'registration' ? 'registration' : 'anchor',
+          // The atlas the registration reads: the committed stitch, or the operator's hand-made full
+          // atlas (2026-11-11) with WVD_ATLAS=full.
+          localiserAtlas: process.env.WVD_ATLAS === 'full' ? worldMapAtlasFull() : undefined,
           focus: () => focusGame(connect()),
           // The senses path is **withheld until it can see the icons** (2026-11-09 01:26: two live runs,
           // cropped or uncropped art, found no target and no landmark at level 0, while the atlas

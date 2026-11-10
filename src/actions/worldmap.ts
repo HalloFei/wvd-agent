@@ -56,6 +56,11 @@ export interface WorldMapEnv {
    */
   readonly atlas?: boolean;
   /**
+   * The atlas the registration localiser reads, when it is not the committed one: the hand-made full
+   * atlas (`worldMapAtlasFull()`, operator 2026-11-11) covers the whole world at the same scale.
+   */
+  readonly localiserAtlas?: LocaliserAtlas;
+  /**
    * Which navigator travels (operator, 2026-11-09: *make it configurable — switch between our module and
    * legacy navigation*).
    *
@@ -1329,7 +1334,12 @@ export async function travelTo(id: string, env: WorldMapEnv): Promise<TravelResu
     const viaAtlas = await travelViaAtlas(
       { kind: 'site', id },
       env,
-      env.localiser === 'registration' ? { locate: 'registration' } : {},
+      env.localiser === 'registration'
+        ? {
+          locate: 'registration',
+          ...(env.localiserAtlas === undefined ? {} : { localiserAtlas: env.localiserAtlas }),
+        }
+        : {},
     );
     if (viaAtlas.ok) return { ok: true };
     env.log?.('wvd: the atlas could not place ' + entry.label + ' (' + viaAtlas.reason

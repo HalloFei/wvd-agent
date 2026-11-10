@@ -1964,3 +1964,27 @@ Still owed: the combat guard. The page reader deliberately does not run on a fra
 claims (that task is the battle's own anchor - the turn-order list or the party bars, card
 `t-mwax0ewl-id9grm`), so the one-tick `combat` misread of the harken arrival remains; it is harmless
 because the battle branch does nothing before the frame becomes unknown, and the page now names it.
+
+## The hand-made full atlas is wired, and it reads a live level-2 frame (2026-11-11)
+
+The operator made a full world map by hand (`testdata/worldmap/2026-11-11-level2-hand/world-map.jpg`,
+2108x1988). Measured against the live frames:
+
+- It is at the **same pixel scale** as the committed stitch: `level-in-2.jpg` (a live level-2 view)
+  registers at factor **1.50**, score **0.699**; the stitch reads the same frame at factor 1.49, score
+  0.758. So it is a **bigger, complete atlas at the same scale**, not a higher-resolution one - it
+  covers the whole world where the stitch was partial.
+- It carries the hand-stitch's HUD debris (the bottom ±/关闭 groups repeated four or five times, the
+  map's page arrows, black margins) and its labels are the game's own banners (北穿幽冥城 among them).
+  The registration locks at 0.70 anyway; a crop of the bottom band would remove the debris.
+
+Wired: `scripts/extract-worldmap-atlas-full.mjs` -> `src/perception/worldmap-atlas-full.ts` (half-res
+luma, sha256 `8904aa76...`), `worldMapAtlasFull()` in the localiser, `WorldMapEnv.localiserAtlas`, and
+`WVD_ATLAS=full` in the composition root. Test: `tests/map-localiser.test.ts`, "reads the live level-2
+frame with the hand-made full atlas" (factor 1.5, score > 0.6).
+
+Why it matters: the committed stitch is partial, and every live travel since 2026-11-09 has failed at
+`the atlas did not register after a zoom-out press`, falling back to a template sweep that needs ~6
+minutes (44 pans at ~8 s) against the orientation's 180 s bound - 2026-11-11 01:20-01:23 is the clean
+log of that. A complete atlas at the same scale is what the registration needs to place a view
+anywhere in the world; whether it also fixes the zoom-out re-read is the next live run's question.
