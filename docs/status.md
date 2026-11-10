@@ -1918,3 +1918,22 @@ names only the act floor, and `MapPerceiver` no longer asks its site for an ink 
 predicate stays — the wall lattice is profiled from it — and `panelInk` stays as a corpus measurement
 (the fixtures still pin its counts), but nothing weighs it into the confidence. The fixture that failed
 now reads `dungeonmap 0.85` end to end (`scripts/classify-frame.ts`), and `tests/map.test.ts` pins it.
+
+## The map fix held; the cycle boundary did not (2026-11-11, two 3-cycle attempts)
+
+**Attempt 1** (00:11:57-00:15:18, `.tmp/runs/2026-11-11-p1-3-cycles/`): 0 cycles. The atlas missed
+(`did not register after a zoom-out press`), the template sweep found 北穿幽冥城 at pan 5 and its tap did not
+open the site - the leave-poll timed out with `screen stayed worldmap` (`worldmap.ts:1424`) - the travel
+retry never got far, and the stall stop ended the session on `worldmap`.
+
+**Attempt 2** (00:15:44-00:23:55, `.tmp/runs/2026-11-11-p1-3-cycles-b/`): 0 cycles, chests 2, battles 2.
+The entry was clean and **the map fix held end to end**: the sweep found the site, 第三区-城内2F- was
+selected, and 00:17:26 logged `on the farm floor (000000007f3ffe…); the farm takes over` with no 0.45 read,
+no 180 s orientation hold and no fallback F - the exact failure of the night before did not recur. The heal
+started at 00:18:14 and **completed at 00:20:22 across a battle and a chest suspension**, then the cycle
+boundary failed again on the two known defects: the chest at **12,19** could not be walked to twice (no
+自動移動 element) so the floor read as done and the exit ran; the exit's F walk met a battle
+(`unknown` 0.20, 376 ticks, one Esc), the harken page offered no farm floor, 归还 landed on Dungeon Select
+at 00:23:05 - and there the loop idled (the exit's claim had been released at its 110 s bound at 00:22:28 and
+nothing re-made it), 1 307 ticks, and the 150 s stall stopped the session. Cards `t-mwatvj90-qdef4c` (the
+released claim on Dungeon Select) and `t-mw8lgbgo-xdblbn` (the 12,19 cell) are what the cycles now wait on.
