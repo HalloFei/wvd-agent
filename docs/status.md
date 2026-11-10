@@ -1858,3 +1858,32 @@ the claims where they are not needed), **P4** (the game as the chest enumerator,
 single-frame budget), `HealSchedule.abandoned()` (still called only by its test - the next seam), and
 the uncover key order (G then Esc) is **not verified live**: the map's open was observed, its close only
 via a move. The bounded failure is the safety net, and a live probe should confirm the key.
+
+## P1 live verification: 1 of 3 cycles, and the navigation cascade that ended it (2026-11-10)
+
+`WVD_CYCLES=3`, 22:45:57-23:10:39, exit 2, **1 of 3 cycles: chests 16 (avg 21.7 s), battles 4 (avg 69.4 s)**,
+21 stuck events, 7 escalations (console only, all timed out at 20 s). Report
+`.tmp/runs/2026-11-10-p1-live-3/`.
+
+What P1 did live:
+
+- **The heal ran 5 episodes, 4 `healed the party` and 1 `over (unverified)` at full health, 0 failures.** The
+  22:47:56 episode ran **95 s of wall clock** (a battle suspended it 22:48:33-22:49:22) and did not fail -
+  under the old 90 s wall bound it would have died at 22:49:26. That is the progress-clock rule proven live.
+- **The exit issued whenever nothing was owed**, three times: the E check found no chest and F went out at
+  22:55:53, 23:07:05 and 23:07:28. The gate line (`the exit waits for the heal (owed)`) and the uncover line
+  never appeared: the heals were all paid before the exit claimed, and the map never fronted a running heal.
+  Both rules remain test-proven only.
+
+Why cycle 2 failed - navigation, not P1. The re-entry selected 第三区-城内2F- at 23:00:18, but the climb landed
+off the floor (map at X:21 Y:1, 1 chest, confidence 0.45; `the orientation held the loop for 180 s`); the
+escalation's F brought the party back, and on the farm floor the chest at 12,19 could not be walked to twice
+(no 自動移動 element), so the map read no reachable chest and the exit ran. At 23:07:41 the F walk met a
+battle, the unnamed frame held 408 ticks, one Esc cleared it to harken-menu, 归还 reached Dungeon Select at
+23:09:23 - and there the loop idled: the exit's claim had been released at its 110 s bound at 23:09:10, and
+nothing re-made it on Dungeon Select (the route says wait there), so two dungeon-select stuck events and the
+150 s stall ended the session. The party is on Dungeon Select. Card `t-mwaq0fll-0ic7v1` carries the live
+result; the released-claim gap is card `t-mwatvj90-qdef4c`.
+
+The atlas missed every travel again (`the atlas did not register after a zoom-out press`) and the template
+search saved each leg - a separate, now reproducible, defect.
