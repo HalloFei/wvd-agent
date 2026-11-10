@@ -1901,3 +1901,20 @@ succeeds (`world.ts`, the `open-chest` panel branch) - and the span only adds th
 chest that was opened. One successful press is one chest, as the operator asked. Tests: `tests/stats.test.ts`
 (the open, a prompt-only encounter, a battle-interrupted chest, separate opens) and `tests/world.test.ts`
 (the heal-after-chest arms through the panel press, not through a loot screen).
+
+## The map is its title and its readout, not its ink (2026-11-10)
+
+The 23:01:08 frame of the live 3-cycle run is the case: the party had climbed to 第四区-城内2F深处-, the
+parse returned the right floor key and the readout (X:21 Y:1), and the screen was still refused. The
+reason was the one **metric** on this screen: panel white ink **11 534 px** against a 15 000 band floor
+(soft 6 000), so the parse's 0.85 was multiplied to **0.42** — under the loop's 0.5 act floor. The
+orientation never saw a map, and the escalation's fallback pressed F and walked the party off the floor.
+
+**The operator's rule (2026-11-10) retires the check**: a map is identified by its **floor title** and its
+**coordinate readout**. No band, no ink weight for this screen.
+
+The change: `parseImage` carries no metrics (the evidence is `settle(anchors, [])`), the FFXI descriptor
+names only the act floor, and `MapPerceiver` no longer asks its site for an ink band. The white-ink
+predicate stays — the wall lattice is profiled from it — and `panelInk` stays as a corpus measurement
+(the fixtures still pin its counts), but nothing weighs it into the confidence. The fixture that failed
+now reads `dungeonmap 0.85` end to end (`scripts/classify-frame.ts`), and `tests/map.test.ts` pins it.

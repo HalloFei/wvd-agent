@@ -207,17 +207,16 @@ describe('readMap', () => {
 /**
  * The 第二区-城内1F canvas (2026-11-08): the map that stranded the run.
  *
- * The operator asked why the loop could not name it. It is legible; the panel's white ink is what is
- * short — **13 047 px** against the 15 000 the 第三区/第四区 captures had set. The live raw frame
- * therefore refused at `map-ink`; the saved JPEG refuses one gate earlier at
- * `readout-digit-unmatched`, the usual JPEG-vs-raw asymmetry (the raw frame's readout parsed — the
- * reader reached the ink gate). The ink is a **metric** now (evidence.ts): the same canvas reads at
- * 0.85 × 0.67 = 0.57, above the composite's floor, instead of being vetoed.
+ * It is legible and draws **13 047 px** of panel white ink — short of the 15 000 the 第三区/第四区
+ * captures had set — which is why a hard ink floor once refused it. The ink is now **a measurement,
+ * not a check** (operator rule 2026-11-10: a map is identified by its floor title and its coordinate
+ * readout), so the counts below are kept as the corpus's own record. The saved JPEG still refuses at
+ * `readout-digit-unmatched` — the usual JPEG-vs-raw asymmetry, not the ink.
  */
 describe('the 第二区-城内1F canvas (2026-11-08)', () => {
   const SECOND_2F = new URL('../testdata/screens/2026-11-08-second-2f/map-1920.jpg', import.meta.url);
 
-  it('draws 13 047 px of panel ink — the floor the research set was too high for it', async () => {
+  it('draws 13 047 px of panel ink — a corpus measurement, not a gate', async () => {
     const bytes = await readFile(SECOND_2F);
     const decoded = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true });
     const image: RgbaImage = { data: decoded.data, width: decoded.width, height: decoded.height };
@@ -242,6 +241,33 @@ describe('the 第二区-城内1F canvas (2026-11-08)', () => {
     };
 
     expect(await readMapDetailed(frame)).toEqual({ ok: false, gate: 'readout-digit-unmatched' });
+  });
+});
+
+/**
+ * The 2026-11-10 farm-floor frame (the live 3-cycle run): the loop had climbed to 第四区-城内2F深处-
+ * and both the title and the coordinate readout parsed, but the ink metric put the screen at 0.42 —
+ * under the 0.5 act floor — so the orientation could not confirm the floor and the escalation's
+ * fallback walked the party off it. The operator's rule is what this frame retired: a map is its
+ * floor title and its coordinate readout, never a band on its ink.
+ */
+describe('the 2026-11-10 farm-floor map (the ink metric it retired)', () => {
+  const FARM = new URL('../testdata/screens/2026-11-10-farm-map-042/map.jpg', import.meta.url);
+
+  it('reads the floor by title and readout, with no ink band in the confidence', async () => {
+    const decoded = jpeg.decode(await readFile(FARM), { useTArray: true, formatAsRGBA: true });
+    const image: RgbaImage = { data: decoded.data, width: decoded.width, height: decoded.height };
+    const frame: Frame = { atMs: 0, width: image.width, height: image.height, toRgba: async () => image };
+
+    const detailed = await readMapDetailed(frame);
+    expect(detailed.ok).toBe(true);
+    if (!detailed.ok) return;
+    expect(detailed.map.titleKey).toBe('000000007f3ffe007ffeff00220bb600');
+    expect(detailed.map.player).toEqual({ x: 21, y: 1 });
+    // The title's ncc is the cap; the ink that used to weigh it down (11 534 px) is gone.
+    expect(detailed.confidence).toBe(0.85);
+    expect(detailed.confidence).toBeGreaterThanOrEqual(0.5);
+    expect(detailed.evidence.metrics).toEqual([]);
   });
 });
 

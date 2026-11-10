@@ -57,18 +57,20 @@ describe('metrics weigh', () => {
     expect(verdict.confidence).toBeCloseTo(0.6745 * 0.5, 4);
   });
 
-  it('keeps the 第二区 canvas above the composite floor: 0.85 x 0.6745 = 0.57', () => {
-    // The number that matters (operator rule 2026-11-08: the map page must be read, not sat on): the
-    // parse's own 0.85 weighted by the sparse canvas is 0.57 — above the 0.5 the composite acts on.
-    const ink = scoreMetric('panelInk', 13_047, { kind: 'range', good: [15_000, 200_000], soft: 6_000 });
-    expect(0.85 * ink.penalty).toBeGreaterThan(0.5);
+  it('keeps the metric machinery for the screens that still weigh one', () => {
+    // The map retired its ink metric (operator rule 2026-11-10: a map is its floor title and its
+    // coordinate readout), but the mechanism is the evidence table's, not the map's: a screen that
+    // declares a metric reads at the product of its weights.
+    const sparse = scoreMetric('panelInk', 13_047, { kind: 'range', good: [15_000, 200_000], soft: 6_000 });
+    expect(sparse.penalty).toBeCloseTo(0.6745, 3);
+    expect(settle([anchor('readout', true)], [sparse]).confidence).toBeCloseTo(0.6745, 3);
   });
 });
 
 describe('the map parse is wired to the engine', () => {
   const FIXTURE = new URL('../testdata/nav-2026-11-01-maps/fourth-2f.jpg', import.meta.url);
 
-  it('publishes its anchors and its ink metric with the parse', async () => {
+  it('publishes its anchors, and no metric weighs the map', async () => {
     const decoded = jpeg.decode(await readFile(FIXTURE), { useTArray: true, formatAsRGBA: true });
     const image = { data: decoded.data, width: decoded.width, height: decoded.height };
     const parsed = await readMapDetailed({ atMs: 0, width: image.width, height: image.height, toRgba: async () => image });
@@ -76,7 +78,8 @@ describe('the map parse is wired to the engine', () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.evidence.anchors.map((entry) => entry.name)).toEqual(expect.arrayContaining(['readout', 'title', 'lattice', 'chevron']));
-    expect(parsed.evidence.metrics).toEqual([{ name: 'panelInk', value: 20_597, penalty: 1 }]);
+    // The operator's rule (2026-11-10): the map's confidence is its title and readout, not its ink.
+    expect(parsed.evidence.metrics).toEqual([]);
     expect(parsed.confidence).toBe(0.85);
   });
 });

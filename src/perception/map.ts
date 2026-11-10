@@ -36,9 +36,9 @@ import type {
   Point,
   RgbaImage,
 } from '../contracts.ts';
-import { anchor, scoreMetric, settle, type AnchorResult, type Evidence, type MetricResult, type MetricShape } from './evidence.ts';
+import { anchor, settle, type AnchorResult, type Evidence } from './evidence.ts';
 import { readNumbersViaOcr, type OcrReadout } from './readout-ocr.ts';
-import { metricFor, type SiteDescriptor } from './site.ts';
+import type { SiteDescriptor } from './site.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Measured constants
@@ -98,25 +98,23 @@ const TITLE_BAR_DARK_LUMA = 60;
 const TITLE_BAR_DARK_FRACTION = 0.95;
 
 /**
- * G3 — white map ink in the panel: a **metric**, not a gate.
+ * G3 — white map ink: **not a confidence term** (operator rule 2026-11-10).
  *
- * The band is the research's 第三区/第四区 capture range. The 第二区-城内1F map (2026-11-08) draws
- * **13 047** px — shorter walls — and a hard floor refused it although its readout, title and lattice
- * all parsed. A canvas that far below the band now costs confidence instead of vetoing: with `soft`
- * 6 000 it reads at 1 − 1 953/6 000 = 0.67 of the parse's own confidence (0.85 → 0.57), which is still
- * above the composite's floor. Measured corpus the same day: maps 13 047–39 466, non-maps 72–7 158 —
- * and a non-map is vetoed by the anchors long before this metric is weighed.
+ * It was a metric with a band, and on the 2026-11-10 farm-floor frame it refused a map the loop had
+ * fully read: the canvas was drawn at the map's top edge, its ink measured 11 534 px against a 15 000
+ * band floor, and the 0.42 penalty took the screen under the loop's 0.5 act floor although the title
+ * (ncc 0.85) and the coordinate readout had both parsed. The operator's rule is the fix: a map is
+ * identified by its **floor title and its coordinate readout**, never by how much ink its canvas
+ * happens to draw. The white-ink predicate is still what the wall lattice is profiled from
+ * (`scanPanel`), and `panelInk` stays as a corpus measurement, but nothing weighs it into the
+ * confidence.
  */
 const MAP_INK_X = 480;
 const MAP_INK_Y = 150;
 const MAP_INK_W = 1220;
 const MAP_INK_H = 750;
-const MAP_INK_MIN = 15_000;
-const MAP_INK_MAX = 200_000;
 const MAP_INK_LUMA = 185;
 const MAP_INK_SAT = 60;
-/** The ink metric's band and its soft margin, px (see the G3 note above). */
-const MAP_INK_SHAPE: MetricShape = { kind: 'range', good: [MAP_INK_MIN, MAP_INK_MAX], soft: 6_000 };
 
 /**
  * G4 — a centred title string is present (research §2). `map.png` 768, `popup.png` 770 pixels of it.
@@ -165,10 +163,10 @@ function isPanelInk(r: number, g: number, b: number): boolean {
 }
 
 /**
- * The panel's white-ink count over the measured rect, px (G3's measurement, exported for the fixtures
- * that pin its floor). Measured 2026-11-08 across the corpus: a map's canvas draws **13 047–39 466**,
- * and the frames that are not maps draw **72–7 158** (a battle's command phase 4 509, the 3-D view
- * after a chest 7 158, the opener panel 4 754, a QTE still 72).
+ * The panel's white-ink count over the measured rect, px — a corpus measurement only (see the G3
+ * note: the parse does not weigh it). Measured 2026-11-08 across the corpus: a map's canvas draws
+ * **13 047–39 466**, and the frames that are not maps draw **72–7 158** (a battle's command phase
+ * 4 509, the 3-D view after a chest 7 158, the opener panel 4 754, a QTE still 72).
  */
 export function panelInk(image: RgbaImage): number {
   const { data, width } = image;
@@ -661,12 +659,11 @@ export class MapPerceiver implements Perceiver {
     } catch {
       return { ok: false, gate: 'decode-failed' };
     }
-    const inkShape = metricFor(this.site, 'dungeonmap', 'panelInk', MAP_INK_SHAPE);
-    const first = parseImage(image, { inkShape });
+    const first = parseImage(image);
     if (first.ok || this.ocr === undefined || !isReadoutGate(first.gate)) return first;
     const numbers = await readNumbersViaOcr(image, READOUT_BAND, this.ocr);
     if (numbers === null) return first;
-    return parseImage(image, { readout: numbers, inkShape });
+    return parseImage(image, { readout: numbers });
   }
 }
 
@@ -682,12 +679,11 @@ async function parse(frame: Frame): Promise<MapParse> {
   return parseImage(image);
 }
 
-function parseImage(image: RgbaImage, options?: { readonly readout?: Point; readonly inkShape?: MetricShape }): MapParse {
+function parseImage(image: RgbaImage, options?: { readonly readout?: Point }): MapParse {
   const { data, width, height } = image;
 
   // The frame's facts, in the order they are asked. |Anchors veto; metrics weigh (evidence.ts).|
   const anchors: AnchorResult[] = [];
-  const metrics: MetricResult[] = [];
   const pass = (name: string, measured?: number): void => {
     anchors.push(anchor(name, true, measured));
   };
@@ -727,12 +723,10 @@ function parseImage(image: RgbaImage, options?: { readonly readout?: Point; read
   }
   pass('title-bar');
 
-  // 3. One scan of the map panel feeds G3, G6's profiles, and both colour blobs. ---------------
-  //    The ink is a **metric**: the band is the canvas's measured range, and a sparser canvas (the
-  //    第二区 floor, 2026-11-08) costs confidence instead of vetoing a parse whose readout, title and
-  //    lattice are all there.
+  // 3. One scan of the map panel feeds G6's profiles and both colour blobs. ---------------------
+  //    The white ink is profiled, not weighed: the map's identity is its title and its readout
+  //    (operator rule 2026-11-10, see the G3 note), so no ink band is a confidence term here.
   const panel = scanPanel(data, width);
-  metrics.push(scoreMetric('panelInk', panel.mapInk, options?.inkShape ?? MAP_INK_SHAPE));
 
   // 4. G4 + R27: a centred Latin floor token that lands in the measured slots. ----------------
   const title = readTitle(image);
@@ -778,8 +772,9 @@ function parseImage(image: RgbaImage, options?: { readonly readout?: Point; read
     icons,
   };
 
-  // The parse's own reductions. They are the metrics this migration has not folded into
-  // `MetricResult`s yet — the next commit turns each into one, so a single number carries them all.
+  // The parse's own reductions: the one number the screen's confidence is. The anchors prove identity;
+  // these weigh how well the parse's evidence was measured (readout margins, grid residual, chevron
+  // residual, title ncc). No ink band is among them (operator rule 2026-11-10, the G3 note).
   let confidence = 1;
   if (Math.min(...readout.margins) < DIGIT_CONFIDENT_MARGIN) confidence = 0.85;
   // The penalty's input is the canvas's **best-case** grid residual — the least-squares minimum over
@@ -793,9 +788,9 @@ function parseImage(image: RgbaImage, options?: { readonly readout?: Point; read
   // An unnamed (non-Latin) title is a weaker gate than three matched glyphs, never a stronger one.
   if (title.text === '') confidence = Math.min(confidence, 0.85);
 
-  // Every anchor passed; the metrics weigh what the parse is worth. A canvas outside its band reads
-  // lower — never refused, unless the composite's floor says the number is too small to act on.
-  const evidence = settle(anchors, metrics);
+  // Every anchor passed, so what is left is the parse's own reductions above. The map's identity is
+  // the title match and the coordinate readout (operator rule 2026-11-10): no ink band weighs it.
+  const evidence = settle(anchors, []);
   return { ok: true, map, confidence: Math.min(confidence, evidence.confidence), evidence };
 }
 
@@ -1168,7 +1163,6 @@ function readTitle(image: RgbaImage): Title | null {
 // ---------------------------------------------------------------------------------------------
 
 interface Panel {
-  readonly mapInk: number;
   readonly columns: Float64Array;
   readonly rows: Float64Array;
   /** Frame pixel indices of the chevron's colour rule. */
@@ -1190,7 +1184,6 @@ function scanPanel(data: Uint8Array, width: number): Panel {
   const yellow: number[] = [];
   const red: number[] = [];
   const orchid: number[] = [];
-  let mapInk = 0;
 
   for (let y = PANEL_SCAN_Y0; y < PANEL_SCAN_Y1; y += 1) {
     const row = y * width;
@@ -1200,9 +1193,6 @@ function scanPanel(data: Uint8Array, width: number): Panel {
       const g = data[offset + 1];
       const b = data[offset + 2];
       if (isPanelInk(r, g, b)) {
-        if (x >= MAP_INK_X && x < MAP_INK_X + MAP_INK_W && y < MAP_INK_Y + MAP_INK_H) {
-          mapInk += 1;
-        }
         if (x < LATTICE_X + LATTICE_W && y >= LATTICE_Y && y < LATTICE_Y + LATTICE_H) {
           columns[x - LATTICE_X] += 1;
           rows[y - LATTICE_Y] += 1;
@@ -1246,7 +1236,7 @@ function scanPanel(data: Uint8Array, width: number): Panel {
     }
   }
 
-  return { mapInk, columns, rows, yellow, red, orchid };
+  return { columns, rows, yellow, red, orchid };
 }
 
 // ---------------------------------------------------------------------------------------------

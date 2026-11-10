@@ -24,12 +24,9 @@ export const FFXI_GCN: SiteDescriptor = {
     { id: 'ffxi-third-2f', titleKey: '0c0280000deff0000d7ffc0008c37000', label: '第三区-城内2F-' },
   ],
   screens: {
-    dungeonmap: {
-      floor: 0.5,
-      metrics: {
-        panelInk: { kind: 'range', good: [15_000, 200_000], soft: 6_000 },
-      },
-    },
+    // The map's identity is its floor title and its coordinate readout (operator rule 2026-11-10):
+    // the site sets the act floor only, no ink band.
+    dungeonmap: { floor: 0.5 },
     'chest-open': { floor: 0.5 },
     'chest-qte': { floor: 0.5 },
     'harken-menu': { floor: 0.5 },

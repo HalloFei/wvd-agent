@@ -32,10 +32,12 @@ describe('the committed FFXI site', () => {
     expect(floorOf(FFXI_GCN, 'fourth-2f')).toBeUndefined();
   });
 
-  it('sets the map screen s floor and its ink band', () => {
+  it('sets the map screen s floor, and names no ink band for it', () => {
     expect(floorFor(FFXI_GCN, 'dungeonmap', 0.9)).toBe(0.5);
+    // The map's identity is its title and its readout (operator rule 2026-11-10): the site weighs no
+    // ink, so a caller's own band is not overridden.
     expect(metricFor(FFXI_GCN, 'dungeonmap', 'panelInk', { kind: 'max', good: 0, soft: 1 }))
-      .toEqual({ kind: 'range', good: [15_000, 200_000], soft: 6_000 });
+      .toEqual({ kind: 'max', good: 0, soft: 1 });
     // A screen or a metric the site does not name falls back to the reader's own measured default —
     // "no opinion" is never a guess.
     expect(metricFor(FFXI_GCN, 'dungeonmap', 'chevronResidual', { kind: 'max', good: 2, soft: 1 }))
@@ -47,7 +49,7 @@ describe('the committed FFXI site', () => {
 describe('the map reader reads the same with the site it reads for', () => {
   const FIXTURE = new URL('../testdata/nav-2026-11-01-maps/fourth-2f.jpg', import.meta.url);
 
-  it('keeps its measured confidence when the site s band agrees', async () => {
+  it('keeps the reader s own confidence: the site names no map metric', async () => {
     const decoded = jpeg.decode(await readFile(FIXTURE), { useTArray: true, formatAsRGBA: true });
     const image = { data: decoded.data, width: decoded.width, height: decoded.height };
     const frame = { atMs: 0, width: image.width, height: image.height, toRgba: async () => image };
