@@ -37,6 +37,7 @@
  */
 import type {
   EventEnvelope,
+  BlobInput,
   ToolCallContext,
   ToolDef,
   ToolOutcome,
@@ -3061,6 +3062,10 @@ export class WvdWorld implements World {
           await this.#press('open-map', fromScreen, () => this.#commands.openMap());
           return;
         }
+        // The farm's one destructive decision is worth its frame when asked for (WVD_EXIT_FRAME=1):
+        // the exit is decided from this map read alone, and a run that leaves a floor it should have
+        // farmed (live 2026-11-11 02:38:43) otherwise keeps no picture of the read that did it.
+        await this.#recordExitFrame(context);
         await this.#press('exit', fromScreen, () => this.#commands.automoveToExit());
         return;
       case 'recover': {
@@ -4094,6 +4099,68 @@ export class WvdWorld implements World {
       // Evidence is a courtesy; the stop is the contract.
     }
     await this.#endSession(reason, { report: true });
+  }
+
+  /**
+   * Record the frame that decided the exit, and the map read that decided it, when `WVD_EXIT_FRAME=1`
+   * names the switch (operator, 2026-11-11).
+   *
+   * The exit is decided from **one** map read: on a `dungeonmap` frame with no reachable chest the
+   * route presses F (移動至出口) and the cycle leaves the floor. On 2026-11-11 02:38:43 that read said
+   * "no chest" on a floor that had one, the exit walked at the doorstep, and the run kept no frame of
+   * the read - the harness snapshots only when the loop stops. This writes the judged frame (the
+   * verdict's own pixels, encoded, not a second capture) plus the read's facts: the floor key and
+   * title text, the party's cell, every chest drawn, the unreachable cells the route is carrying, and
+   * the chest budget.
+   *
+   * Off by default: two encodes and an event per exit is a diagnostic's price, and an exit is
+   * routine. It changes no press - the F is the same F with or without it.
+   */
+  async #recordExitFrame(context: TickContext | undefined): Promise<void> {
+    if (process.env.WVD_EXIT_FRAME !== '1') return;
+    const observation = context?.observation ?? this.#lastObservation;
+    const session = context?.session ?? this.#session;
+    if (observation === null || session === null) return;
+    const map = observation.screen === 'dungeonmap' ? observation.map : null;
+    const chests = (map?.icons ?? [])
+      .filter((icon) => icon.kind === 'chest')
+      .map((icon) => `${icon.at.x},${icon.at.y}`);
+    const unreachable = this.#unreachable.map((cell) => `${cell.x},${cell.y}`);
+    const detail = map === null
+      ? `screen ${observation.screen}`
+      : `floor ${map.titleKey === '' ? '(unread)' : map.titleKey} (${map.floorTitle === '' ? 'no title text' : map.floorTitle}), `
+        + `player ${map.player.x},${map.player.y}, chests ${chests.length === 0 ? 'none' : chests.join(' ')}, `
+        + `unreachable ${unreachable.length === 0 ? 'none' : unreachable.join(' ')}, budget ${this.#chestsRemaining}`;
+    this.#host?.log.info(`wvd: exit decided on this frame: ${detail}`);
+    let blobs: BlobInput[] = [];
+    try {
+      const maxWidth = this.#cfg.escalationImageWidth;
+      // The verdict's own frame is the evidence: a second capture is a different instant (the same
+      // lesson the escalation encoder records). A source without pixels falls back to its capture.
+      const judged = context?.frame === undefined ? null : await judgeSnapshot(context.frame, maxWidth);
+      const snapshot = judged?.jpeg ?? await takeSnapshot(session.snapshot, maxWidth);
+      const lossless = judged?.png ?? await takeSnapshotLossless(session.snapshot, maxWidth);
+      blobs = [
+        ...(snapshot === null ? [] : [snapshotBlob(snapshot)]),
+        ...(lossless === null ? [] : [losslessBlob(lossless)]),
+      ];
+    } catch {
+      // Evidence is a courtesy; the press is the contract.
+    }
+    try {
+      await this.#host?.pushEvent({
+        type: 'wvd.exit-frame',
+        source: 'wvd',
+        senderKey: 'wvd.exit-frame',
+        ts: nowIso(this.#timezone, new Date()),
+        tags: blobs.length === 0 ? [] : ['snapshot'],
+        text: `[wvd.exit-frame] The exit was decided on this frame: ${detail}`,
+        meta: { reason: 'exit-decided', screen: observation.screen },
+        ...(blobs.length === 0 ? {} : { blobs }),
+      }, { trigger: 'flush' });
+    } catch {
+      // A host that cannot take the record must not block the exit.
+    }
   }
 
   /** Close the session exactly once: settle the paused tick first, then release the engine. */

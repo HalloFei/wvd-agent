@@ -2040,3 +2040,43 @@ passed), and `tsc --noEmit`.
 
 Still owed on card `t-mwax0ewl-id9grm`: the live half - a farm run whose harken arrival is never named
 `combat` (the game has not been driven since the pause).
+
+## The exit's frame is recorded on request, and the chest read is a ±2 px template (2026-11-11)
+
+The 02:38:43 exit (previous sections) had no frame on record: the harness snapshots only when the loop
+stops, and that decision was routine. Two things landed here.
+
+**1. `WVD_EXIT_FRAME=1` records the decision frame.** When the farm presses F on the map (the exit),
+the World now emits a `wvd.exit-frame` event carrying the **judged frame** - encoded from the verdict's
+own pixels (`judgeSnapshot`), not a second capture - as JPEG and lossless PNG, and logs the read
+beside it: floor key and title text, the party's cell, every chest cell drawn, the unreachable cells the
+route carries, and the chest budget. Off by default (two encodes per exit is a diagnostic's price) and
+the F press is identical either way. The harness writes the blobs to `frames/NNN-wvd-exit-frame.*`, so
+the next run's exit read is evidence instead of a missing frame. Proved with
+`vitest run tests/world.test.ts` (166 passed: the two new tests assert the event and its read with the
+switch on, and no event with it off) and `tsc --noEmit`.
+
+**2. The chest observer is a single 22×23 luma template on a ±2 px lattice, and its margin is one
+pixel.** `findIcons` (perception/map.ts) steps over cell centres of a 36-px lattice phased on the
+party chevron (`cellPhaseX/Y = chevron.x/y`), prefilters each cell for >=20 lit low-saturation px, and
+matches the chest template by NCC >= 0.90 within **±2 px** of the centre; the map's red blobs are
+hazards, its orchid rings teleports, and the harken/hole/stairs/stair-door have their own templates.
+Measured on the saved 02:42:48 farm frame: the chest glyph sits at screen (887, 656) against the
+predicted cell centre (889, 656) - **2.0 px off** - so NCC at the cell centre is 0.39, the peak is
+0.9648 at the window's edge (dx = -2), and **0.798 at dx = -3, below the 0.90 floor**. One more px of
+offset and this chest is not found. The same class is already documented for the stair-door (4.7 px
+off its cell, which is why *it* has a wider refined sweep); the chest has no such sweep.
+
+Gaps of the same reader, each a way a real chest is missed: the tight ±2 px window (above); one
+template at one scale (the harken has two sizes, the readout digits two scales by floor); the bright
+prefilter before the NCC (a chest highlighted, dimmed or drawn on a bright tile can fall out of it, and
+the stair-door needed a prefilter bypass for exactly that); the fixed screen region 460..1710 x
+140..920; the chevron as the lattice phase (a misplaced chevron shifts every cell); a wrong readout
+digit (the icon is found, the cell is wrong - and the route walks somewhere else); and occlusion (a
+chest under the party marker, a cursor or a teleport ring fails the NCC). `#parse` refuses the whole
+map when the chevron, readout or floor key fail, so the route then reads no chests at all.
+
+Open decision (card `t-mwaq0flr`): the farm takes one map frame's "no chest" as "the floor is done".
+The switch now captures the frame; the fix candidate is a settle after `open-map` plus a wider chest
+search (the stair-door's refined sweep) or two agreeing reads before the exit is pressed.
+

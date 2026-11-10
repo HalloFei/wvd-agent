@@ -4541,3 +4541,51 @@ describe('the recovery', () => {
     expect(actuator.calls.slice(calls)).toEqual([]);
   });
 });
+
+/**
+ * The frame that decided the exit (operator, 2026-11-11): `WVD_EXIT_FRAME=1` writes the map read the
+ * F press was decided on - the one decision a farm cycle cannot take back, and the one whose read
+ * (2026-11-11 02:38:43) had no frame on record. Off by default, and the press is identical either way.
+ */
+describe('the exit frame record (WVD_EXIT_FRAME)', () => {
+  async function exitOnce(): Promise<{ world: WvdWorld; host: FakeHost; actuator: ScriptedActuator }> {
+    const built = makeWorld({ observation: emptyMap });
+    await started(built.world, built.host);
+    await built.world.tick();
+    return built;
+  }
+
+  it('writes the judged map and its read when the switch is on', async () => {
+    const previous = process.env.WVD_EXIT_FRAME;
+    process.env.WVD_EXIT_FRAME = '1';
+    try {
+      const { host, actuator } = await exitOnce();
+      // The exit is the same press it always was.
+      expect(actuator.calls).toEqual(['key 33 60']);
+      const record = host.pushed.find((entry) => entry.event.type === 'wvd.exit-frame');
+      expect(record, 'the exit frame event').toBeDefined();
+      expect(record?.event.text).toContain('floor 0001c00003e6c00003efe00003874000');
+      expect(record?.event.text).toContain('player 19,21');
+      expect(record?.event.text).toContain('chests none');
+      expect(record?.event.text).toContain('budget 0');
+      // The read is on the log too, so a run with the switch on has it in the console trail.
+      expect(host.logRecords.some((line) => line.message.includes('exit decided on this frame')))
+        .toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.WVD_EXIT_FRAME;
+      else process.env.WVD_EXIT_FRAME = previous;
+    }
+  });
+
+  it('writes nothing when the switch is off', async () => {
+    const previous = process.env.WVD_EXIT_FRAME;
+    delete process.env.WVD_EXIT_FRAME;
+    try {
+      const { host, actuator } = await exitOnce();
+      expect(actuator.calls).toEqual(['key 33 60']);
+      expect(host.pushed.some((entry) => entry.event.type === 'wvd.exit-frame')).toBe(false);
+    } finally {
+      if (previous !== undefined) process.env.WVD_EXIT_FRAME = previous;
+    }
+  });
+});
