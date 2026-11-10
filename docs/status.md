@@ -1988,3 +1988,18 @@ Why it matters: the committed stitch is partial, and every live travel since 202
 minutes (44 pans at ~8 s) against the orientation's 180 s bound - 2026-11-11 01:20-01:23 is the clean
 log of that. A complete atlas at the same scale is what the registration needs to place a view
 anywhere in the world; whether it also fixes the zoom-out re-read is the next live run's question.
+
+## The full atlas registers the view; the zoom-out re-read still fails (2026-11-11, run paused)
+
+The `WVD_ATLAS=full` run (02:01:47, `.tmp/runs/2026-11-11-full-atlas-3/`) was stopped during the entry, on
+the operator's call, to finish this branch. What it showed:
+
+- The **first registration with the full atlas succeeded**: the failure line is `the atlas did not
+  register after a zoom-out press`, which the registration branch only prints when the initial read
+  *worked* and the re-read after the Q press did not. Coverage was therefore not what the earlier
+  misses were failing on.
+- The remaining defect is that **zoom-out re-read**: read the view, press Q to clamp the zoom out,
+  re-read with a 640 px prior window - and get nothing, on every live travel since 2026-11-09 (card
+  `t-mw99g65m-3jm915`). That is the one navigation bug left between the atlas and a reliable entry.
+- The template sweep then saved the leg in **~30 s** (02:02:35 -> 02:03:05), selected 第三区-城内2F-, and
+  the run entered the dungeon; it was paused there.
