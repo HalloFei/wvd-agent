@@ -1764,10 +1764,12 @@ describe('a walk stays in flight through the screens it produces', () => {
     for (let index = 0; index < 6; index += 1) { clock.advance(500); await world.tick(); }
     expect(healed()).toBe(1);
 
-    // A chest sets it again: loot, then the view.
+    // A chest sets it again: the opener panel's press is the open (one successful press, one chest),
+    // then the loot, then the view.
+    perceiver.observation = openerPanel;
+    for (let index = 0; index < 2; index += 1) { clock.advance(1_000); await world.tick(); }
     perceiver.observation = { screen: 'drop-item-claim', atMs: 100, confidence: 1 };
-    clock.advance(100);
-    await world.tick();
+    for (let index = 0; index < 2; index += 1) { clock.advance(1_000); await world.tick(); }
     perceiver.observation = dungeonView;
     await tickUntilLogged(world, host, clock, 'the heal starts');
     await runHeal(world, perceiver, clock);
@@ -1783,6 +1785,10 @@ describe('a walk stays in flight through the screens it produces', () => {
     await started(world, host);
     const starts = (): number => host.logRecords.filter((record) => record.message.includes('the heal starts')).length;
 
+    // The chest's open is the opener press (one successful press, one chest), then its loot: the debt
+    // arms at the open, and the heal still may not start until the walking view has held.
+    perceiver.observation = openerPanel;
+    for (let index = 0; index < 2; index += 1) { clock.advance(1_000); await world.tick(); }
     perceiver.observation = { screen: 'drop-item-claim', atMs: 100, confidence: 1 };
     for (let index = 0; index < 2; index += 1) { clock.advance(100); await world.tick(); }
     // The chest's last screen closes its interval; one walking frame is not the chest being over.

@@ -3177,7 +3177,10 @@ export class WvdWorld implements World {
           `wvd: opening the chest with ${choice.member.name} (陷阱解除 ${choice.member.disarm}, `
             + `陷阱发现 ${choice.member.detect}) at the ${slot.id} card, ${centre.x},${centre.y}`,
         );
-        await this.#press('open-chest', fromScreen, () => tapOpenerCard(session.actuator, choice.index));
+        const pressed = await this.#press('open-chest', fromScreen, () => tapOpenerCard(session.actuator, choice.index));
+        // One successful press is one chest opened (operator, 2026-11-10): the run's count, its
+        // average and the heal's chest events are this event, not the span the loop happened to see.
+        if (pressed !== null && pressed.ok) this.#stats.opened(this.#now());
         return;
       }
       case 'loot': {

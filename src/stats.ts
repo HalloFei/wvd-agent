@@ -8,10 +8,13 @@
  * mode through the frames that do not name it (a battle's resolution, a fade, the loot card after the
  * bar), so a chest and a battle are one interval each, not a dozen fragments.
  *
- * A **chest** is the chest mode's span: the 打開 prompt (or the walk's arrival at it) to the loot
- * card leaving — walking up, opening, the QTE, the lid and the claim are one interval, which is what
- * the operator means by "start to finish". A **battle** is the battle mode's span: the command
- * phase to the last combat frame. Both are summed per cycle and over the run.
+ * A **chest** is counted at its **open** — the World's opener press — and measured from its first
+ * chest screen to the screen it is over on: one successful press is one chest, which is the
+ * operator's rule (2026-11-10) after a live run counted 16 chests for 4 presses. The count is not
+ * the span the loop saw: a chest the game drew across a battle closed its span at the battle and
+ * counted again at the loot, and a prompt the loop walked away from counted once. A **battle** is
+ * the battle mode's span: the command phase to the last combat frame. Both are summed per cycle and
+ * over the run.
  *
  * Pure: no clock, no I/O, no logging — the World hands it `now` and reads `summary()`.
  */
@@ -69,6 +72,8 @@ export class RunStats {
   #totalBattles: StatSpan = EMPTY;
   #chestSinceMs: number | null = null;
   #battleSinceMs: number | null = null;
+  /** The current chest interval was opened (the opener press): only then does it count and time. */
+  #chestOpened = false;
 
   /** One tick's screen, mode and time. A `null` mode is a frame that named nothing; it holds an open
    *  battle. A chest is read from the **screen set**, not the mode: the chest mode leaves and re-enters
@@ -78,8 +83,11 @@ export class RunStats {
     const chest = CHEST_SCREENS.has(screen);
     if (chest && this.#chestSinceMs === null) this.#chestSinceMs = now;
     else if (!chest && this.#chestSinceMs !== null && CHEST_DONE_SCREENS.has(screen)) {
-      this.#chests = add(this.#chests, now - this.#chestSinceMs);
+      // The count is the press's (`opened`); the span only adds the time, and only for a chest that
+      // was actually opened — a prompt the loop walked away from is not a chest.
+      if (this.#chestOpened) this.#chests = addTime(this.#chests, now - this.#chestSinceMs);
       this.#chestSinceMs = null;
+      this.#chestOpened = false;
     }
     const battle = mode === 'battle';
     if (battle && this.#battleSinceMs === null) this.#battleSinceMs = now;
@@ -90,13 +98,24 @@ export class RunStats {
   }
 
   /**
+   * The World's opener press succeeded: **one successful press is one chest opened** (operator,
+   * 2026-11-10). The count is this event, never the span the loop happened to see.
+   */
+  opened(now: number): void {
+    this.#chestSinceMs ??= now;
+    this.#chestOpened = true;
+    this.#chests = { count: this.#chests.count + 1, totalMs: this.#chests.totalMs };
+  }
+
+  /**
    * Close whatever is still open at the end of the session, so a run that stopped inside a battle
    * reports it (live 2026-11-07: the loop stalled in a battle and the summary said `battles 0`).
    */
   finish(now: number): void {
     if (this.#chestSinceMs !== null) {
-      this.#chests = add(this.#chests, now - this.#chestSinceMs);
+      if (this.#chestOpened) this.#chests = addTime(this.#chests, now - this.#chestSinceMs);
       this.#chestSinceMs = null;
+      this.#chestOpened = false;
     }
     if (this.#battleSinceMs !== null) {
       this.#battles = add(this.#battles, now - this.#battleSinceMs);
@@ -149,6 +168,11 @@ export class RunStats {
 
 function add(span: StatSpan, ms: number): StatSpan {
   return { count: span.count + 1, totalMs: span.totalMs + Math.max(0, ms) };
+}
+
+/** A span's time only: the count was already the press's. */
+function addTime(span: StatSpan, ms: number): StatSpan {
+  return { count: span.count, totalMs: span.totalMs + Math.max(0, ms) };
 }
 
 function combine(a: StatSpan, b: StatSpan): StatSpan {

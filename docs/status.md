@@ -1887,3 +1887,17 @@ result; the released-claim gap is card `t-mwatvj90-qdef4c`.
 
 The atlas missed every travel again (`the atlas did not register after a zoom-out press`) and the template
 search saved each leg - a separate, now reproducible, defect.
+
+## The chest count is the press, not the span (2026-11-10)
+
+The 3-cycle run reported **16 chests** for **4 `opening the chest with` presses** (2 loot claims). The counter
+was the chest **span**: `RunStats.observe` counted when the chest screens ended on a "done" screen, and
+`combat` and `dungeon-select` are done screens - so a chest the game drew across a battle closed its span
+at the battle and counted again at the loot, and a `chest-prompt` the loop walked away from counted once.
+The count also feeds the heal's `chestCompleted`, so the phantoms armed extra heals.
+
+Fix (this branch): `RunStats.opened(now)` is the count - the World calls it when the opener panel's press
+succeeds (`world.ts`, the `open-chest` panel branch) - and the span only adds the time, and only for a
+chest that was opened. One successful press is one chest, as the operator asked. Tests: `tests/stats.test.ts`
+(the open, a prompt-only encounter, a battle-interrupted chest, separate opens) and `tests/world.test.ts`
+(the heal-after-chest arms through the panel press, not through a loot screen).

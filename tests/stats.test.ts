@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { RunStats, averageOf, formatSpan } from '../src/stats.ts';
 
 describe('the run stats', () => {
-  it('counts a chest once, from its first chest screen to the screen the chest is over on', () => {
+  it('counts a chest at its open, and measures it from its first screen to the screen it is over on', () => {
     const stats = new RunStats();
     stats.observe('chest-prompt', 'chest', 1_000);
-    stats.observe('chest-opening', 'chest', 2_000);
+    stats.observe('chest-open', 'chest', 2_000);
+    stats.opened(2_000);                                   // the opener press: one chest opened
+    stats.observe('chest-opening', 'chest', 2_500);
     stats.observe('drop-item-claim', 'chest', 3_000);
     stats.observe('dungeon', 'dungeon', 4_000);
     const summary = stats.summary();
@@ -15,12 +17,35 @@ describe('the run stats', () => {
     expect(summary.battleAvgMs).toBeNull();
   });
 
+  it('does not count a chest the loop only saw a prompt for', () => {
+    // A prompt the loop walks away from is not an open (operator, 2026-11-10: one successful press
+    // is one chest). The span still closes, but it neither counts nor times.
+    const stats = new RunStats();
+    stats.observe('chest-prompt', 'chest', 1_000);
+    stats.observe('dungeon', 'dungeon', 3_000);
+    expect(stats.summary().chests).toEqual({ count: 0, totalMs: 0 });
+    expect(stats.summary().chestAvgMs).toBeNull();
+  });
+
+  it('counts one chest once even when a battle interrupts it', () => {
+    // The 2026-11-10 live run reported 16 chests for 4 opener presses: a chest the game drew across a
+    // battle closed its span at the battle and counted again at the loot. The count is the press.
+    const stats = new RunStats();
+    stats.observe('chest-prompt', 'chest', 0);
+    stats.opened(0);
+    stats.observe('combat', 'battle', 1_000);              // the battle closes the chest's span
+    stats.observe('chest-opening', 'chest', 5_000);        // the chest resumes: no second open
+    stats.observe('dungeon', 'dungeon', 6_000);
+    expect(stats.summary().chests.count).toBe(1);
+  });
+
   it('does not let a screen between the chest frames split the interval', () => {
     // Live 2026-11-07 01:05: the chest mode left and re-entered between the loot card's frames and one
     // chest was counted six times. The chest's screens only end when the loop is back on the map/view.
     const stats = new RunStats();
     stats.observe('chest-prompt', 'chest', 0);
     stats.observe('unknown', 'chest', 1_000);
+    stats.opened(1_000);
     stats.observe('drop-item-claim', 'chest', 2_000);
     stats.observe('message', 'chest', 2_500);
     stats.observe('dungeon', 'dungeon', 6_000);
@@ -39,8 +64,10 @@ describe('the run stats', () => {
   it('counts separate intervals separately and averages them', () => {
     const stats = new RunStats();
     stats.observe('chest-prompt', 'chest', 0);
+    stats.opened(0);
     stats.observe('dungeon', 'dungeon', 2_000);
     stats.observe('chest-prompt', 'chest', 10_000);
+    stats.opened(10_000);
     stats.observe('dungeon', 'dungeon', 16_000);
     const summary = stats.summary();
     expect(summary.chests).toEqual({ count: 2, totalMs: 8_000 });
@@ -51,6 +78,7 @@ describe('the run stats', () => {
   it('closes the cycle at its boundary and keeps the totals across cycles', () => {
     const stats = new RunStats();
     stats.observe('chest-prompt', 'chest', 0);
+    stats.opened(0);
     stats.observe('dungeon', 'dungeon', 3_000);
     const first = stats.endCycle(3_000);
     expect(first.cycle).toBe(1);
