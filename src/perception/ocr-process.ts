@@ -71,6 +71,37 @@ export async function readTextsViaOcr(
   region: PixelRect,
   runner: OcrRunner | null,
 ): Promise<string[] | null> {
+  const answer = await readViaOcr(image, region, runner);
+  return answer === null ? null : answer.texts;
+}
+
+/** One line the OCR read: its words, and the box they were drawn in (the frame's pixels). */
+export interface OcrLine {
+  readonly text: string;
+  readonly at: { readonly x: number; readonly y: number };
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * The OCR's lines with their **boxes**, offset into the frame — what a page reader needs when the
+ * words decide the screen and the words' places decide the tap. Null on the same refusals as
+ * `readTextsViaOcr`.
+ */
+export async function readLinesViaOcr(
+  image: RgbaImage,
+  region: PixelRect,
+  runner: OcrRunner | null,
+): Promise<OcrLine[] | null> {
+  const answer = await readViaOcr(image, region, runner);
+  return answer === null ? null : answer.lines;
+}
+
+async function readViaOcr(
+  image: RgbaImage,
+  region: PixelRect,
+  runner: OcrRunner | null,
+): Promise<{ texts: string[]; lines: OcrLine[] } | null> {
   if (runner === null) return null;
   // The crop is handed over as a temp file, so the filesystem is part of this call: `mkdtempSync` or
   // the PPM write can fail with ENOSPC / EACCES / EPERM / ENOENT. That failure is a refusal like a
@@ -107,7 +138,7 @@ const REAP_GRACE_MS = 1_000;
  * awaited — up to `REAP_GRACE_MS` past the kill — instead of being left to the OS while its stdio
  * still holds the temp file open.
  */
-function run(options: OcrRunner, file: string, region: PixelRect): Promise<string[] | null> {
+function run(options: OcrRunner, file: string, region: PixelRect): Promise<{ texts: string[]; lines: OcrLine[] } | null> {
   return new Promise((resolve) => {
     const child = spawn(
       options.python,
@@ -120,7 +151,7 @@ function run(options: OcrRunner, file: string, region: PixelRect): Promise<strin
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reapTimer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (value: string[] | null): void => {
+    const finish = (value: { texts: string[]; lines: OcrLine[] } | null): void => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
@@ -141,9 +172,25 @@ function run(options: OcrRunner, file: string, region: PixelRect): Promise<strin
       // A killed child's partial output is not an answer: the bound already refused the call.
       if (timedOut) return finish(null);
       try {
-        const answer = JSON.parse(out.trim().split('\n').filter(Boolean).at(-1) ?? 'null') as { ok?: boolean; texts?: unknown } | null;
+        const answer = JSON.parse(out.trim().split('\n').filter(Boolean).at(-1) ?? 'null') as { ok?: boolean; texts?: unknown; lines?: unknown } | null;
         if (answer === null || answer.ok !== true || !Array.isArray(answer.texts)) return finish(null);
-        finish(answer.texts.map((item) => String(item)));
+        // The boxes come back in the crop's pixels (the script's 4x upscale is already divided out):
+        // offset them into the frame, so a word's place is the place to tap.
+        const lines: OcrLine[] = [];
+        for (const item of Array.isArray(answer.lines) ? answer.lines : []) {
+          if (item === null || typeof item !== 'object') continue;
+          const box = item as { text?: unknown; x?: unknown; y?: unknown; width?: unknown; height?: unknown };
+          const text = typeof box.text === 'string' ? box.text : '';
+          const x = Number(box.x), y = Number(box.y), width = Number(box.width), height = Number(box.height);
+          if (text === '' || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) continue;
+          lines.push({
+            text,
+            at: { x: region.x + Math.round(x), y: region.y + Math.round(y) },
+            width: Math.max(1, Math.round(width)),
+            height: Math.max(1, Math.round(height)),
+          });
+        }
+        finish({ texts: answer.texts.map((entry) => String(entry)), lines });
       } catch {
         finish(null);
       }

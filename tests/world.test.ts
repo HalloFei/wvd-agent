@@ -1579,6 +1579,39 @@ describe('a walk stays in flight through the screens it produces', () => {
     expect(actuator.calls).toEqual(['tap 691,708', 'tap 1231,708']);
   });
 
+  it('takes the first blessing row, and only one per pace', async () => {
+    // Operator rule 2026-11-11: the harken's blessing choices are random and change daily, so the loop
+    // never reads them - it always takes the first row.
+    const blessing: Observation = {
+      screen: 'blessing-choice',
+      atMs: 100,
+      confidence: 0.95,
+      rows: [
+        { at: { x: 960, y: 666 }, label: '魔力加护' },
+        { at: { x: 960, y: 737 }, label: '玛纳加护' },
+        { at: { x: 960, y: 806 }, label: '土攻加护' },
+        { at: { x: 960, y: 914 }, label: '什么也不做' },
+      ],
+    };
+    const { world, host, actuator, clock } = makeWorld({ observation: blessing });
+    await started(world, host);
+
+    await world.tick();
+    expect(actuator.calls).toEqual(['tap 960,666']);
+    expect(host.logRecords.some((line) => line.message.includes('blessing choice: taking the first row'))).toBe(true);
+
+    // The page answers slowly: the same first row is not a second tap inside the pace.
+    clock.advance(100);
+    await world.tick();
+    expect(actuator.calls).toEqual(['tap 960,666']);
+
+    // Past the pace with the page still up: the first row is taken again (the game's answer is the
+    // next frame's to give).
+    clock.advance(1_000);
+    await world.tick();
+    expect(actuator.calls).toEqual(['tap 960,666', 'tap 960,666']);
+  });
+
   it('casts the opener once even when the auto press is retried', async () => {
     const reader: BattleMemberReader = { readActiveMember: async () => '爱丽丝' };
     const battle = { openers: [{ name: '爱丽丝', slot: '左下' as const, target: 'enemy' as const }], reader };

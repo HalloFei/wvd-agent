@@ -69,6 +69,7 @@ export type ScreenId =
   | 'town' | 'worldmap' | 'dungeon' | 'dungeonmap' | 'combat'
   | 'chest-open' | 'chest-qte' | 'chest-opening' | 'drop-item-claim' | 'loading' | 'chest-prompt'
   | 'dungeon-select' | 'character-page' | 'main-character-dead' | 'revive-qte' | 'harken-menu'
+  | 'blessing-choice'
   | 'inn' | 'inn-rest' | 'message' | 'ui-menu' | 'unknown';
 ```
 
@@ -96,6 +97,13 @@ name's floor is measured too: the same currency answers 0.996–1.000, the neare
 reconstructed — so the reader reports the rows it can name and `null` for a label the library has never
 seen (`perception/harken.ts` + `harken-library.ts`). The climb taps the row the task names; when it is
 not offered, the `归还` row backs the party out and the stair icon is the way up.
+
+`blessing-choice` is the same harken dialogue's **blessing view** (operator, 2026-11-11): the 加护 rows
+(`魔力加护`, `玛纳加护`, `土攻加护` on the measured frame) and `什么也不做`, and never `归还`. The
+choices are random and change daily, so the loop never picks by label - it always taps the **first
+row**. Both views are named by their **words**: the OCR tier reads the rows in the page band and
+`什么也不做` is on both, `归还` separates the floor list from the blessing choice (`perception/harken-page.ts`).
+The strip library remains the no-OCR fallback; the words are the decider when the OCR is configured.
 
 `main-character-dead` is the main character's death (operator, 2026-11-05): the game renders the
 frame in **greyscale** — the camera on the character's own gauntlets, no HUD. Measured on the live
@@ -262,6 +270,9 @@ export type Observation =
   | { readonly screen: 'harken-menu'; readonly atMs: number; readonly confidence: number;
       /** The menu's rows, top to bottom: where each label sits, and the label the library knows. */
       readonly rows: readonly { readonly at: Point; readonly label: string | null }[] }
+  | { readonly screen: 'blessing-choice'; readonly atMs: number; readonly confidence: number;
+      /** The choices, top to bottom: each row's point and the word the OCR read; the loop taps the first. */
+      readonly rows: readonly { readonly at: Point; readonly label: string | null }[] }
   | { readonly screen: 'ui-menu'; readonly atMs: number; readonly confidence: number;
       /** The knowledge-base page the frame matched (`src/ui/pages.ts`), and its drawn title. */
       readonly page: string; readonly title: string;
@@ -270,7 +281,7 @@ export type Observation =
   | { readonly screen: 'inn-rest'; readonly atMs: number; readonly confidence: number;
       /** The yellow continue mark's centroid: one tap there advances the rest to its after-rest box. */
       readonly at: Point }
-  | { readonly screen: Exclude<ScreenId, 'dungeonmap' | 'chest-qte' | 'chest-open' | 'combat' | 'harken-menu' | 'ui-menu' | 'inn-rest' | 'unknown'>;
+  | { readonly screen: Exclude<ScreenId, 'dungeonmap' | 'chest-qte' | 'chest-open' | 'combat' | 'harken-menu' | 'blessing-choice' | 'ui-menu' | 'inn-rest' | 'unknown'>;
       readonly atMs: number; readonly confidence: number };
 
 export interface Perceiver { observe(frame: Frame): Promise<Observation>; }

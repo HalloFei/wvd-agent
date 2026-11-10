@@ -38,7 +38,21 @@ def main() -> int:
     engine = RapidOCR()
     result, _ = engine(np.array(image))
     texts = [item[1] for item in result] if result else []
-    print(json.dumps({'ok': True, 'texts': texts}))
+    # Each item is [4-point polygon, text, score] in the 4x upscaled crop: report every line's box in
+    # the caller's crop pixels, so a page can be read by its WORDS and each word still has a place.
+    lines = []
+    for item in (result or []):
+        box = item[0]
+        xs = [point[0] / scale for point in box]
+        ys = [point[1] / scale for point in box]
+        lines.append({
+            'text': str(item[1]),
+            'x': int(min(xs)),
+            'y': int(min(ys)),
+            'width': int(max(xs) - min(xs)),
+            'height': int(max(ys) - min(ys)),
+        })
+    print(json.dumps({'ok': True, 'texts': texts, 'lines': lines}))
     return 0
 
 if __name__ == '__main__':

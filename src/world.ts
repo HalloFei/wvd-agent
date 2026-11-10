@@ -1644,6 +1644,19 @@ export class WvdWorld implements World {
       return;
     }
 
+    // The harken's blessing choice (operator rule 2026-11-11): the choices are random and change
+    // daily, so the loop never reads them - it always takes the **first row**. One tap per pace; the
+    // next frame is the game's answer.
+    if (!waiting && observation.screen === 'blessing-choice') {
+      const first = observation.rows[0];
+      if (first === undefined) return;
+      if (!this.#pacer.ready(now)) return;
+      this.#pacer.act(now);
+      this.#host?.log.info(`wvd: blessing choice: taking the first row (${first.at.x},${first.at.y})`);
+      await this.#commands.tapPoint(first.at);
+      return;
+    }
+
     // The cycle's rest (operator rule 2026-11-06): while the gate is armed the tick still dispatches
     // the inn and message plug-ins — the gate is what counts the cycle once the party is back in town.
     if (await this.#advanceRestGate(observation, now)) return;

@@ -1937,3 +1937,30 @@ boundary failed again on the two known defects: the chest at **12,19** could not
 at 00:23:05 - and there the loop idled (the exit's claim had been released at its 110 s bound at 00:22:28 and
 nothing re-made it), 1 307 ticks, and the 150 s stall stopped the session. Cards `t-mwatvj90-qdef4c` (the
 released claim on Dungeon Select) and `t-mw8lgbgo-xdblbn` (the 12,19 cell) are what the cycles now wait on.
+
+## The harken's pages are read by their words (2026-11-11)
+
+The exit of 2026-11-11 00:21-00:23 is the case: the F walk arrived at the harken, the arrival was read
+`combat` for one tick, and then the page sat **unnamed for 376 ticks** (the blessing view) and, after the
+Esc, another **862 ticks** (the floor list) before Dungeon Select appeared. The strip reader reads neither
+live view: `归还` scores 0.73 on the live floor list (the selected row is drawn on a light highlight) and
+`什么也不做` 0.11 (the row sits on the obelisk's glow); both are under the library's 0.82.
+
+The OCR reads both views exactly, with each line's box:
+
+- blessing: 魔力加护, 玛纳加护, 土攻加护, 什么也不做;
+- floor list: 第一区-城外-, 第二区-城内1F-, 第四区-城内2F深处-, 归还, 获得加护, 什么也不做.
+
+**Operator rule (2026-11-11): the words are the solo decider; luma and layout are supporting evidence.**
+`perception/harken-page.ts` reads the page band (x 0.24-0.76, y 0.39-0.92) and lets the words name the
+screen: `什么也不做` + `归还` -> `harken-menu`; `什么也不做` + a 加护 choice and no `归还` ->
+`blessing-choice` (a new ScreenId). The blessing choices are random and change daily, so the loop never
+picks by label: it always taps the **first row** (the World's branch, one tap per pace). The OCR is an
+**escalation for a frame no cheap screen stands on** (a battle's toggles, a map's title and the town are
+their own screens and never pay a process), cached for 2.5 s; the strip library stays as the no-OCR
+fallback. The OCR script now returns every line's box, so a word's place is the place to tap.
+
+Still owed: the combat guard. The page reader deliberately does not run on a frame a combat standing
+claims (that task is the battle's own anchor - the turn-order list or the party bars, card
+`t-mwax0ewl-id9grm`), so the one-tick `combat` misread of the harken arrival remains; it is harmless
+because the battle branch does nothing before the frame becomes unknown, and the page now names it.

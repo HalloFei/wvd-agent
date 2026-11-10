@@ -69,6 +69,7 @@ export const SCREENS: readonly ScreenId[] = [
   'dungeon-select',
   'character-page',
   'harken-menu',
+  'blessing-choice',
 ];
 
 export function screenStandings(facts: FrameFacts): readonly ScreenStanding[] {
@@ -99,6 +100,8 @@ export function screenStandings(facts: FrameFacts): readonly ScreenStanding[] {
     { screen: 'character-page', support: 0, ruledOut: false },
     // The harken's floor menu: a centred list over the 3-D view; only its own reader can speak about it.
     { screen: 'harken-menu', support: 0, ruledOut: false },
+    // The harken's blessing choice: the same dialogue's 加护 view; only its words can speak about it.
+    { screen: 'blessing-choice', support: 0, ruledOut: false },
     { screen: 'chest-prompt', support: 0, ruledOut: false },
     { screen: 'chest-qte', support: 0, ruledOut: false },
     // The opening (lid lifting, hands reaching, no bar, no HUD): only its own recogniser speaks.

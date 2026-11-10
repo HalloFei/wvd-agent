@@ -963,6 +963,7 @@ function emptyScreens(): Record<ScreenId, number> {
     'chest-open': 0,
     'chest-opening': 0,
     'chest-qte': 0,
+    'blessing-choice': 0,
     'chest-prompt': 0,
     'drop-item-claim': 0,
     loading: 0,

@@ -35,6 +35,7 @@ import { CompositePerceiver, type Recogniser } from './composite.ts';
 import { MainCharacterDeathPerceiver } from './death.ts';
 import { DungeonSelectPerceiver } from './dungeon-select.ts';
 import { HarkenMenuPerceiver } from './harken.ts';
+import { HarkenPagePerceiver } from './harken-page.ts';
 import { HudPerceiver } from './hud.ts';
 import { InnPerceiver } from './inn.ts';
 import { InnRestPerceiver } from './inn-rest.ts';
@@ -126,6 +127,10 @@ export function screenRecognisers(readers: {
     // The character page is a full-screen menu: its X 关闭 tile is the evidence, and it must be named
     // before the HUD can mistake the scene under it for the 3-D view (2026-11-03).
     { perceiver: new CharacterPagePerceiver(), floor },
+    // The harken's pages by their **words** (operator rule 2026-11-11): the two views' strips do not
+    // read live, and the OCR does. Asked before the strip reader so the words win; it only spends a
+    // process on a frame no cheap screen already stands on.
+    { perceiver: new HarkenPagePerceiver(), floor },
     { perceiver: new HarkenMenuPerceiver(), floor },
     // The rest town's inn dialog (2026-11-06): its own rows are the evidence, and it must be named
     // before the HUD or the town, or the room rows are walked around instead of pressed.

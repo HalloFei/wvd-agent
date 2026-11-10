@@ -50,6 +50,11 @@ export type ScreenId =
   | 'chest-open' | 'chest-qte' | 'chest-opening' | 'drop-item-claim' | 'loading' | 'chest-prompt'
   | 'dungeon-select' | 'character-page' | 'main-character-dead' | 'revive-qte' | 'harken-menu'
   /**
+   * The harken's blessing choice (2026-11-11): the 加护 rows and 什么也不做, no 归还. The choices are
+   * random and change daily, so the loop never reads them - it always takes the **first row**.
+   */
+  | 'blessing-choice'
+  /**
    * The 一键恢复 dialog (2026-11-09): the heal's own page over the character page — its 关闭 / 恢复
    * buttons are the evidence, and the 恢复 button's matched point is the press target.
    */
@@ -129,6 +134,16 @@ export type Observation =
        * The menu's rows, top to bottom: where each label sits, and the label the measured library
        * knows (`null` for one it has never seen). The list is not fixed — a harken offers a floor only
        * once that floor's harken is reconstructed — so the climb decides from the rows, not a layout.
+       */
+      readonly rows: readonly { readonly at: Point; readonly label: string | null }[];
+    }
+  | {
+      readonly screen: 'blessing-choice';
+      readonly atMs: number;
+      readonly confidence: number;
+      /**
+       * The choices, top to bottom: each row's point and the word the OCR read. The choice itself is
+       * random and changes daily, so the loop never picks by label - it takes the first row.
        */
       readonly rows: readonly { readonly at: Point; readonly label: string | null }[];
     }
@@ -242,7 +257,7 @@ export type Observation =
       /** The 关闭 button's matched point, so a scope test can reach it without a second reader. */
       readonly cancel: Point;
     }
-  | { readonly screen: Exclude<ScreenId, 'dungeonmap' | 'chest-qte' | 'chest-open' | 'combat' | 'harken-menu' | 'inn' | 'inn-rest' | 'message' | 'ui-menu' | 'drop-item-claim' | 'character-page' | 'quick-heal' | 'unknown'>;
+  | { readonly screen: Exclude<ScreenId, 'dungeonmap' | 'chest-qte' | 'chest-open' | 'combat' | 'harken-menu' | 'blessing-choice' | 'inn' | 'inn-rest' | 'message' | 'ui-menu' | 'drop-item-claim' | 'character-page' | 'quick-heal' | 'unknown'>;
       readonly atMs: number; readonly confidence: number };
 
 export interface Perceiver { observe(frame: Frame): Promise<Observation>; }
