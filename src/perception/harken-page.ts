@@ -122,9 +122,10 @@ export function hasCentredRows(image: RgbaImage): boolean {
 /**
  * The harken page perceiver: the cheap guard, then the OCR, then the words. A battle's two toggles
  * being up is not asked about — the words of a battle are its commands, and the page is only read when
- * the frame is not already a battle (that one-tick combat misread is a battle-anchor matter, not this
- * reader's). The answer is cached for `PAGE_CACHE_MS` because the dialogue does not move and a read is
- * a process.
+ * the frame is not already a battle. The bright page that used to be claimed as a battle for ~10 s
+ * (live 2026-11-11 00:21:11) is fixed at the battle's own anchor: the turn-order column in
+ * `combat.ts`/`facts.ts`, so no claim reaches this reader's gate. The answer is cached for
+ * `PAGE_CACHE_MS` because the dialogue does not move and a read is a process.
  */
 export class HarkenPagePerceiver implements Perceiver {
   readonly #runner: OcrRunner | null;

@@ -1,6 +1,14 @@
+import { readFile } from 'node:fs/promises';
+import jpeg from 'jpeg-js';
 import { describe, expect, it } from 'vitest';
-import type { RgbaImage } from '../src/contracts.ts';
-import { classifyHarkenWords, readHarkenPage, rowsOfLines } from '../src/perception/harken-page.ts';
+import type { Frame, RgbaImage } from '../src/contracts.ts';
+import { AUTO_BUTTON, SPEED_BUTTON, WINDOW_RADIUS } from '../src/perception/facts.ts';
+import {
+  classifyHarkenWords,
+  HarkenPagePerceiver,
+  readHarkenPage,
+  rowsOfLines,
+} from '../src/perception/harken-page.ts';
 
 /**
  * The harken's pages by their **words** (operator rule 2026-11-11: the words are the solo decider; luma
@@ -64,5 +72,49 @@ describe('the harken page, by its words', () => {
       { text: '攻击', at: { x: 900, y: 700 }, width: 60, height: 24 },
     ]);
     expect(page).toBeNull();
+  });
+});
+
+/**
+ * The live failure this closes (2026-11-11 00:21:11): the exit's F walk arrived at the blessing page
+ * and the obelisk glow lit both battle-button windows, so the combat reader claimed the frame at
+ * confidence 1.0 - and this reader deferred to it ("a frame another screen already stands on is that
+ * screen's"). With the battle's turn-order anchor the claim is gone and the page is read.
+ */
+describe('the page on the frame that used to be combat', () => {
+  const FIXTURE = new URL('../testdata/screens/2026-11-11-harken-blessing/blessing.jpg', import.meta.url);
+
+  async function pastedPage(): Promise<Frame> {
+    const decoded = jpeg.decode(await readFile(FIXTURE), { useTArray: true });
+    const data = Uint8Array.from(decoded.data);
+    for (const centre of [SPEED_BUTTON, AUTO_BUTTON]) {
+      for (let y = centre.y - WINDOW_RADIUS; y <= centre.y + WINDOW_RADIUS; y += 1) {
+        for (let x = centre.x - WINDOW_RADIUS; x <= centre.x + WINDOW_RADIUS; x += 1) {
+          const offset = (y * decoded.width + x) * 4;
+          data[offset] = 250;
+          data[offset + 1] = 250;
+          data[offset + 2] = 250;
+          data[offset + 3] = 255;
+        }
+      }
+    }
+    const image: RgbaImage = { data, width: decoded.width, height: decoded.height };
+    return { atMs: 0, width: decoded.width, height: decoded.height, toRgba: async () => image };
+  }
+
+  it('names the blessing page, not combat, when the glow lights both button windows', async () => {
+    const perceiver = new HarkenPagePerceiver({
+      runner: { python: 'fake', script: 'fake' },
+      read: async () => [
+        { text: '魔力加护', at: { x: 900, y: 655 }, width: 84, height: 24 },
+        { text: '什么也不做', at: { x: 890, y: 910 }, width: 102, height: 23 },
+      ],
+    });
+    const observation = await perceiver.observe(await pastedPage());
+    expect(observation.screen).toBe('blessing-choice');
+    if (observation.screen === 'blessing-choice') {
+      expect(observation.confidence).toBeGreaterThanOrEqual(0.9);
+      expect(observation.rows[0]?.label).toBe('魔力加护');
+    }
   });
 });

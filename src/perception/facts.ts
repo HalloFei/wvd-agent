@@ -1,9 +1,10 @@
 /**
  * The cheap facts one frame offers about its own screen.
  *
- * Five measurements, each the smallest rect that answers its question, taken once per frame so that
+ * Six measurements, each the smallest rect that answers its question, taken once per frame so that
  * every perceiver reads the same numbers instead of re-deriving them: the minimap's arrow, the
- * centred title band's ink, the ink in the two battle-button windows, and the town's shop band.
+ * centred title band's ink, the ink in the two battle-button windows, the battle's turn-order column,
+ * and the town's shop band.
  * They are geometry of the 1920×1080 client (contracts §0.5): another size carries none of them,
  * and a recogniser that needs its own rects refuses that frame on its own.
  *
@@ -33,6 +34,39 @@ const INK_LUMA = 200;
 export const BUTTON_INK_MIN = 0.004;
 /** Both windows above this are strong evidence, rather than merely present. */
 export const BUTTON_INK_STRONG = 0.008;
+
+/**
+ * The battle's turn-order column: the band down the left edge where a battle draws its ACTIVE name bar
+ * and the stack of portrait cards, and where every other screen draws scenery. It is the anchor the
+ * two button windows cannot provide — a bright page (the harken's obelisk glow) lights both windows
+ * with no battle drawn at all (live 2026-11-11 00:21:11).
+ *
+ * The measurement is detail, not brightness: the band is cut into 8x8 blocks and a block counts when
+ * its luma standard deviation clears `DETAIL_STD_MIN`. A stack of cards draws edges and faces - high
+ * local contrast; a wall of rock, a sky and a glowing pillar are smooth gradients. Measured 2026-11-11
+ * over 1920x1080 frames (px of detail; the floor is 3 000):
+ *
+ * | frame | detail px |
+ * | --- | --- |
+ * | the five committed battle frames, both HUD layouts | 4 672-5 696 |
+ * | four battle frames saved during runs | 4 992-6 656 |
+ * | the harken's blessing page and floor list | **0** |
+ * | the map whose walls light the windows, the town, the 3-D view | **0** |
+ * | the revive QTE, the Dungeon Select list, the inn view | 0-128 |
+ * | the chest opener panel, the battle's skill panel | 768, 5 824 |
+ *
+ * The skill panel and the opener clear the floor and are *not* battles: their button windows do not
+ * both light, which is the other half of the gate. The floor sits 3.9x above the highest non-battle
+ * screen (768) and 1.55x below the lowest battle (4 672).
+ */
+export const TURN_ORDER_DETAIL_MIN = 3_000;
+
+/** The band the turn-order column occupies, client pixels: the name bar and the card stack. */
+const TURN_ORDER_BAND = { x: 0, y: 40, width: 180, height: 360 } as const;
+/** Detail is measured on 8x8 blocks: big enough to hold a card edge, small enough to sit between two. */
+const DETAIL_BLOCK = 8;
+/** A block whose luma varies this much carries drawn detail, not scenery (measured 2026-11-11). */
+const DETAIL_STD_MIN = 22;
 
 /**
  * The town's shop band: the eight facility glyphs (冒险者公会, 寺院, 郊外, 荒屋, 旅店, 打铁铺, 宝石商,
@@ -78,6 +112,8 @@ export interface FrameFacts {
   readonly autoInk: number;
   /** Ivory glyph ink in the town's shop band (`shopBandInk`): a battle is dark there. */
   readonly shopBandInkPx: number;
+  /** Detail px in the battle's turn-order column (`turnOrderDetailInk`): a page has none. */
+  readonly turnOrderDetailPx: number;
 }
 
 /** A frame the fixed rects were not measured at: every fact is absent, so nothing is ruled out. */
@@ -87,6 +123,7 @@ export const NO_FACTS: FrameFacts = {
   speedInk: 0,
   autoInk: 0,
   shopBandInkPx: 0,
+  turnOrderDetailPx: 0,
 };
 
 export function readFacts(image: RgbaImage): FrameFacts {
@@ -97,6 +134,7 @@ export function readFacts(image: RgbaImage): FrameFacts {
     speedInk: inkFraction(image, SPEED_BUTTON),
     autoInk: inkFraction(image, AUTO_BUTTON),
     shopBandInkPx: shopBandInk(image),
+    turnOrderDetailPx: turnOrderDetailInk(image),
   };
 }
 
@@ -132,6 +170,36 @@ export function shopBandInk(image: RgbaImage): number {
     }
   }
   return ink;
+}
+
+/**
+ * Detail px in the battle's turn-order column: the count of 8x8 blocks in `TURN_ORDER_BAND` whose luma
+ * standard deviation clears `DETAIL_STD_MIN`, times 64. One pass over a 180x360 band.
+ */
+export function turnOrderDetailInk(image: RgbaImage): number {
+  const { data, width, height } = image;
+  const x1 = Math.min(TURN_ORDER_BAND.x + TURN_ORDER_BAND.width, width);
+  const y1 = Math.min(TURN_ORDER_BAND.y + TURN_ORDER_BAND.height, height);
+  let busy = 0;
+  for (let y = TURN_ORDER_BAND.y; y + DETAIL_BLOCK <= y1; y += DETAIL_BLOCK) {
+    for (let x = TURN_ORDER_BAND.x; x + DETAIL_BLOCK <= x1; x += DETAIL_BLOCK) {
+      let sum = 0;
+      let sum2 = 0;
+      for (let dy = 0; dy < DETAIL_BLOCK; dy += 1) {
+        const row = (y + dy) * width;
+        for (let dx = 0; dx < DETAIL_BLOCK; dx += 1) {
+          const offset = (row + x + dx) * 4;
+          const value = (data[offset]! * 299 + data[offset + 1]! * 587 + data[offset + 2]! * 114) / 1000;
+          sum += value;
+          sum2 += value * value;
+        }
+      }
+      const mean = sum / (DETAIL_BLOCK * DETAIL_BLOCK);
+      const variance = sum2 / (DETAIL_BLOCK * DETAIL_BLOCK) - mean * mean;
+      if (variance > DETAIL_STD_MIN * DETAIL_STD_MIN) busy += 1;
+    }
+  }
+  return busy * DETAIL_BLOCK * DETAIL_BLOCK;
 }
 
 /** Whether the pixel `SHOP_STROKE_RADIUS` away in one of the four directions is a glyph's outline. */

@@ -3,7 +3,15 @@ import jpeg from 'jpeg-js';
 import { describe, expect, it } from 'vitest';
 import type { Frame, RgbaImage } from '../src/contracts.ts';
 import { CombatPerceiver } from '../src/perception/combat.ts';
-import { BUTTON_INK_MIN, readFacts, SHOP_BAND_INK_MIN } from '../src/perception/facts.ts';
+import {
+  AUTO_BUTTON,
+  BUTTON_INK_MIN,
+  readFacts,
+  SHOP_BAND_INK_MIN,
+  SPEED_BUTTON,
+  TURN_ORDER_DETAIL_MIN,
+  WINDOW_RADIUS,
+} from '../src/perception/facts.ts';
 import { screenStandings, settlesAgainst } from '../src/perception/screens.ts';
 
 const TOWN_LIVE = new URL('../testdata/screens/2026-11-07-town-live/', import.meta.url);
@@ -12,6 +20,7 @@ const LIVE = new URL('../testdata/screens/2026-10-25-live/', import.meta.url);
 const FFXI = new URL('../testdata/screens/2026-10-24-ffxi/', import.meta.url);
 const NAV_4F = new URL('../testdata/nav-2026-10-24-ffxi4f/', import.meta.url);
 const NAV = new URL('../testdata/nav-1024-0213/', import.meta.url);
+const HARKEN = new URL('../testdata/screens/2026-11-11-harken-blessing/', import.meta.url);
 
 /** The five committed frames the old measurement named combat, on both HUD layouts. */
 const BATTLES = [
@@ -63,5 +72,55 @@ describe('CombatPerceiver and the live town page (2026-11-07 21:14)', () => {
   it('still refuses a map whose walls fill both button windows', async () => {
     const observation = await new CombatPerceiver().observe(await frameAt(NAV, 'popup.jpg'));
     expect(observation.screen).toBe('unknown');
+  });
+});
+
+/**
+ * The battle's bright band and nothing else: the 2026-11-11 00:21:11 arrival at the harken was named
+ * combat at confidence 1.0 because the page's obelisk glow lit both button windows, and the reader had
+ * no other evidence. The paste puts exactly that band on the page's own frame.
+ */
+function withBattleWindows(image: RgbaImage): RgbaImage {
+  const data = Uint8Array.from(image.data);
+  for (const centre of [SPEED_BUTTON, AUTO_BUTTON]) {
+    for (let y = centre.y - WINDOW_RADIUS; y <= centre.y + WINDOW_RADIUS; y += 1) {
+      for (let x = centre.x - WINDOW_RADIUS; x <= centre.x + WINDOW_RADIUS; x += 1) {
+        const offset = (y * image.width + x) * 4;
+        data[offset] = 250;
+        data[offset + 1] = 250;
+        data[offset + 2] = 250;
+        data[offset + 3] = 255;
+      }
+    }
+  }
+  return { data, width: image.width, height: image.height };
+}
+
+describe('the battle anchor: the turn-order column (2026-11-11)', () => {
+  it('refuses a harken page even when a bright band lights both button windows', async () => {
+    // Live 2026-11-11 00:21:11: the exit's F walk arrived at the harken and the frame was named
+    // combat for ~10 s - no battle existed. The two ink windows were the reader's only evidence.
+    for (const name of ['blessing.jpg', 'floor-list.jpg']) {
+      const pasted = withBattleWindows(await imageAt(HARKEN, name));
+      const facts = readFacts(pasted);
+      // The paste clears the ink gate: without an anchor this frame is combat at 1.0.
+      expect(facts.speedInk, name).toBeGreaterThanOrEqual(BUTTON_INK_MIN);
+      expect(facts.autoInk, name).toBeGreaterThanOrEqual(BUTTON_INK_MIN);
+      const frame: Frame = { atMs: 0, width: 1920, height: 1080, toRgba: async () => pasted };
+      expect((await new CombatPerceiver().observe(frame)).screen, name).toBe('unknown');
+      // The page rules nothing out; it simply carries no battle HUD.
+      expect(settlesAgainst(screenStandings(facts), 'combat'), name).toBe(false);
+      expect(screenStandings(facts).find((s) => s.screen === 'combat')?.support, name).toBe(0);
+    }
+  });
+
+  it('measures the turn-order column on the battle and not on a page', async () => {
+    for (const [dir, name] of BATTLES) {
+      expect(readFacts(await imageAt(dir, name)).turnOrderDetailPx, name)
+        .toBeGreaterThanOrEqual(TURN_ORDER_DETAIL_MIN);
+    }
+    for (const name of ['blessing.jpg', 'floor-list.jpg']) {
+      expect(readFacts(await imageAt(HARKEN, name)).turnOrderDetailPx, name).toBe(0);
+    }
   });
 });

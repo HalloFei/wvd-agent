@@ -1960,10 +1960,7 @@ picks by label: it always taps the **first row** (the World's branch, one tap pe
 their own screens and never pay a process), cached for 2.5 s; the strip library stays as the no-OCR
 fallback. The OCR script now returns every line's box, so a word's place is the place to tap.
 
-Still owed: the combat guard. The page reader deliberately does not run on a frame a combat standing
-claims (that task is the battle's own anchor - the turn-order list or the party bars, card
-`t-mwax0ewl-id9grm`), so the one-tick `combat` misread of the harken arrival remains; it is harmless
-because the battle branch does nothing before the frame becomes unknown, and the page now names it.
+The combat misread of the harken arrival is now closed by the battle's own anchor (next section).
 
 ## The hand-made full atlas is wired, and it reads a live level-2 frame (2026-11-11)
 
@@ -2003,3 +2000,43 @@ the operator's call, to finish this branch. What it showed:
   `t-mw99g65m-3jm915`). That is the one navigation bug left between the atlas and a reliable entry.
 - The template sweep then saved the leg in **~30 s** (02:02:35 -> 02:03:05), selected 第三区-城内2F-, and
   the run entered the dungeon; it was paused there.
+
+## The battle's anchor is its turn-order column (2026-11-11)
+
+Live 2026-11-11 00:21:11: the exit's F walk arrived at the harken and the frame was named `combat` at
+confidence 1.0 for ~10 s - no battle existed. The battle reader's only evidence was near-white ink in
+the two 60x60 windows at 倍速/自動; the page's obelisk glow lit both, and the page reader defers to any
+standing >= 0.5, so the page was never read and the arrival was never named.
+
+The fix is the battle's **positive anchor**: a battle draws its ACTIVE name bar and the stack of
+portrait cards down the left edge, and no page, map, town or 3-D view draws anything there but smooth
+scenery. `facts.ts` cuts that band (x 0..180, y 40..400) into 8x8 blocks and counts the blocks whose
+luma standard deviation clears 22 - detail, not brightness, so a glow cannot fake it. Measured over
+the 1920x1080 corpus (detail px, floor 3 000):
+
+| frame | detail px |
+| --- | --- |
+| the five committed battle frames, both HUD layouts | 4 672-5 696 |
+| four battle frames saved during runs | 4 992-6 656 |
+| the harken's blessing page and floor list | **0** |
+| the map whose walls light the windows, the town, the 3-D view | **0** |
+| the revive QTE, Dungeon Select, the inn view | 0-128 |
+| the chest opener panel, the battle's skill panel | 768, 5 824 |
+
+`screenStandings` now supports `combat` only when **both** the windows and the column are drawn, and
+`battleHudUp` requires the column too (so the party reader, which shares that gate, can no longer read
+cards off a page either). The skill panel and the opener clear the column floor and are still not
+battles: their windows do not both light.
+
+Proved by tests, red first: `tests/combat.test.ts` pastes a bright 60x60 band over both windows of
+`testdata/screens/2026-11-11-harken-blessing/{blessing,floor-list}.jpg` - the frame that named combat
+before the change now answers `unknown`, with the standing's support 0 and nothing ruled out - and
+`tests/harken-page.test.ts` then reads that same pasted frame as `blessing-choice` (0.95), which is
+the live cascade this closes: no combat claim, so the page's OCR runs. Proved with
+`vitest run tests/combat.test.ts tests/harken-page.test.ts tests/classification.test.ts
+tests/party.test.ts` (31 passed), the consumers `tests/location.test.ts tests/screens-ffxi.test.ts
+tests/world.test.ts tests/heal-session.test.ts tests/session.test.ts tests/replay.test.ts` (216
+passed), and `tsc --noEmit`.
+
+Still owed on card `t-mwax0ewl-id9grm`: the live half - a farm run whose harken arrival is never named
+`combat` (the game has not been driven since the pause).

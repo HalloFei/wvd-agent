@@ -13,6 +13,7 @@
  * | minimap arrow px | 0 | 35 | 0 | 0 | 0 | 1 537 | 0–455 |
  * | title-band **text** ink px | 0–1 | 0 | 1 159–1 854 | 0 | 1 854 | 47 | 31–56 |
  * | both button windows ≥ 0.004 | yes | no | no (speed 0.0008–0.0019) | **yes** | no | no | no |
+ * | turn-order detail px | **4 672–6 656** | 64 | 0 | **0** | 0 | 768 | 128 |
  * | shop-band glyph ink px | 2–436 | 0–799 | 374–3 443 | **1 933–2 942** | 5 717 | 165–433 | 142–452 |
  *
  * Three consequences are encoded: **a battle draws no title bar, no minimap and no bright glyph band**,
@@ -21,6 +22,13 @@
  * draws no title and the arrow alone decides it: the operator's rule, *whenever a minimap, it is the
  * dungeon*. The town's name is white on a bright sky and counts as no title either; the town draws no
  * minimap and has its own recogniser.
+ *
+ * The turn-order row is the battle's **positive** anchor. The two button windows alone named a harken
+ * page combat for ~10 s on the 2026-11-11 00:21:11 arrival: the page's obelisk glow lit both windows,
+ * and no battle was drawn. A battle also draws its ACTIVE bar and portrait-card stack down the left
+ * edge; a page, a map, the town and the 3-D view draw smooth scenery there (the measurement and its
+ * table are in `facts.ts`). Supporting `combat` therefore needs both the windows **and** the column:
+ * a lit band on a page is no longer enough.
  *
  * The town is why the shop-band row exists. Its party panel's sparkle and the sunlit street sit in
  * both 60×60 button windows (0.0239 and 0.0288 on the 2026-11-07 live frame), so the windows alone
@@ -39,6 +47,7 @@ import {
   MINIMAP_ARROW_MIN,
   SHOP_BAND_INK_MIN,
   TITLE_BAR_INK_MIN,
+  TURN_ORDER_DETAIL_MIN,
   type FrameFacts,
 } from './facts.ts';
 
@@ -79,9 +88,11 @@ export function screenStandings(facts: FrameFacts): readonly ScreenStanding[] {
   const strong = facts.speedInk >= BUTTON_INK_STRONG && facts.autoInk >= BUTTON_INK_STRONG;
   // The town draws its shop glyphs where a battle draws a dim scene (2026-11-07).
   const glyphs = facts.shopBandInkPx >= SHOP_BAND_INK_MIN;
+  // The battle's own turn-order column: the anchor a bright page cannot fake (2026-11-11).
+  const column = facts.turnOrderDetailPx >= TURN_ORDER_DETAIL_MIN;
   return [
-    // A battle draws both buttons and neither a title bar, a minimap, nor a bright glyph band.
-    { screen: 'combat', support: buttons ? (strong ? 1 : 0.8) : 0, ruledOut: arrow || title || glyphs },
+    // A battle draws both buttons and its left-edge column, and no title bar, minimap or glyph band.
+    { screen: 'combat', support: buttons && column ? (strong ? 1 : 0.8) : 0, ruledOut: arrow || title || glyphs },
     // The 3-D view is the screen with the minimap; it has no title bar of its own.
     { screen: 'dungeon', support: arrow ? 0.8 : 0, ruledOut: title },
     // The map is the screen with a floor title. Its **player marker is arrow-shaped too**, so an arrow
