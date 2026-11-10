@@ -1820,3 +1820,41 @@ read on its own map cannot cancel it; the chest budget survives the map frame th
 acts on a number no frame supports; and the E walk's answer never updates the estimate it just disproved.
 The fix is not a ledger or a history - it is a trustworthy per-frame read and an owner that yields the
 moment the frame contradicts its order.
+
+## P1: the heal owns the frame it acts on, and the exit yields to the debt (2026-11-10)
+
+Branch `feat/heal-owns-the-frame`; the design record is
+`docs/specs/2026-11-10-heal-owns-the-frame-design.md`. This is the first piece of the ownership direction
+the operator picked after run 9.
+
+The 01:28 window of run 9 is the case it answers. The exit had held a claim since 01:27:09 and opened
+the map at 01:28:22; the heal episode started at 01:28:27 on a `dungeon` frame, its card step needed a
+settled view, nothing closes a map for a heal, and its wall-clock deadline (90 s) fired one second
+before the exit's own 110 s bound released the claim. The heal was not losing a claim fight - it could
+not produce the frame it acts on, and its clock counted frames it could never use.
+
+Three changes, one rule each:
+
+- **The map is a frame, not a step.** The episode closes it itself (`mapOpen` → `uncover`: the loop's
+  own map toggle, one Esc as the fallback) whatever its cursor holds, with its own waits and retries
+  (2 × 2.5 s, then `the map would not close`). The heal may start on the map for the same reason.
+- **The deadline is progress on the game's time.** Frames the game owns (a battle, a QTE, the chest
+  flow) are not the heal's time, and every send restarts the bound - the battle sequence's blank-frame
+  rule, applied to the heal.
+- **The exit yields to the debt, and only to a debt it can pay.** `policy/leave.ts`'s
+  `leaveWaitsForHeal(screen, healActive, owed)`: the dungeon side (walk view, map, character page)
+  waits; the harken, the stairs, town, loading and the world map do not, because the heal cannot be
+  paid there (the debt is the next floor's, or `#orientTo` cancels it). The claim site refuses and an
+  existing claim releases on its next pump, logged once as `the exit waits for the heal (owed)`.
+  **Nothing owed means nothing withheld**: with no debt and no chest, the exit issues exactly as
+  before - the E check, then F, proved by `tests/world.test.ts`.
+
+Accepted by `tests/heal-session.test.ts` (the override at any step, its bounded failure, both clocks),
+`tests/leave.test.ts` (the gate's table) and `tests/world.test.ts` ("closes a map that is in front of
+the heal", "issues the exit when nothing is owed"), with the full suite green after the change.
+
+Deferred, pinned rather than hidden: **P2** (the priority ladder of frame-driven phases, which removes
+the claims where they are not needed), **P4** (the game as the chest enumerator, which removes the
+single-frame budget), `HealSchedule.abandoned()` (still called only by its test - the next seam), and
+the uncover key order (G then Esc) is **not verified live**: the map's open was observed, its close only
+via a move. The bounded failure is the safety net, and a live probe should confirm the key.

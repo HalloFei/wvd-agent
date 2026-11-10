@@ -1715,6 +1715,35 @@ describe('a walk stays in flight through the screens it produces', () => {
     expect(starts()).toBe(1);
   });
 
+  it('closes a map that is in front of the heal: the episode owns the frame it acts on', async () => {
+    // Run 9, 01:28:27-01:29:57: the exit had opened the map, the card step needed a settled view,
+    // nothing closed the map, and the 90 s deadline read as a failure. P1 (2026-11-10): the episode
+    // presses the loop's own map toggle and resumes - a frame in front of it is not a wait.
+    const { world, host, actuator, perceiver, clock, healSteps } = makeWorld({ observation: dungeonView });
+    await started(world, host);
+    perceiver.observation = combatView;
+    clock.advance(100);
+    await world.tick();
+    perceiver.observation = dungeonView;
+    await tickUntilLogged(world, host, clock, 'the heal starts');
+    await world.tick();
+    expect(healSteps).toEqual(['card']);
+
+    // The dungeon map takes the frame: the heal closes it with the loop's own toggle, and sends
+    // nothing else on that tick.
+    perceiver.observation = dungeonMap;
+    const before = actuator.calls.length;
+    clock.advance(1_000);
+    await world.tick();
+    expect(actuator.calls.slice(before)).toEqual([`key ${SCAN.G} 60`]);
+    expect(healSteps).toEqual(['card']);
+
+    // The map gone and the page up: the episode resumes at the sparkle, the step after its card.
+    perceiver.observation = characterPageView;
+    for (let index = 0; index < 3; index += 1) { clock.advance(1_000); await world.tick(); }
+    expect(healSteps).toEqual(['card', 'sparkle']);
+  });
+
   it('heals once after a battle, and again after a chest, and not twice on the same view', async () => {
     const { world, host, perceiver, clock } = makeWorld({ observation: dungeonView });
     await started(world, host);
@@ -3676,6 +3705,16 @@ describe('the exit goal', () => {
     loop.clock.advance(5_200);                     // the scene stands still: the walk has arrived
     await loop.world.tick();
   }
+
+  it('issues the exit when nothing is owed: no heal debt, no chest on the map', async () => {
+    // The P1 gate withholds only a heal the party owes on a frame it can be paid from. With no debt
+    // and no chest, the leave claims and acts on the first frame it can: the E check, then F.
+    const loop = makeExitWorld();
+    await started(loop.world, loop.host);
+    await exitTheMap(loop);
+    expect(loop.host.logRecords.some((line) => line.message.includes('the exit waits for the heal'))).toBe(false);
+    expect(loop.host.logRecords.some((line) => line.message.includes('the heal starts'))).toBe(false);
+  });
 
   it('taps the matched 归还 on the harken page instead of owning the loop with no driver', async () => {
     // Live run 7: 06:00:02 "leaving: walking to this floor exit with F", 06:00:20 STATE running |

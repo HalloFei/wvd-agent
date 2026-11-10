@@ -25,8 +25,25 @@
  * There is no cursor, no step counter and no "current step": every tick starts from the frame. That
  * is the whole contract, and it is why an interrupted leave cannot resume on a stale assumption.
  */
-import type { Observation, Point } from '../contracts.ts';
+import type { Observation, Point, ScreenId } from '../contracts.ts';
 import { isExpectedFloor } from '../tasks/steps.ts';
+
+/** The frames a heal can be paid from: the walk view, the map (the episode can close it), the page. */
+const HEAL_SCREENS: ReadonlySet<ScreenId> = new Set<ScreenId>(['dungeon', 'dungeonmap', 'character-page']);
+
+/**
+ * Whether the leave must yield to the heal (P1, 2026-11-10).
+ *
+ * A heal episode that is running owns the interface, wherever it is. A debt the party owes is paid
+ * before the exit **on the dungeon side only**: at the harken, on the stairs or in town the heal
+ * cannot be paid there, so nothing is withheld and the exit proceeds (the debt is the next floor
+ * visit's, or the trip cancels it). Nothing owed means nothing withheld: the exit issues as before.
+ */
+export function leaveWaitsForHeal(screen: ScreenId | null, healActive: boolean, owed: boolean): boolean {
+  if (healActive) return true;
+  if (!owed) return false;
+  return screen !== null && HEAL_SCREENS.has(screen);
+}
 
 /** What the leave may do, as the frame allows it. */
 export type LeaveCommand =

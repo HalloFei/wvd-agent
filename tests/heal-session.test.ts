@@ -4,9 +4,11 @@ import { HealSession, type HealFacts } from '../src/policy/heal-session.ts';
 /** Every fact at rest: no page, no dialog, an unnamed frame the episode must wait on. */
 const idle: HealFacts = {
   settled: false, page: false, pageAt: null, dialog: false, dialogAt: null, dialogCancelAt: null,
-  message: false, messageAt: null, pageGone: false, suspended: false,
+  message: false, messageAt: null, pageGone: false, suspended: false, mapOpen: false,
 };
 const settled: HealFacts = { ...idle, settled: true };
+/** The dungeon map in front of the episode: not a step, the frame it closes first (P1, 2026-11-10). */
+const map: HealFacts = { ...idle, mapOpen: true };
 const page: HealFacts = { ...idle, page: true, pageAt: { x: 699, y: 1_012 } };
 const dialog: HealFacts = { ...idle, dialog: true, dialogAt: { x: 1_087, y: 802 }, dialogCancelAt: { x: 850, y: 802 } };
 const pageGone: HealFacts = { ...idle, pageGone: true };
@@ -111,5 +113,51 @@ describe('the heal episode', () => {
     // Past the pace, still inside the sparkle's answer window: the retry waits for the dialog.
     expect(session.next(page, 2_000)).toEqual({ kind: 'wait', why: 'waiting for the answer' });
     expect(session.next(page, 4_500)).toEqual({ kind: 'send', step: 'sparkle' });
+  });
+
+  it('closes the map before the cursor s step: the episode takes back the frame it acts on', () => {
+    // P1 (2026-11-10): the exit opened the map under a running heal and the card step waited for a
+    // settled view nothing would produce. The map is a frame, not a step: whatever the cursor holds,
+    // the episode closes it first, and the World's command for it is the loop's map toggle.
+    const session = new HealSession();
+    session.enter(0, true);                                   // the cursor is the sparkle
+    expect(session.next(map, 1_000)).toEqual({ kind: 'send', step: 'uncover' });
+    send(session, 1_000);
+    // The map is still up: the wait is the uncover's own answer window, not the sparkle's pace.
+    expect(session.next(map, 2_000)).toEqual({ kind: 'wait', why: 'waiting for the answer' });
+    // The map is gone: the cursor resumes at the sparkle - it never moved to the uncover.
+    expect(session.next(page, 4_000)).toEqual({ kind: 'send', step: 'sparkle' });
+  });
+
+  it('bounds a map that will not close: its own retries, then a typed failure', () => {
+    const session = new HealSession();
+    session.enter(0, true);
+    session.next(map, 1_000); send(session, 1_000);
+    session.next(map, 4_000); send(session, 4_000);
+    expect(session.next(map, 7_000)).toEqual({ kind: 'failed', why: 'the map would not close' });
+  });
+
+  it('does not spend the deadline while the game owns the frame', () => {
+    // The battle sequence's blank-frame rule, for the heal: a 40 s battle is the game's time. The old
+    // clock was wall time, so the 01:28 heal died 90 s after it started no matter what the game did.
+    const session = new HealSession({ deadlineMs: 5_000 });
+    session.enter(0, true);
+    session.next(page, 1_000); send(session, 1_000);
+    for (let at = 2_000; at <= 42_000; at += 8_000) {
+      expect(session.next(suspended, at)).toEqual({ kind: 'wait', why: 'suspended' });
+    }
+    // The battle over and the dialog up: it resumes with the budget it had, not a spent clock.
+    expect(session.next(dialog, 43_000)).toEqual({ kind: 'send', step: 'restore', at: { x: 1_087, y: 802 } });
+  });
+
+  it('bounds the wait, not the episode: every send restarts the clock', () => {
+    // A heal whose four steps are slow is not failing; the bound is "nothing made progress".
+    const session = new HealSession({ deadlineMs: 5_000 });
+    session.enter(0);
+    session.next(settled, 1_000); send(session, 1_000);
+    session.next(page, 5_500); send(session, 5_500);
+    session.next(dialog, 10_000); send(session, 10_000);
+    session.next(page, 14_500); send(session, 14_500);
+    expect(session.next(pageGone, 19_000)).toEqual({ kind: 'done', unverified: false });
   });
 });

@@ -97,7 +97,7 @@ import { openerCardCentre, openerSlot } from './perception/opener.ts';
 import { openerFor } from './actions/battle.ts';
 import { chooseOpener } from './policy/chest.ts';
 import { nextOrientStep, type OrientCommand } from './policy/orient.ts';
-import { nextLeaveStep, type LeaveCommand } from './policy/leave.ts';
+import { leaveWaitsForHeal, nextLeaveStep, type LeaveCommand } from './policy/leave.ts';
 import { StageRegistry, type StageName } from './policy/stage-registry.ts';
 import { recoverStep } from './policy/recover.ts';
 import { chooseInnRest } from './policy/inn.ts';
@@ -833,6 +833,8 @@ export class WvdWorld implements World {
    */
   /** The step the heal last waited on (step + reason): one wait costs one log line. */
   #healWaitOn: string | null = null;
+  /** The uncover override's attempts: the loop's map toggle first, one Esc as the fallback. */
+  #uncoverTries = 0;
   /** The screen the last frames named, and how many in a row: the stable-frame gate. */
   #stableScreen: ScreenId | null = null;
   #stableCount = 0;
@@ -954,6 +956,8 @@ export class WvdWorld implements World {
   }
   /** The leave asked for the loop and was refused: one line per leave episode. */
   #leaveRefused = false;
+  /** Said once per debt: the exit asked for the loop and the heal's debt held it (P1, 2026-11-10). */
+  #leaveHealRefused = false;
   /** A scripted stage asked for the loop and was refused: one line per stage episode. */
   #stageRefused = false;
   /** Travel failures spent on the leave, so a dead destination cannot be retried forever. */
@@ -1659,12 +1663,18 @@ export class WvdWorld implements World {
     // (its card step waits for the stricter "settled" fact inside the episode).
     if (this.#heal === null && !waiting && this.#healSchedule.owed
       && (observation.screen === 'character-page'
-        || (this.#mode.mode === 'dungeon' && observation.screen === 'dungeon' && this.#stableCount >= 2))) {
+        // The map is a frame the episode can take back (P1, 2026-11-10): it starts and closes it,
+        // instead of waiting for another stage to close a map the heal never opened.
+        || (this.#mode.mode === 'dungeon'
+          && (observation.screen === 'dungeonmap'
+            || (observation.screen === 'dungeon' && this.#stableCount >= 2))))) {
       const due = this.#healSchedule.due(now);
       if (due.due) {
         this.#heal = new HealSession({ stepMs: HEAL_STEP_MS, deadlineMs: HEAL_SESSION_DEADLINE_MS });
         this.#heal.enter(now, observation.screen === 'character-page');
         this.#healWaitOn = null;
+        this.#uncoverTries = 0;
+        this.#leaveHealRefused = false;
         this.#host?.log.info(
           `wvd: the heal starts (${due.cause})${observation.screen === 'character-page' ? ' on a page already up' : ''}`,
         );
@@ -1697,6 +1707,8 @@ export class WvdWorld implements World {
           const unverified = decision.unverified;
           this.#heal = null;
           this.#healWaitOn = null;
+          this.#uncoverTries = 0;
+          this.#leaveHealRefused = false;
           this.#healSchedule.completed();
           this.#host?.log.info(unverified
             ? 'wvd: the heal is over (unverified: no dialog was seen); the farm continues'
@@ -1706,6 +1718,8 @@ export class WvdWorld implements World {
         case 'failed': {
           this.#heal = null;
           this.#healWaitOn = null;
+          this.#uncoverTries = 0;
+          this.#leaveHealRefused = false;
           const rearmed = this.#healSchedule.gaveUp(now);
           this.#host?.log.warn(
             `wvd: the heal failed (${decision.why}); `
@@ -1718,11 +1732,15 @@ export class WvdWorld implements World {
             `wvd: heal step ${decision.step} from ${observation.screen} (stable ${this.#stableCount}`
             + `${decision.at === undefined ? '' : `, at ${decision.at.x},${decision.at.y}`})`,
           );
-          const sent = decision.step === 'card' || decision.step === 'sparkle'
-            ? await this.#commands.healStep(decision.step)
-            : decision.at !== undefined
-              ? await this.#commands.tapPoint(decision.at)
-              : await this.#commands.escape();
+          if (decision.step !== 'uncover') this.#uncoverTries = 0;
+          const sent = decision.step === 'uncover'
+            // The map in front of the heal: the loop's own map toggle first, one Esc as the fallback.
+            ? await (this.#uncoverTries++ === 0 ? this.#commands.openMap() : this.#commands.escape())
+            : decision.step === 'card' || decision.step === 'sparkle'
+              ? await this.#commands.healStep(decision.step)
+              : decision.at !== undefined
+                ? await this.#commands.tapPoint(decision.at)
+                : await this.#commands.escape();
           if (sent.ok) this.#heal.sent(this.#now());
           else {
             this.#heal.refused(this.#now());
@@ -3375,6 +3393,13 @@ export class WvdWorld implements World {
         // on the screens the exit walks (the harken page says `wait`). `#staging` is not set for the
         // leave path: it has no cursor to keep.
         if (task.leave !== undefined && intent.name === 'exit') {
+          // The heal before the leave (P1, 2026-11-10): a debt the party owes on a dungeon-side frame
+          // is paid first, and the exit neither claims nor acts until it is spent. Nothing owed means
+          // nothing withheld - the exit proceeds exactly as before (policy/leave.ts).
+          if (this.#healBlocksLeave(this.#lastObservation)) {
+            this.#logLeaveWaitsForHeal();
+            return;
+          }
           const claimed = this.#stages.claim('exit', now);
           if (!claimed.ok) {
             this.#logLeaveRefused(claimed.heldBy);
@@ -3597,6 +3622,18 @@ export class WvdWorld implements World {
    * point, a result box, the settled farm view, and the game's own screens (the only suspension:
    * battle, QTE, death, and the chest flow the route then finishes).
    */
+  /** Whether the leave owes the heal the loop (policy/leave.ts, P1 2026-11-10). */
+  #healBlocksLeave(observation: Observation | null): boolean {
+    return leaveWaitsForHeal(observation?.screen ?? null, this.#heal !== null, this.#healSchedule.owed);
+  }
+
+  /** Said once per debt: the exit asked for the loop and the heal's debt held it. */
+  #logLeaveWaitsForHeal(): void {
+    if (this.#leaveHealRefused) return;
+    this.#leaveHealRefused = true;
+    this.#host?.log.info('wvd: the exit waits for the heal (owed)');
+  }
+
   #healFacts(observation: Observation): HealFacts {
     const page = observation.screen === 'character-page';
     const dialog = observation.screen === 'quick-heal';
@@ -3611,6 +3648,7 @@ export class WvdWorld implements World {
       message,
       messageAt: message ? observation.at : null,
       pageGone: (observation.screen === 'dungeon' || observation.screen === 'dungeonmap') && this.#stableCount >= 2,
+      mapOpen: observation.screen === 'dungeonmap',
       // The game's modal screens, and the chest flow — the farm's own work, exactly like a battle.
       // Not suspended on the chest's approach and opening, the episode held the tick while the party
       // stood at a chest: the 打开 prompt was never accepted and the heal spent its 90 s deadline on a
@@ -3640,6 +3678,13 @@ export class WvdWorld implements World {
    */
   async #leaveStep(route: TaskLeaveRoute, context: TickContext): Promise<boolean> {
     const { observation } = context;
+    // A claim made before the debt armed yields here (P1, 2026-11-10): the exit releases the loop
+    // instead of opening the map the heal needs, and re-claims once the debt is spent.
+    if (this.#healBlocksLeave(observation)) {
+      this.#stages.release('exit');
+      this.#logLeaveWaitsForHeal();
+      return true;
+    }
     // The last reachable-chest check (operator, 2026-11-09): before the leave presses F on the farm
     // floor, ask the game itself with E (移动至宝箱) when the map draws no chest. A chest answer is the
     // farm continuing; the probe's own tick check (above) owns the wait.

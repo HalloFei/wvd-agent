@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MapState, Observation, Point, ScreenId } from '../src/contracts.ts';
-import { nextLeaveStep, type LeaveContext } from '../src/policy/leave.ts';
+import { leaveWaitsForHeal, nextLeaveStep, type LeaveContext } from '../src/policy/leave.ts';
 
 /**
  * The leave's decision table (contracts §10, the goal form).
@@ -106,6 +106,22 @@ describe('nextLeaveStep', () => {
     ] as const) {
       expect(nextLeaveStep(screen(id), context(ENTRY)), id).toEqual({ kind: 'yield' });
     }
+  });
+
+  it('yields to a heal only where the heal can be paid', () => {
+    // P1 (2026-11-10): the exit waits for a heal debt on the dungeon side; off it (the harken, the
+    // stairs, town, the world map) the heal cannot be paid there, so the exit is not withheld.
+    for (const id of ['dungeon', 'dungeonmap', 'character-page'] as const) {
+      expect(leaveWaitsForHeal(id, false, true), id).toBe(true);
+    }
+    for (const id of ['harken-menu', 'worldmap', 'dungeon-select', 'town', 'loading', 'unknown'] as const) {
+      expect(leaveWaitsForHeal(id, false, true), id).toBe(false);
+    }
+    // A running episode owns the interface wherever the game happens to be.
+    expect(leaveWaitsForHeal('harken-menu', true, false)).toBe(true);
+    // Nothing owed: nothing withheld.
+    expect(leaveWaitsForHeal('dungeon', false, false)).toBe(false);
+    expect(leaveWaitsForHeal(null, false, false)).toBe(false);
   });
 
   it('is a frame function, not a cursor: the same frame always gets the same order', () => {

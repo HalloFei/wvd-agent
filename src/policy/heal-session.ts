@@ -14,6 +14,10 @@
  *   3 RESTORE  the dialog must have gone            (dialog stable -> one 恢复 tap at its matched point)
  *   4 CLOSE    the page must be gone                (page/dialog -> Esc, or the matched cancel)
  *
+ * A **frame in front of the episode** is not a step: the dungeon map is closed first, whatever the
+ * cursor holds (`HealFacts.mapOpen`, the P1 rule of 2026-11-10), so a map another stage opened cannot
+ * make the card step wait for a view nothing will produce.
+ *
  * Every step is **verified by its own material**, never by a timer, and the interruptions that matter
  * are the game's own screens — a battle, a chest QTE, a death — **and the chest flow** (the prompt,
  * the opener panel, the lid, the loot card), which is the farm's own work: the episode is *suspended*
@@ -31,7 +35,13 @@
  */
 import type { Point } from '../contracts.ts';
 
-export type HealStepKind = 'card' | 'sparkle' | 'restore' | 'close';
+export type HealStepKind = 'uncover' | 'card' | 'sparkle' | 'restore' | 'close';
+
+/**
+ * The steps whose command is a heal tap. `uncover` is the map's own toggle, the World's command: the
+ * episode names the act, the composition root decides which key does it.
+ */
+export type HealTapKind = Exclude<HealStepKind, 'uncover'>;
 
 /** What one frame offers the episode. The World builds it; the episode asks no one else. */
 export interface HealFacts {
@@ -49,6 +59,12 @@ export interface HealFacts {
   readonly messageAt: Point | null;
   /** The page and its dialog are gone and a farm view has held: the heal is over. */
   readonly pageGone: boolean;
+  /**
+   * The dungeon map is up. It is a frame in front of the episode, not a step: whatever the cursor
+   * holds, the episode closes it first (operator's P1, 2026-11-10). A map another stage left open was
+   * what starved the 01:28 heal: the card step waited for a settled view nothing would produce.
+   */
+  readonly mapOpen: boolean;
   /**
    * The game owns the frame: battle, chest QTE, revive, death — and the chest flow (prompt, panel,
    * opening, loot), the farm's own work. The step is kept.
@@ -73,17 +89,27 @@ export interface HealSessionOptions {
    * card's page takes ~3 s to draw, the dialog ~1-2 s after the sparkle — re-sending at the pace
    * pressed the sparkle twice before the dialog had a chance (live 2026-11-09).
    */
-  readonly waits: { readonly card: number; readonly sparkle: number; readonly restore: number; readonly close: number };
+  readonly waits: {
+    readonly uncover: number;
+    readonly card: number; readonly sparkle: number; readonly restore: number; readonly close: number;
+  };
   /** Taps one step gets before it is given up: card, sparkle, restore, close. */
-  readonly retries: { readonly card: number; readonly sparkle: number; readonly restore: number; readonly close: number };
-  /** The whole episode's wall-clock bound (a real hang, not a slow animation). */
+  readonly retries: {
+    readonly uncover: number;
+    readonly card: number; readonly sparkle: number; readonly restore: number; readonly close: number;
+  };
+  /**
+   * The bound on **progress**: how long the episode may go without a send. It is not the episode's
+   * age - a battle it waits out is the game's time, and a slow four-step heal is not failing
+   * (P1, 2026-11-10).
+   */
   readonly deadlineMs: number;
 }
 
 const DEFAULT: HealSessionOptions = {
   stepMs: 900,
-  waits: { card: 4_000, sparkle: 3_000, restore: 2_500, close: 2_000 },
-  retries: { card: 2, sparkle: 2, restore: 2, close: 2 },
+  waits: { uncover: 2_500, card: 4_000, sparkle: 3_000, restore: 2_500, close: 2_000 },
+  retries: { uncover: 2, card: 2, sparkle: 2, restore: 2, close: 2 },
   deadlineMs: 90_000,
 };
 
@@ -99,6 +125,16 @@ export class HealSession {
   #stepFirstSendAtMs: number | null = null;
   readonly #sends = [0, 0, 0, 0];
   #unverified = false;
+  /** The last frame the episode made progress on, on the game's time (suspension excluded). */
+  #progressAtMs = 0;
+  /** The game's modal time, accumulated: a battle and the chest flow are not the heal's time. */
+  #suspendedTotalMs = 0;
+  #suspendedAtMs: number | null = null;
+  /** The uncover override's own budget and answer window: it is not the cursor's step. */
+  #uncoverSends = 0;
+  #uncoverFirstSendAtMs: number | null = null;
+  /** The step the last `next` returned, so `sent` counts the right counter. */
+  #owedStep: HealStepKind | null = null;
 
   constructor(options: Partial<HealSessionOptions> = {}) {
     this.#options = {
@@ -115,6 +151,7 @@ export class HealSession {
    */
   enter(nowMs: number, atPage = false): void {
     this.#enteredAtMs ??= nowMs;
+    this.#progressAtMs = this.#seen(nowMs, false);
     if (atPage) this.#advanceTo(1);
   }
 
@@ -127,9 +164,24 @@ export class HealSession {
   /** What the episode wants this tick. The caller sends at most one thing. */
   next(facts: HealFacts, nowMs: number): HealDecision {
     if (this.#enteredAtMs === null) return { kind: 'wait', why: 'not entered' };
-    if (nowMs - this.#enteredAtMs >= this.#options.deadlineMs) return { kind: 'failed', why: 'deadline' };
+    const seen = this.#seen(nowMs, facts.suspended);
+    // The bound is "nothing made progress", not "the episode is old": a heal the game interrupts must
+    // keep its budget, and a heal that keeps sending is not failing (P1, 2026-11-10).
+    if (seen - this.#progressAtMs >= this.#options.deadlineMs) return { kind: 'failed', why: 'deadline' };
     if (facts.suspended) return { kind: 'wait', why: 'suspended' };
+    // The map is a frame, not a step: whatever the cursor holds, the episode closes it first.
+    if (facts.mapOpen) return this.#record(this.#uncover(nowMs));
+    return this.#record(this.#decide(facts, nowMs));
+  }
 
+  /** Remember the step a send names, so `sent` can count it (the uncover override included). */
+  #record(decision: HealDecision): HealDecision {
+    this.#owedStep = decision.kind === 'send' ? decision.step : null;
+    return decision;
+  }
+
+  /** What the cursor asks for on this frame; the clock and the map are `next`'s business. */
+  #decide(facts: HealFacts, nowMs: number): HealDecision {
     switch (STEPS[this.#step]) {
       case 'card': {
         // The page may already be up (a leftover): the card is satisfied without a tap.
@@ -199,6 +251,41 @@ export class HealSession {
     }
   }
 
+  /**
+   * Close the map the episode cannot heal through (P1, 2026-11-10): the episode's own bound and answer
+   * window, so a map that will not close is a typed failure, never a wait to the deadline.
+   */
+  #uncover(nowMs: number): HealDecision {
+    if (this.#uncoverSends >= this.#options.retries.uncover) {
+      return { kind: 'failed', why: 'the map would not close' };
+    }
+    if (this.#lastSendAtMs !== null && nowMs - this.#lastSendAtMs < this.#options.stepMs) {
+      return { kind: 'wait', why: 'paced' };
+    }
+    if (this.#uncoverFirstSendAtMs !== null
+      && nowMs - this.#uncoverFirstSendAtMs < this.#options.waits.uncover) {
+      return { kind: 'wait', why: 'waiting for the answer' };
+    }
+    return { kind: 'send', step: 'uncover' };
+  }
+
+  /**
+   * The episode's clock on the game's time: frames the game owns (a battle, a QTE, the chest flow) do
+   * not count. The battle sequence already excludes its blank frames this way; the heal's old clock
+   * was wall time, so any interruption spent it.
+   */
+  #seen(nowMs: number, suspended: boolean): number {
+    if (suspended) {
+      this.#suspendedAtMs ??= nowMs;
+      return nowMs - this.#suspendedTotalMs - (nowMs - this.#suspendedAtMs);
+    }
+    if (this.#suspendedAtMs !== null) {
+      this.#suspendedTotalMs += nowMs - this.#suspendedAtMs;
+      this.#suspendedAtMs = null;
+    }
+    return nowMs - this.#suspendedTotalMs;
+  }
+
   /** Why a step may not be sent yet: the minimum pace, then the step's own answer window. */
   #pause(step: HealStepKind, nowMs: number): HealDecision | null {
     if (this.#lastSendAtMs !== null && nowMs - this.#lastSendAtMs < this.#options.stepMs) {
@@ -212,7 +299,15 @@ export class HealSession {
 
   /** The command was sent and returned ok: the pace starts here and the step's budget is spent. */
   sent(nowMs: number): void {
+    const step = this.#owedStep;
+    this.#owedStep = null;
     this.#lastSendAtMs = nowMs;
+    this.#progressAtMs = this.#seen(nowMs, false);
+    if (step === 'uncover') {
+      this.#uncoverSends += 1;
+      this.#uncoverFirstSendAtMs ??= nowMs;
+      return;
+    }
     this.#stepFirstSendAtMs ??= nowMs;
     this.#sends[this.#step] = (this.#sends[this.#step] ?? 0) + 1;
   }
@@ -220,6 +315,7 @@ export class HealSession {
   /** The command was refused (not foreground): the pace applies, the step stays owed. */
   refused(nowMs: number): void {
     this.#lastSendAtMs = nowMs;
+    this.#owedStep = null;
   }
 
   /** The step the cursor is on, for the log. */
