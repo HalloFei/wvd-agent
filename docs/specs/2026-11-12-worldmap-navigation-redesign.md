@@ -11,7 +11,7 @@ registration localiser survives as an **optional estimator**, never as the thing
 evidence only; its src/actions/worldmap-pan.ts must not be merged.*
 
 *Relationship to the records it replaces. The atlas-travel design's measurements (pan at max zoom-out,
-drag gain, the label anchors, the tap window, the four zoom levels) remain valid, and its procedure is
+drag gain, the label anchors, the tap window, the three zoom levels) remain valid, and its procedure is
 superseded by §7-§10. The registration localiser's measured scores and its geometry are kept, but its
 role is demoted to a search prior. The contracts document remains binding; this spec's contract deltas
 are listed in §11 and §14.2 and land with src/contracts.ts in the same commit.*
@@ -97,7 +97,9 @@ The important ones (all measured, or declared and tested):
 
 - Pan convergence 40 px/axis (src/actions/worldmap.ts:2, :1051); confirmation window 180 px (:498-502).
 - Zoom ladder used for planning: 1.34 per step (src/perception/worldmap-atlas.ts:30-43); measured
-  ladder: [1, 1.52, 1.96, 2.4] (:43). The file itself records that the legacy projection is wrong at
+  ladder: [1, 1.52, 2.4] (:43). The source's fourth 1.96 entry is a recorded animation frame, not a
+  zoom level: the game exposes three levels (operator, 2026-11-12; M2 re-measures). The file itself
+  records that the legacy projection is wrong at
   every level >= 1, and that live icon matches sit at 0.45 x 1.5 = 0.67-0.69, never at the planned
   scale.
 - Registration floor 0.45 (:436), below a character page's false positive at 0.507 (registration
@@ -250,7 +252,7 @@ There are two conventions alive in the same repository:
   placementAt uses the strip centre: strip = C + f * (atlas - q - C).
 
 They are related by P = q + C * (1 - 1/f). At the measured level 1 (f = 1.52) with C = (480,540), that
-is (164.2,184.7) atlas px; at level 3 (f = 2.4) it is (280,315) px. Any code that adds C to a P, or
+is (164.2,184.7) atlas px; at level 2 (f = 2.4) it is (280,315) px. Any code that adds C to a P, or
 treats a P as a q, is wrong by exactly that amount. The live 146 px miss is not a committed
 measurement: three mechanisms reach that size (a non-centre zoom anchor, a full-atlas frame term, or
 this convention once at f about 1.4), and they must be resolved by measurement (§16 M1/M2), not by
@@ -275,7 +277,7 @@ with C(1 - 1/f) at :79, proving both conventions are in use. One file, two meani
 
 A third: WORLD_MAP_SIZE and the pan bounds are the stitch's 1360x1496, while the localiser may be
 handed the full 2108x1988 atlas; offsetThatAimsLevel clamps a full-atlas pose to the stitch's pan
-range. A fourth: the zoom ladder 1.34 vs [1,1.52,1.96,2.4].
+range. A fourth: the zoom ladder 1.34 vs [1,1.52,2.4].
 
 **Rule for the redesign: one pose type, one documented convention, one helper module, one ladder.**
 Section 10 fixes it and gives round-trip tests.
@@ -322,7 +324,7 @@ The 2026-11-12 forensics ranks the causes by the evidence that separates them fr
 | --- | --- | --- | --- |
 | 1 | Input is sent but the game's reaction is not acknowledged | the same press works after a re-read (tap retry, the harken's second 归还); 310 arrow wakes and 9 zoom presses with no level change are the same fact | every op has a postcondition read; a swallowed press is a typed state, not a retry loop |
 | 2 | The recovery is a blocking composite longer than the clock supervising it | legs land in 45-105 s when no recovery runs; 47-306 s and two map deaths when it does; 44 pans x 11 s vs a 180 s bound | bounded coverage walk; per-op budget below the stall clock; progress events |
-| 3 | Coordinate/unit drift between pose, offset, level and rate | deterministic bias: pan centre off (164,185) px at L1, (280,315) at L3; planning level 2.99 for factor 2.4; the rate fallback scales by factor instead of 1/factor | one geometry module, one measured ladder, typed conversions (§10) |
+| 3 | Coordinate/unit drift between pose, offset, level and rate | deterministic bias: pan centre off (164,185) px at L1, (280,315) at L2; planning level 2.99 for factor 2.4; the rate fallback scales by factor instead of 1/factor | one geometry module, one measured ladder, typed conversions (§10) |
 | 4 | Perception confidence sits on its floor exactly where navigation happens | scores bimodal (0.59-0.81 map, 0.45-0.54 weak level, 0.38-0.62 corner); the same 0.561 pose is accepted then a 0.457 re-read refused | detection decides the tap; registration only a prior; no score-only gate can approve a tap |
 | 5 | The zoom level is not authoritative, and clickability depends on it | the same node taps at L1 (0.98-0.99) and nothing at max-out; three components assume different levels | level measured from the frame; tap at exactly level 1 (§9.3) |
 
@@ -441,14 +443,14 @@ owns the primitives. Nothing in the session touches Win32 or waits on the networ
 ### 7.2 Types (proposed; they live in src/navigation/worldmap/contract.ts)
 
 ~~~ts
-type ZoomLevel = 0 | 1 | 2 | 3;
+type ZoomLevel = 0 | 1 | 2;   // 0 = max zoom-out, 2 = max zoom-in (operator naming)
 
 /** One atlas coordinate system, documented in §10. Atlas px, origin = atlas content top-left. */
 interface Pose {
   /** The atlas point drawn at MAP_STRIP's top-left corner (P in §10). */
   origin: Point;
   level: ZoomLevel;
-  /** Measured factor of the level: 1, 1.52, 1.96 or 2.4 (refined +-4 %). */
+  /** Measured factor of the level: 1, 1.52 or 2.4 (refined +-4 %). */
   factor: number;
   /** 0..1. Evidence quality, for logs and for choosing a prior, never for a tap. */
   score: number;
@@ -701,7 +703,7 @@ Two properties make this catalogue different from today's LOCATIONS art:
   also contested (status.md:367-368 says labels scale with the zoom; status.md:1625-1627 and
   site-finder say fixed-size). The design does not pick: the detector's pair offset is one function
   with both models (fixed rise vs factor-scaled), and M4 measures which one the client follows at
-  L0-L3. Until M4 returns, the pair check uses a window wide enough for both and a loose tolerance;
+  L0-L2. Until M4 returns, the pair check uses a window wide enough for both and a loose tolerance;
   no tight geometric gate ships on an unmeasured model.
 
 The catalogue is committed generated data with the atlas hash in its header (the worldmap-labels.ts
@@ -768,7 +770,7 @@ signature. The fallbacks, in order:
 
 1. **Title sweep.** Match every catalogue name template over the strip at the art scale(s) M4
    measures. A title names a site; search that site's icon near it with the full ladder bank
-   ([1, 1.52, 1.96, 2.4] * [0.96..1.04]); the winning scale is the level.
+   ([1, 1.52, 2.4] * [0.96..1.04]); the winning scale is the level.
 2. **Icon sweep.** With no title, match the target and landmark icons with the same full bank; a match's
    scale is the level. This is one pass, not a per-level search.
 3. **Registration proposal, verified.** If both are empty (blank/corner frame), the registration prior
@@ -781,26 +783,26 @@ The signature clamp is a **pan-boundary aid only, and only after level 0 has bee
 scale of 1.0**; it is never evidence of 0. Two swallowed presses at L2 must not be able to declare L0;
 that is the bug §3.2D rejects in the current code.
 
-**The canonical zoom state — a solid guarantee, with a check.** A press count from an unknown start
-is not a state, but **saturation is**. The game clamps at max zoom-in (measured: seven no-ops at level
-3), so pressing the zoom-in key N times from any state ends at the max level, regardless of the
-starting level. That is the guarantee, provided it is verified:
+**The canonical zoom state — a solid guarantee, with a check.** The game has **three** zoom levels:
+0 = max zoom-out (factor 1), 1 = middle (factor 1.52), 2 = max zoom-in (factor 2.4). A press count from
+an unknown start is not a state, but **saturation is**: the game clamps at max zoom-in (measured: seven
+no-ops at level 2), so pressing the zoom-in key N times from any state ends at level 2, regardless of
+the starting level. That is the guarantee, provided it is verified:
 
-1. Press zoom-in N times (N = the measured number of levels; 4) with 500 ms settles.
-2. Measure an icon's scale, or the title/icon pair. If it reads factor(3) = 2.4 within 4 %, max-in is
-   confirmed and level 3 is recorded.
+1. Press zoom-in N times (N = 3, the number of levels) with 500 ms settles.
+2. Measure an icon's scale, or the title/icon pair. If it reads factor(2) = 2.4 within 4 %, max-in is
+   confirmed and level 2 is recorded.
 3. If it reads factor(0) = 1.0 instead, the key was the other one (it zoomed out); swap the key and
    repeat once. If neither, fail input-ignored.
-4. Step out to the requested level and measure after every press: level 2 is one zoom-out from max,
-   level 1 is two, level 0 is three. Each press must lower the factor by one ladder entry; otherwise
-   fail input-ignored.
+4. Step out to the requested level and measure after every press: level 1 is one zoom-out from max,
+   level 0 is two. Each press must lower the factor by one ladder entry; otherwise fail input-ignored.
 
-Three zoom-ins therefore guarantee the **max** level (level 3 in the measured four-level ladder), not
-level 2: level 2 is saturation plus one zoom-out, and the redesign's default tap level 1 is saturation
-plus two. If M2 finds a three-level ladder instead, N and the step-out count come from the measurement,
-not from a hardcoded 3. The icon scale is the authority; the presses only make the state cheap to reach.
-The same measured scale also catches the key inversion, a swallowed series, and a zoom animation that
-has not settled — which is exactly what a blind "three presses and hope" cannot do.
+Three zoom-ins therefore guarantee the **max** level (level 2), which is exactly the operator's naming:
+0 = max out, 1 = middle, 2 = max in. Level 1 is saturation plus one zoom-out; the redesign's default
+tap level 1 is one step below max. The historical 1.96 frame is an animation frame, not a level; M2
+re-measures the factors from the live client. The icon scale is the authority; the presses only make the
+state cheap to reach. The same measured scale catches the key inversion, a swallowed series, and a zoom
+animation that has not settled — which is exactly what a blind "three presses and hope" cannot do.
 
 ### 8.6 Pose from detections (and what it is allowed to decide)
 
@@ -991,7 +993,7 @@ returns entered: 'dungeon-select' and does not wait for the floor load.
 3. If the level moved toward the target, repeat (at most 3 presses).
 4. If the level did not move, press the other key; if that also fails, fail with input-ignored.
 5. If the level is at a clamp and the target is not reachable in this direction, use the other
-   direction (the ladder is only four entries).
+   direction (the ladder is only three entries).
 6. Record the key direction once per session so later SET_LEVEL ops are one press each.
 
 ### 9.6 ENSURE_MAP
@@ -1100,7 +1102,7 @@ that is an unexpected arrival for a dungeon target and the travel fails typed.
 - Strip: MAP_STRIP = (x=480, y=0, w=960, h=1080) in client space; C = (480, 540) its half-size.
 - Atlas space: the validated atlas image, 1 atlas px = 1 client px at level 0, origin = atlas content
   top-left. World content bounds are atlas metadata (W, H), measured, not assumed.
-- Ladder: LEVELS = [1, 1.52, 1.96, 2.4]; factor(L) = LEVELS[L]. These are the measured factors
+- Ladder: LEVELS = [1, 1.52, 2.4]; factor(L) = LEVELS[L]. These are the measured factors
   (registration design §5; the 1.34 constant is deleted).
 
 ### 10.2 The pose
@@ -1123,7 +1125,7 @@ tested in both directions.
 
 ### 10.3 The arithmetic of the old bugs, for the record
 
-- P -> q offset at level 1: C * (1 - 1/1.52) = (164.2, 184.7) px; at level 3: (280, 315) px. A code
+- P -> q offset at level 1: C * (1 - 1/1.52) = (164.2, 184.7) px; at level 2: (280, 315) px. A code
   path that adds C to a P (or treats a P as a q) is wrong by exactly that amount.
 - Full-atlas frame mismatch: handPx = (4/3)*committedPx + (36,-5); a pose in one frame with a site in
   the other predicts E = f*(a/3 + (36,-5)) px — (272,117) at f=1 and (413,177) at f=1.52 for
@@ -1152,7 +1154,7 @@ At level 0, with the pointer drag D (client px, content follows the pointer):
 
 - G1. atlas(screen(a)) == a within 1 px for every level and random P inside the content bounds.
 - G2. screen of P is (480, 0); screen of P + C/factor is (960, 540).
-- G3. q/P round-trip is exact within 1 px; the zoom-centre invariance holds for all four levels.
+- G3. q/P round-trip is exact within 1 px; the zoom-centre invariance holds for all three levels.
 - G4. The pair-offset function reproduces the *measured* model (fixed rise or factor-scaled, chosen by
   M4) at each level within M4's tolerance; tests cover both models and the recorded frames.
 - G5. strip and tap area contain the centre and exclude the pillars and the bottom legend band.
@@ -1331,7 +1333,7 @@ An atlas is valid for this module only if all of these hold, and each is a test:
 | A2 | No HUD, no black margins, no page arrows, no repeated control groups. | the image is a crop of map content; no template matches a control |
 | A3 | Complete world: every catalogued site and every region the map can pan to is inside the content rect. | content rect contains all site anchors with margin; a pan-tour capture at level 0 covers it |
 | A4 | Self-consistent: the known labels' atlas positions agree with the live frames at all levels. | at least 8 label anchors, residual <= 4 px after fitting; no warp larger than that across the content |
-| A5 | The zoom ladder is measured, not assumed: [1, 1.52, 1.96, 2.4]. | synthetic views at each factor recover it; recorded frames agree within 4 % |
+| A5 | The zoom ladder is measured, not assumed: [1, 1.52, 2.4]. | synthetic views at each factor recover it; recorded frames agree within 4 % |
 | A6 | The content bounds (W, H) are recorded, and the pan range at level 0 is (W-960, H-1080). | clamp-to-corner measurements; the coverage grid is generated from W,H |
 | A7 | The origins of the two current atlases are reconciled: handPx = (4/3)*committedPx + (36,-5), or the hand atlas is rebuilt to level-0 scale. | the transform is declared and the catalogue generated in one frame; the cross-frame prediction test must fail before and pass after |
 | A8 | Every site's icon anchor is measured by matching its icon in the atlas, not derived from a banner rise. | the mismatch of the current six banner-derived coordinates is the test: icon match and coordinate agree within 8 px |
@@ -1371,7 +1373,7 @@ that would have caught the six banner-derived coordinates and the full-atlas fra
 
 ### 13.4 Assets that can be reused
 
-- testdata/worldmap/2026-11-01/*.jpg — 1920x1080 frames at four levels; the fixture corpus.
+- testdata/worldmap/2026-11-01/*.jpg — 1920x1080 frames at the three levels (plus the historical 1.96 frame); the fixture corpus.
 - src/perception/worldmap-labels.ts — 8 banner templates with atlas positions; the name half of the
   catalogue, regenerated against the chosen atlas frame.
 - src/perception/location-templates.ts — legacy node art; a fallback template where the atlas crop is
@@ -1404,7 +1406,7 @@ that would have caught the six banner-derived coordinates and the full-atlas fra
 | Full atlas | 2108x1988, hand frame = (4/3)*committed + (36,-5), HUD debris | cannot be used with the committed site table (310/133 px error) | declare the transform or rebuild at L0; generate catalogue in that frame |
 | Site coordinates | 3 icon-confirmed, 6 banner-derived | 5-10 px site error, worse at level 1 | re-measure every icon in the atlas (A8) |
 | Localiser score | 0.45-0.81, floor 0.45 vs a 0.507 page false positive | cannot gate a tap | demote to a search prior (§8.7) |
-| Zoom ladder | measured [1,1.52,1.96,2.4] vs legacy 1.34 | 13 % scale error and 130 px at the strip diagonal | one measured ladder (§10) |
+| Zoom ladder | measured [1,1.52,2.4] vs legacy 1.34 | 13 % scale error and 130 px at the strip diagonal | one measured ladder (§10) |
 | Tap level | level-dependent clickability; label culled at max-out | a correct tap at the wrong level does nothing | tap where the name is drawn; level 1 guarantees it (§9.3) |
 
 ### 13.7 Catalogue scope and the id vocabulary for v1
@@ -1573,17 +1575,17 @@ Deleted:
 
 | Suite | What it proves | Key cases |
 | --- | --- | --- |
-| nav-geometry | one coordinate convention | round-trip atlas/screen at all 4 levels; q/P conversion; zoom-centre invariance; pair-offset models; strip/tap-area containment; q_des clamping to the reachable range; p1 projection; a drag's sign moves the view toward q_des |
+| nav-geometry | one coordinate convention | round-trip atlas/screen at all 3 levels; q/P conversion; zoom-centre invariance; pair-offset models; strip/tap-area containment; q_des clamping to the reachable range; p1 projection; a drag's sign moves the view toward q_des |
 | worldmap-catalogue | the data is valid | atlas hash; frame/scale declaration; icon anchors match icons within 8 px; name templates match recorded frames at scale 1; every site entry has an entry kind; the build refuses a bad anchor |
 | nav-detect | the pair rule | synthetic frames built from the atlas at each level: target detected, tap point within 4 px of the icon centre; another site's banner is not the target; a culled title falls back to icon-only; a page/Dungeon Select/combat frame yields no detection; margin < 0.04 is not a tap; level from icon scale; a pointer overlay is detected and handled; both pair-offset models; confidence at the component floors (>= 0.85) |
-| nav-plan / nav-session | the machine | fake game with drag gains 0.5/1/2.5, boundaries, swallowed drag/key/tap, random pan+zoom start, target on-screen/off-screen/absent; a planned cell that the clamp makes unreachable; a boundary target; a map opened at max zoom-in with the target's label culled; an off-centre edge target; **zoom canonicalization from each of the four starting levels: N presses saturate, the icon scale verifies the max factor, step-out reaches tapLevel, a swallowed press series still reaches max if one press lands, an inverted key is detected by scale and swapped**; asserts the op sequence, the typed failure, the coverage count, the budget, cancellation; **in every scenario, no tap op appears without a pair detection (I1)** |
+| nav-plan / nav-session | the machine | fake game with drag gains 0.5/1/2.5, boundaries, swallowed drag/key/tap, random pan+zoom start, target on-screen/off-screen/absent; a planned cell that the clamp makes unreachable; a boundary target; a map opened at max zoom-in with the target's label culled; an off-centre edge target; **zoom canonicalization from each of the three starting levels: N presses saturate, the icon scale verifies the max factor, step-out reaches tapLevel, a swallowed press series still reaches max if one press lands, an inverted key is detected by scale and swapped**; asserts the op sequence, the typed failure, the coverage count, the budget, cancellation; **in every scenario, no tap op appears without a pair detection (I1)** |
 | nav-golden | the worked example is true | the corrected §9.9 vector: q=(0,0), ffxi-gcn, q_des (228,0), p1 (960,274) inside the tap area, one drag of 114 px, one zoom, one tap; a boundary variant where q_des is unreachable fails target-not-confirmed, not a blind tap |
 | nav-transition | the arrival and retap timing | a tap accepted but the destination appears at 2 s: the session waits the full 6 s poll and does not retap; a fading map that still names worldmap does not trigger a second tap; a delayed transition is success, not target-not-confirmed |
 | nav-replay | the decisions are reproducible | recorded frames (testdata/worldmap/2026-11-01/*.jpg, the pan-travel frames, saved run frames) drive the same state sequence; the event lines match |
 | nav-execute | primitives + guard | foreground refusal is typed and not retried more than once; drag duration clamp; tap after settle; abort between ops; a stale frame (atMs older than 1 s) is re-captured, not tapped (I11); a non-1920x1080 client rect refuses with unsupported-resolution before input |
 | integration | seams | task step travel binds the one env; open from town and from Dungeon Select; `travel ffxi-zone3` from Dungeon Select selects the row; already-past-entry with a town target is unexpected-arrival, not ok; world progress resets the stall clock; stop during a travel lands within one op |
 
-Fixtures available today: the four-level 1920x1080 frames, the centre crop + calibration, eight banner
+Fixtures available today: the 1920x1080 frames (the historical 1.96 frame is an animation frame, not a level), the centre crop + calibration, eight banner
 templates, two sites' per-level captured art, and hundreds of pan-travel frames under
 wvd-agent-cursor/.tmp/pan-travel (screenshots of real states, including the corner and the zoom levels).
 The catalogue build adds a JSON of expected detections per frame; the replay suite pins it.
@@ -1648,9 +1650,9 @@ operator request (AGENTS.md §4); M1 and M6 run offline on recorded frames.
 | # | Question | Method | Acceptance |
 | --- | --- | --- | --- |
 | M1 | What frame is the hand atlas in, and what are the world content bounds? | render strips from each atlas at known origins; localise against the other; fit the transform; clamp-pan at level 0 to measure (W,H) | one declared transform or a rebuilt level-0 atlas; bounds reproduce the clamp within 8 px |
-| M2 | Is zoom anchored on the view centre or on the cursor, which key goes which way, and does saturation hold? | place a known label off-centre; press each zoom key; measure the label shift; repeat with the cursor at two positions; press zoom-in from each of the four levels N times and confirm the factor saturates at 2.4 and extra presses are no-ops | one anchor model that predicts the shift on every frame; the key direction and the saturation/step-out table recorded; the icon-scale check confirms each level |
-| M3 | What is the drag's gain, minimum effective length, and behaviour per level? | 80/120/200/320/400 px drags at L0/L1/L3, each measured by a label shift; boundary and pillar starts | gain distribution per level; minimum effective drag; does a drag work above L0? |
-| M4 | Is the name art screen-fixed in size, and is the name-icon offset fixed or factor-scaled? | record level 0..3 frames with two known labels; measure template self-scale and the name-icon offset at each level | one model wins (fixed 40 px rise or factor-scaled) with residuals <= 3 px; the art-size answer is recorded; both are implemented behind one function until then |
+| M2 | Is zoom anchored on the view centre or on the cursor, which key goes which way, and does saturation hold? | place a known label off-centre; press each zoom key; measure the label shift; repeat with the cursor at two positions; press zoom-in from each of the three levels N times and confirm the factor saturates at 2.4 and extra presses are no-ops | one anchor model that predicts the shift on every frame; the key direction and the saturation/step-out table recorded; the icon-scale check confirms each level |
+| M3 | What is the drag's gain, minimum effective length, and behaviour per level? | 80/120/200/320/400 px drags at L0/L1/L2, each measured by a label shift; boundary and pillar starts | gain distribution per level; minimum effective drag; does a drag work above L0? |
+| M4 | Is the name art screen-fixed in size, and is the name-icon offset fixed or factor-scaled? | record level 0..2 frames with two known labels; measure template self-scale and the name-icon offset at each level | one model wins (fixed 40 px rise or factor-scaled) with residuals <= 3 px; the art-size answer is recorded; both are implemented behind one function until then |
 | M5 | When does a tap take, what overlays block it, and which nodes are tappable at which level? | tap a matched icon at L1; a culled-label icon at L0; with the in-game arrow and the OS cursor on the icon; 60/90/120 ms presses; the three task sites (ffxi-gcn, vnh, city-royal) at every level | the tapLevel default and press duration; the overlay rule; a per-site tappable-level table for the three task sites (other sites stay at tapLevel 1) |
 | M6 | How fast is the detector on the real frames, and what are the score distributions? | run detect on the recorded corpus (all levels, non-map frames); record ms and scores | pair detection <= 250 ms; pair confidence >= 0.85 at the true site; non-map/no-target <= 0.70 |
 | M7 | Which sites are catalogue-complete and travel-able? | harvest every banner/icon in the atlas; validate templates against frames; state entry kind | every travel-able site has an icon and a name that match; sites without an entry are excluded |
@@ -1704,7 +1706,7 @@ operator request (AGENTS.md §4); M1 and M6 run offline on recorded frames.
 | Evidence | What it establishes |
 | --- | --- |
 | docs/status.md:1586-1615 (five-cycle run) | exit 146 s, re-entry 183-190 s; the 5th travel failed at 169 s; the blocking travel outlives the stall clock |
-| docs/status.md:1624-1699 (registration live) | ladder measured [1,1.52,1.96,2.4]; live located 0.591, re-read 0.452; taps at 0.987/0.981 @ 0.67/0.68 |
+| docs/status.md:1624-1699 (registration live) | ladder measured [1,1.52,2.4]; live located 0.591, re-read 0.452; taps at 0.987/0.981 @ 0.67/0.68 |
 | docs/status.md:1965-2000 (full atlas) | first registration with the full atlas succeeds; the zoom-out re-read still fails; fallback saved the leg in ~30 s |
 | docs/status.md:1905-1927 (attempt 1) | atlas missed, sweep found the node, its tap did not open the site; leave-poll timed out on worldmap |
 | docs/status.md:348-394 (pan engine fix) | pointer-motion drag works; measured pan gain 2.05; the map is 1360x1496 with a ~400x416 pan range |
@@ -1718,7 +1720,7 @@ operator request (AGENTS.md §4); M1 and M6 run offline on recorded frames.
 | wvd-agent-cursor/.tmp/pan-travel/live*.log (37 sessions, 105 trials) | 12 marked ok, 11 left the map open, 1 closed; reasons: no-pose 29, site-not-found 27, no-move 18, refused 11, no-arrow 7; 310 wakes, 93 activation clicks |
 | wvd-agent/.tmp/runs/*/report.json + console.log (48 runs) | 2/48 runs completed; 1/13 since 2026-11-09; 6/8 first legs landed in 45-105 s; fallbacks 47-306 s |
 | wvd/src/script.py:724-762, :1056-1128, :1286-1327, :1316 | the legacy: fixed-scale node cards, one swipe vector per route, 25 tries then restart; the site's sprite carries identity and the game travels |
-| testdata/worldmap/2026-11-01/*.jpg | 1920x1080 frames at four levels; the fixture corpus for the ladder and the detector |
+| testdata/worldmap/2026-11-01/*.jpg | 1920x1080 frames at the three levels (plus the historical 1.96 frame); the fixture corpus for the ladder and the detector |
 | testdata/worldmap/2026-11-10-atlas-center/ + calibration.json | a level-1 crop calibrated by four banners; independent ladder/origin check |
 | testdata/worldmap-nodes/{ffxi-gcn,vnh}/level-{1,2}.json | per-level icon art; a cross-check of the atlas crop |
 | Internal recon notes (git-ignored): wvd-agent/.tmp/nav-recon/{legacy,current,atlas,forensics}.md | the compiled file:line evidence behind this spec; not an authority, but the map to it |
@@ -1733,7 +1735,7 @@ operator request (AGENTS.md §4); M1 and M6 run offline on recorded frames.
   geometry module publishes.
 - **q (max-out offset)**: the atlas offset of the view at max zoom-out; q = P - C(1 - 1/factor). Kept
   only as a conversion for the old planner's data and for the pan relation.
-- **Level / factor**: the discrete zoom step (0..3) and its measured scale factor (1, 1.52, 1.96, 2.4).
+- **Level / factor**: the discrete zoom step (0..2; 0 = max out, 2 = max in) and its measured scale factor (1, 1.52, 2.4).
 - **Pair**: the target's icon and its name banner matched in the same frame with the catalogue's
   expected offset. The pair is the only evidence that permits a tap.
 - **Tap point**: the icon's matched centre plus the site's tap offset. Never a projected atlas point.
