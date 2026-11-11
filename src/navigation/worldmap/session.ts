@@ -1,0 +1,239 @@
+/**
+ * The travel session driver: observe, decide, execute, repeat (spec §7.3, §12.2; plan Task 4).
+ *
+ * This is the Phase-1 adapter around Task 3's pure reducer. One pass is:
+ *
+ *   observeNext()  a fresh capture, decoded; the screen read; the target's pair detected; the pose
+ *                  built from the pair's icon and measured level (the real pipeline), or — in a test
+ *                  — the view the env's perceive seam answers (no image fixture, no game process).
+ *   next(view)     the reducer's one decision, with the state it must carry forward.
+ *   execute(op)    Task 4's OpExecutor: the one primitive, its settle, progress and the event line.
+ *
+ * The loop is bounded by the reducer's own 90 s budget on the frame clock (view.atMs), and by the
+ * abort signal checked before every op. Failure is a value: every exit is a NavOutcome.
+ *
+ * The environment is deliberately the session's, not the World's: it names the actuator, the capture,
+ * the screen reader, the clock and the three observers, and nothing that only the World owns (focus,
+ * the stored atlas, the navigator switch). `createNavigationEnv` is the one builder the dispatcher
+ * uses; its clock defaults to performance.now, the domain of Frame.atMs (contracts §1).
+ */
+import type { Actuator, Frame, Observation, ScreenId } from '../../contracts.ts';
+import type {
+  NavFailure, NavOutcome, PairMatch, Pose, SessionState, SiteTemplate, WorldMapView,
+} from './contract.ts';
+import { detectTarget } from './detect.ts';
+import { MAP_STRIP, factorOf, tapAreaRect } from './geometry.ts';
+import { OpExecutor } from './execute.ts';
+import { createSessionState, next, type Step } from './machine.ts';
+
+/** What the session needs from the caller. `perceive` is the test seam; production omits it. */
+export interface TravelEnv {
+  readonly actuator: Actuator;
+  readonly capture: () => Promise<Frame>;
+  readonly observe: (frame: Frame) => Promise<Observation>;
+  readonly sleep: (ms: number) => Promise<void>;
+  /** The frame clock: Frame.atMs is performance.now (contracts §1). */
+  readonly now: () => number;
+  readonly abort?: AbortSignal;
+  readonly log?: (line: string) => void;
+  readonly progress?: () => void;
+  /** The engine's client rect; the session refuses any size but 1920x1080 (§12.5). */
+  readonly clientSize?: { readonly width: number; readonly height: number };
+  /**
+   * The test seam: replaces the detect+geometry half of observeNext with a scripted view.
+   * `screen` is what the real screen reader answered for `frame`, so a fake still drives the
+   * reducer's screen gate. Production omits it.
+   */
+  readonly perceive?: (frame: Frame, screen: ScreenId) => Promise<WorldMapView>;
+}
+
+/** The builder's input: the session environment except the defaults it supplies. */
+export type TravelDeps = Omit<TravelEnv, 'now' | 'clientSize' | 'perceive'> & {
+  readonly now?: () => number;
+};
+
+/**
+ * The one navigation-env builder (plan Task 5): the caller names the collaborators it has and gets
+ * the session's environment back. The clock default is the frame clock, never the wall clock — the
+ * reducer compares `view.atMs` with `startedAtMs`, so a different domain would silently disable
+ * the budget.
+ */
+export function createNavigationEnv(deps: TravelDeps): TravelEnv {
+  return { ...deps, now: deps.now ?? (() => performance.now()) };
+}
+
+/** The session's public shape: the live state, and the two calls a driver makes. */
+export interface TravelSession {
+  readonly state: SessionState;
+  observeNext(): Promise<WorldMapView>;
+  next(view: WorldMapView): Step;
+}
+
+/** A fresh session for one target, purpose and environment. State is created on env.now(). */
+export function createTravelSession(
+  target: SiteTemplate,
+  purpose: 'entry' | 'leave' | 'orient',
+  env: TravelEnv,
+): TravelSession {
+  return new Session(target, purpose, env);
+}
+
+class Session implements TravelSession {
+  readonly #env: TravelEnv;
+  #state: SessionState;
+
+  constructor(target: SiteTemplate, purpose: 'entry' | 'leave' | 'orient', env: TravelEnv) {
+    this.#env = env;
+    this.#state = createSessionState(target, purpose, env.now());
+  }
+
+  get state(): SessionState {
+    return this.#state;
+  }
+
+  /**
+   * One observation. Capture, decode and the screen read always run, because the screen gate is the
+   * reducer's own rule (§8.8); with no perceive seam, a worldmap frame is then detected and posed.
+   */
+  async observeNext(): Promise<WorldMapView> {
+    const frame = await this.#env.capture();
+    const image = await frame.toRgba();
+    const observation = await this.#env.observe(frame);
+    const screen = observation.screen;
+    if (this.#env.perceive !== undefined) return this.#env.perceive(frame, screen);
+    if (screen !== 'worldmap') {
+      return {
+        atMs: frame.atMs,
+        screen,
+        image,
+        level: this.#state.level,
+        pose: null,
+        target: null,
+        landmarks: [],
+        tapArea: tapAreaRect(),
+      };
+    }
+    const target = this.#state.target;
+    const hint = this.#state.level;
+    const pair = detectTarget(image, target, hint === null ? {} : { levelHint: hint });
+    return {
+      atMs: frame.atMs,
+      screen,
+      image,
+      level: pair?.level ?? hint,
+      pose: pair === null ? null : poseFromPair(target, pair),
+      target: pair,
+      landmarks: [],
+      tapArea: tapAreaRect(),
+    };
+  }
+
+  next(view: WorldMapView): Step {
+    const step = next(this.#state, view);
+    this.#state = step.state;
+    return step;
+  }
+}
+
+/**
+ * The pose a matched pair proves (spec §10.2): P = iconAtlas − (icon.at − stripOrigin) / factor, with
+ * the level the icon's own scale measured. Null when the pair has no icon or no measured level; the
+ * reducer converts P to q (= origin − C·(1 − 1/f)) when it needs the max-out offset.
+ */
+export function poseFromPair(target: SiteTemplate, pair: PairMatch): Pose | null {
+  if (pair.icon === null || pair.level === null) return null;
+  const factor = factorOf(pair.level);
+  return {
+    origin: {
+      x: target.iconAtlas.x - (pair.icon.at.x - MAP_STRIP.x) / factor,
+      y: target.iconAtlas.y - (pair.icon.at.y - MAP_STRIP.y) / factor,
+    },
+    level: pair.level,
+    factor,
+    score: pair.icon.score,
+    by: 'pair',
+  };
+}
+
+/**
+ * Run one travel session to its outcome (spec §12.2's Phase-1 loop).
+ *
+ * The reducer checks the 90 s budget from each view's own clock; this driver only enforces the two
+ * things a reducer cannot: the client-size guard before the first input, and the abort signal
+ * between ops. Every executed op reports progress and one event line (the executor's job), so the
+ * World's stall clock can see a travel that is still working.
+ */
+export async function runTravel(
+  target: SiteTemplate,
+  env: TravelEnv,
+  purpose: 'entry' | 'leave' | 'orient',
+): Promise<NavOutcome> {
+  if (env.clientSize !== undefined && (env.clientSize.width !== 1_920 || env.clientSize.height !== 1_080)) {
+    return {
+      ok: false,
+      reason: 'unsupported-resolution',
+      state: 'ensure-map',
+      detail: 'client ' + env.clientSize.width + 'x' + env.clientSize.height + '; the map needs 1920x1080',
+      ops: 0,
+      ms: 0,
+    };
+  }
+  const session = createTravelSession(target, purpose, env);
+  const executor = new OpExecutor(env);
+  // A function call, not an inline comparison: the signal changes across the loop's awaits, so a
+  // second inline check would be narrowed away by the first.
+  const stopped = (): boolean => env.abort?.aborted === true;
+  let phase: SessionState['phase'] = session.state.phase;
+
+  for (;;) {
+    if (stopped()) {
+      return failure('cancelled', session.state, env.now() - session.state.startedAtMs);
+    }
+    const view = await session.observeNext();
+    const step = session.next(view);
+    if (step.state.phase !== phase) {
+      phase = step.state.phase;
+      env.log?.('wvd: nav state ' + phase + ' at ' + Math.round(view.atMs) + 'ms — ' + step.state.lastEvidence);
+    }
+    const decision = step.decision;
+    if (decision.kind !== 'op') {
+      env.log?.(outcomeLine(decision.outcome));
+      return decision.outcome;
+    }
+    const result = await executor.execute(decision.op);
+    if (!result.ok) {
+      const elapsed = view.atMs - step.state.startedAtMs;
+      // A stop that landed inside the op is a cancellation, not a refused input (§12.5).
+      if (stopped()) return failure('cancelled', step.state, elapsed);
+      const detail = result.detail === undefined ? result.reason : result.reason + ': ' + result.detail;
+      return failure('input-refused', step.state, elapsed, detail);
+    }
+  }
+}
+
+function failure(
+  reason: NavFailure,
+  state: SessionState,
+  ms: number,
+  detail?: string,
+): NavOutcome {
+  const outcome: NavOutcome = {
+    ok: false,
+    reason,
+    state: state.phase,
+    ops: state.attempts.taps + state.attempts.drags + state.attempts.zoomPresses,
+    ms: Math.max(0, ms),
+  };
+  return detail === undefined ? outcome : { ...outcome, detail };
+}
+
+/** The outcome as the console log's last line (§12.4): the failure names its state and detail. */
+function outcomeLine(outcome: NavOutcome): string {
+  if (outcome.ok) {
+    const entered = outcome.entered === undefined ? '' : ' to ' + outcome.entered;
+    return 'wvd: nav outcome entered' + entered + ' (' + outcome.ops + ' ops, ' + Math.round(outcome.ms) + 'ms)';
+  }
+  const detail = outcome.detail === undefined ? '' : ' — ' + outcome.detail;
+  return 'wvd: nav outcome ' + outcome.reason + ' in ' + outcome.state
+    + ' (' + outcome.ops + ' ops, ' + Math.round(outcome.ms) + 'ms)' + detail;
+}
