@@ -733,7 +733,9 @@ Per frame:
    M4 fixes the model. When it holds, the pair is confirmed and tapPoint = icon centre + tapOffset.
    Confidence is defined as site-finder.ts:118 defines it:
    confidence = min(iconScore, nameScore) + 0.1 * max(iconScore, nameScore), capped at 1. At the
-   component floors (icon 0.82, name 0.80) that is 0.884, above I1's 0.85; a test pins the floor case.
+   component floors (icon 0.82, name 0.80) that is 0.882, above I1's 0.85. The absolute 0.84 name
+   gate makes the exact 0.80 floor unreachable; the reachable worst case (name just above 0.84, icon
+   about 0.82) is about 0.904, and a test pins both cases.
 4. **Level-0 icon fallback.** At level 0 the game culls colliding names. If no name is found, match the
    icon alone over the strip at scales [0.96..1.04] * 1.0, floor 0.85, and require the best peak to
    beat the next peak by 0.05. An icon-only detection is a SEEK result, not a tap: the machine centres
@@ -1772,7 +1774,7 @@ reviewer can re-check each one:
 | A7 overlay remedy presses the icon | game arrow moved by a WASD nudge (no click); OS cursor has no move primitive (M8), typed pointer-overlay failure instead of a drag (§8.8, §9.8). |
 | A8 level-0 tap unmeasured | tap at the site's tapLevel (default 1); level 0 only for a descriptor set from M5; M5 covers the three task sites (§9.3, §16.1). |
 | A9 adapter drops dungeon-select | explicit destination dispatch before any session; test for travel ffxi-zone3 from Dungeon Select (§12.2, §15.1). |
-| M1 confidence formula | site-finder formula stated; floors give 0.884 >= 0.85; test at the floors (§8.4, I1, nav-detect). |
+| M1 confidence formula | site-finder formula stated; component floors give 0.882 >= 0.85, the reachable 0.84/0.82 case about 0.904; test at both (§8.4, I1, nav-detect). |
 | M2 no SessionState | SessionState + Decision types; the reducer is (state, view) -> Decision (§7.2, §7.3). |
 | M3 incomplete failure mapping | one row per NavFailure, including budget and input-refused (§11). |
 | M4 budgets sum > 90 s | phase budgets are ceilings inside one 90 s global budget; I6 says so (§9.7, I6). |
