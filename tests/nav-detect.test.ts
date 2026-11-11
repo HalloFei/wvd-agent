@@ -13,7 +13,9 @@ import type { MatchTemplate } from '../src/perception/match.ts';
 import { findTemplate } from '../src/perception/match.ts';
 import type { PairMatch, SiteTemplate } from '../src/navigation/worldmap/contract.ts';
 import { buildCatalogue } from '../src/navigation/worldmap/catalogue.ts';
-import { detectTarget, measureLevel, pairOffset } from '../src/navigation/worldmap/detect.ts';
+import {
+  detectLandmarks, detectTarget, measureFrameLevel, measureLevel, pairOffset,
+} from '../src/navigation/worldmap/detect.ts';
 import { MAP_STRIP, factorOf } from '../src/navigation/worldmap/geometry.ts';
 import { LABEL_ANCHORS, siteById } from '../src/perception/worldmap-atlas.ts';
 
@@ -233,6 +235,77 @@ describe('pairOffset', () => {
     expect(pairOffset(scaledTarget(), 0)).toEqual({ x: 50, y: -100 });
     expect(pairOffset(scaledTarget(), 1)).toEqual({ x: 76, y: -152 });
     expect(pairOffset(scaledTarget(), 2)).toEqual({ x: 120, y: -240 });
+  });
+});
+
+describe('measureFrameLevel', () => {
+  it('measures each rung from the icon scale alone, with no level hint', () => {
+    const target = fixedTarget();
+    for (const level of [0, 1, 2] as const) {
+      const buffer = blank();
+      stamp(buffer, NAME, { x: 760, y: 500 });
+      stamp(buffer, ICON, { x: 880, y: 360 }, factorOf(level));
+
+      // The whole-strip scan finds the site's icon and names the rung its scale measures (§8.5).
+      expect(measureFrameLevel(frameOf(buffer), [target])).toBe(level);
+    }
+  });
+
+  it('measures from another catalogue site when the target is not in the frame', () => {
+    const other = fixedTarget({
+      id: 'synthetic-other',
+      icon: pattern(90, 90, 4),
+      iconAtlas: { x: 200, y: 700 },
+      nameAtlas: { x: 150, y: 760 },
+    });
+    const buffer = blank();
+    stamp(buffer, other.icon, { x: 700, y: 600 }, factorOf(2));
+
+    // The target's own templates are absent: the frame's level is still measured, which is what lets
+    // SEEK pose from a landmark instead of failing "level unmeasured" before the first drag.
+    expect(measureFrameLevel(frameOf(buffer), [fixedTarget(), other])).toBe(2);
+  });
+
+  it('returns null when no site icon is measurable, never a guess', () => {
+    const buffer = blank();
+    stamp(buffer, NAME, { x: 760, y: 500 });
+    expect(measureFrameLevel(frameOf(buffer), [fixedTarget()])).toBeNull();
+  });
+});
+
+describe('detectLandmarks', () => {
+  const other = fixedTarget({
+    id: 'synthetic-other',
+    icon: pattern(90, 90, 4),
+    iconAtlas: { x: 200, y: 700 },
+    nameAtlas: { x: 150, y: 760 },
+  });
+
+  function landmarkFrame(): RgbaImage {
+    const buffer = blank();
+    stamp(buffer, NAME, { x: 760, y: 500 });
+    stamp(buffer, ICON, { x: 880, y: 360 }, factorOf(1));
+    stamp(buffer, other.icon, { x: 700, y: 600 }, factorOf(1));
+    return frameOf(buffer);
+  }
+
+  it('returns every catalogue icon the frame shows at that level, with its atlas anchor', () => {
+    const landmarks = detectLandmarks(landmarkFrame(), [fixedTarget(), other], 1);
+    expect(landmarks.map((landmark) => landmark.id).sort()).toEqual(['synthetic-other', 'synthetic-village']);
+
+    const found = landmarks.find((landmark) => landmark.id === 'synthetic-other');
+    expect(found).toBeDefined();
+    if (found === undefined) return;
+    // The landmark carries the pose's two halves: where it is on the atlas and where it was seen.
+    expect(found.atlas).toEqual(other.iconAtlas);
+    expect(Math.abs(found.at.x - 700)).toBeLessThanOrEqual(3);
+    expect(Math.abs(found.at.y - 600)).toBeLessThanOrEqual(3);
+    expect(found.score).toBeGreaterThan(0.9);
+    expect(found.level).toBe(1);
+  });
+
+  it('returns nothing at a level the frame is not drawn at', () => {
+    expect(detectLandmarks(landmarkFrame(), [fixedTarget(), other], 0)).toEqual([]);
   });
 });
 

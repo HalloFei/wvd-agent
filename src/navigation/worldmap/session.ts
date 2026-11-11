@@ -19,10 +19,11 @@
  */
 import type { Actuator, Frame, Observation, RgbaImage, ScreenId } from '../../contracts.ts';
 import type {
-  NavFailure, NavOutcome, PairMatch, Pose, SessionState, SiteTemplate, WorldMapView,
+  Landmark, NavFailure, NavOutcome, PairMatch, Pose, SessionState, SiteTemplate, WorldMapView,
 } from './contract.ts';
-import { detectTarget } from './detect.ts';
-import { MAP_STRIP, factorOf, tapAreaRect } from './geometry.ts';
+import { buildCatalogue } from './catalogue.ts';
+import { detectLandmarks, detectTarget, measureFrameLevel } from './detect.ts';
+import { MAP_STRIP, factorOf, tapAreaRect, type ZoomLevel } from './geometry.ts';
 import { OpExecutor } from './execute.ts';
 import { createSessionState, next, type Step } from './machine.ts';
 
@@ -115,7 +116,8 @@ class Session implements TravelSession {
         atMs: frame.atMs,
         screen,
         image,
-        level: this.#state.level,
+        // A frame that is not the map measures no level; the last state's belief is not evidence.
+        level: null,
         pose: null,
         target: null,
         landmarks: [],
@@ -123,16 +125,30 @@ class Session implements TravelSession {
       };
     }
     const target = this.#state.target;
-    const hint = this.#state.level;
-    const pair = detectTarget(image, target, hint === null ? {} : { levelHint: hint });
+    // The frame is the authority (§8.5): never pin detection to the last measured level. Since the
+    // canonicalization presses a zoom key from an unknown rung, a hinted search would make exactly
+    // the frame that proves the new level the one the detector refuses to read.
+    //
+    // The measure runs first and its answer is the only hint detection may take: a pair the previous
+    // frame measured is not evidence for this one. It also prices the read — the whole-strip scan is
+    // cheap, while searching the icon window at three rungs pays the largest scale every frame. With
+    // no measurable icon the frame holds no pair either (a pair needs an icon), so detection is
+    // skipped rather than spending a hintless sweep to prove the same thing.
+    const sites = sitesFor(target);
+    const measured = measureFrameLevel(image, sites);
+    const pair = measured === null ? null : detectTarget(image, target, { levelHint: measured });
+    const level = pair?.level ?? measured;
+    // With no target pair, a catalogue icon still proves the level and anchors the pose (§9.2). The
+    // target's own icon is in `sites`, so a culled banner cannot hide a visible target either.
+    const landmarks = pair === null && level !== null ? detectLandmarks(image, sites, level) : [];
     return {
       atMs: frame.atMs,
       screen,
       image,
-      level: pair?.level ?? hint,
-      pose: pair === null ? null : poseFromPair(target, pair),
+      level,
+      pose: pair !== null ? poseFromPair(target, pair) : poseFromLandmarks(landmarks, level),
       target: pair,
-      landmarks: [],
+      landmarks,
       tapArea: tapAreaRect(),
     };
   }
@@ -166,6 +182,45 @@ class Session implements TravelSession {
     this.#state = step.state;
     return step;
   }
+}
+
+/**
+ * The sites one frame is read against: the target first, then the production catalogue. The target
+ * leads so its own template is always searched, even when its id is not a catalogue id (the atlas-
+ * native catalogue build replaces the map, not this order); a duplicate id is skipped once.
+ */
+function sitesFor(target: SiteTemplate): SiteTemplate[] {
+  const sites: SiteTemplate[] = [target];
+  for (const site of buildCatalogue().values()) {
+    if (site.id !== target.id) sites.push(site);
+  }
+  return sites;
+}
+
+/**
+ * The pose a landmark proves, by the pair's own inversion (§10.2): P = iconAtlas − (at −
+ * stripOrigin) / factor. The best-scoring landmark wins. Null with no landmark at the measured
+ * level; the reducer converts P to q when it needs the max-out offset.
+ */
+function poseFromLandmarks(landmarks: readonly Landmark[], level: ZoomLevel | null): Pose | null {
+  if (level === null) return null;
+  let best: Landmark | null = null;
+  for (const landmark of landmarks) {
+    if (landmark.level !== level) continue;
+    if (best === null || landmark.score > best.score) best = landmark;
+  }
+  if (best === null) return null;
+  const factor = factorOf(level);
+  return {
+    origin: {
+      x: best.atlas.x - (best.at.x - MAP_STRIP.x) / factor,
+      y: best.atlas.y - (best.at.y - MAP_STRIP.y) / factor,
+    },
+    level,
+    factor,
+    score: best.score,
+    by: 'landmark',
+  };
 }
 
 /**
