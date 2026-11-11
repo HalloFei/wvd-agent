@@ -8,32 +8,42 @@ Plan: docs/plans/2026-11-12-worldmap-navigation-redesign.md.
 
 - Task 1 (geometry/contracts): complete, reviewed. ZoomLevel 0|1|2; ladder [1, 1.52, 2.4].
 - Task 2 (catalogue/detector/level): complete, reviewed. Provisional catalogue: vnh, city-royal, city-port.
-- Task 3 (planner/machine): complete, reviewed. Canonicalization saturates at level 2, then steps to the tap level; pair-only confirmation; reachable placement; typed failures.
-- Task 4+5 (session/executor + opt-in dispatcher): complete, reviewed after a capture-retry fix. Commits 9834eca, 5a6fe6a, 8c1b1ec. The session path is opt-in via WorldMapEnv.navigation == 'session'; the task runner and main travel binding set it. The old paths remain compiled and default for callers that omit the flag.
-- Task 6 (delete the old navigators, flip the default, remove the World's whole-travel retry): deferred until after live validation.
-- Live Phase 0 measurements (M1-M8) and the 25-travel acceptance are not done.
+- Task 3 (planner/machine): complete, reviewed.
+- Task 4+5 (session/executor + opt-in dispatcher): complete, reviewed; capture retry added (8c1b1ec).
+- Final critical fix wave: 4a5648e (measure level + landmarks; C1/C2), b297832 (WVD_NAV escape; C3). Scoped re-review: all three ADDRESSED, no new Critical/Important (2 new Minors).
+- Full suite at b297832: 1159 passed / 1171 total, exit 0, 273 s; focused nav/travel 150/150; tsc --noEmit clean.
+- Task 6 (delete the old navigators, flip the default, remove the World whole-travel retry) is deferred until after live validation.
 
-## Known gaps before a live run
+## Not yet ready for the full live acceptance
 
-1. ffxi-gcn is absent from the provisional catalogue (icon capture exists, committed name template does not; its label is culled at max-out). A task that travels to ffxi-gcn returns unknown-location. Test a town site first, or add the atlas-native name crop.
-2. The detector is pair-only; there is no icon-only SEEK fallback. The machine canonicalizes to the site's tap level before SEEK, so off-screen targets rely on panning at that level; the spec's preferred pan-at-level-0 + icon-only detection is not what landed.
-3. The atlas/catalogue is the legacy/capture bridge, not the validated atlas-native catalogue. Frames and measured factors are still Phase 0 data.
-4. The World's whole-travel retry (ORIENT_TRAVEL_TRIES=2) still exists; Task 6 removes it. A typed session failure is attempted twice today.
-5. progress is plumbed but neither production binding supplies it; the stall clock is only reset when the blocking travel returns (Phase 1). The clientSize guard has no production source yet, so a non-1920x1080 client reports capture-unavailable rather than unsupported-resolution.
-6. Trace is thinner than spec 12.4: driver-originated failures do not log an outcome line, op lines carry no atMs/detection evidence.
-7. Deferred Minors are in the SDD ledger; the important ones are the liveness probe, gain fitting, +/-4% levelForScale edge, key-envelope next-rung expectation, low-ink drag start, and no test of the production detect+pose branch.
+The final whole-branch review (9c3d219..8c1b1ec, before the C1/C2/C3 fix) said the session path was not live-ready. The fix addresses C1/C2/C3, but these Important items remain and were not fixed:
+- I1: no stable-map hold after openWorldMap before the first zoom press (fade can swallow keys).
+- I2: the past-entry screen rule is checked after the catalogue lookup.
+- I3: an entry-purpose travel to a town returns ok when the party is in a dungeon; spec 9.6.1 says unexpected-arrival.
+- I5: open failures are flattened to world-map-control-not-found.
+- I6: progress is not supplied by the bindings; the World's whole-travel retry is still on (Task 6).
+- I7: ffxi-gcn is absent from the catalogue; the spec's live matrix is ffxi-gcn-based.
+- I8: low-ink drag start, liveness probe, and gain fitting are live load-bearing but deferred.
+- C1 caveat: the literal pair.level == tapLevel gate was not added; the effective gate uses the same-frame measured level. Safe against the stale-hint route, but make it literal before full acceptance.
+
+## Narrow live smoke test only (not the 25-travel acceptance)
+
+If the operator chooses to run:
+- Start in a town near vnh / city-royal / city-port; use one of those three targets only.
+- Wait for the map to be visibly stable after it opens; the first zoom press is not held by a settle.
+- Keep WVD_NAV=legacy ready as the escape; the task runner now honours it.
+- Do not travel to ffxi-gcn (unknown-location until its name template lands).
+- Capture the console log and every tap; a nav event must carry the pair evidence for each target tap.
+- The machine needs one measurable catalogue icon at max-in; a map opened away from all three sites fails typed 'view.level is unmeasured'. This is a known Phase 0 data limitation, not a safe pass.
 
 ## Offline checks
 
     cd wvd-agent/.worktrees/nav-redesign
-    pnpm vitest run tests/nav-geometry.test.ts tests/nav-detect.test.ts tests/nav-plan.test.ts tests/nav-session.test.ts tests/travel-adapter.test.ts
+    pnpm vitest run tests/nav-geometry.test.ts tests/nav-detect.test.ts tests/nav-plan.test.ts tests/nav-session.test.ts tests/nav-production.test.ts tests/travel-adapter.test.ts
     pnpm typecheck
 
 Full suite at merge only.
 
-## Live run (tomorrow)
+## Merge
 
-- Operator must explicitly request the session and remain present; the game window must be foreground; the agent never starts/stops the game.
-- The branch is not merged. Do not merge before the live review/acceptance. The session path is already what the two production bindings pass (navigation:'session'); WVD_NAV=legacy is the escape.
-- Start with vnh / city-royal / city-port. ffxi-gcn will fail until its name template is added.
-- Capture the console log and every tap; a nav event must carry the pair evidence for each target tap.
+Do not merge until the remaining Important items and the live validation are done. The branch is opt-in; the two production bindings pass navigation:'session', WVD_NAV=legacy is the escape.
