@@ -3,8 +3,8 @@
  *
  * Every assertion here is an invariant a later task imports: atlas <-> screen at all four measured
  * zoom levels (G1), the pose origin and the view centre (G2), the q/P conversion and its
- * zoom-centre invariance (G3), the reachable pan window, the §9.3 projection to the tap level, and
- * the two client rectangles (§7.4).
+ * zoom-centre invariance (G3), the reachable q window (which is not the P window above level 0), the
+ * §9.3 projection to the tap level, and the two client rectangles (§7.4).
  */
 import { describe, expect, it } from 'vitest';
 import type { Point } from '../src/contracts.ts';
@@ -161,22 +161,52 @@ describe('G3 — the q / P conversion', () => {
   });
 });
 
-describe('clampQAtLevel — the reachable pan window', () => {
+describe('clampQAtLevel — the reachable q window', () => {
   it('is the measured max-out window at level 0 on the stitch content', () => {
     expect(clampQAtLevel({ x: 10_000, y: 10_000 }, STITCH, 0)).toEqual({ x: 400, y: 416 });
     expect(clampQAtLevel({ x: -1, y: -1 }, STITCH, 0)).toEqual({ x: 0, y: 0 });
     expect(clampQAtLevel({ x: 200, y: 300 }, STITCH, 0)).toEqual({ x: 200, y: 300 });
   });
 
-  it('narrows by the viewport of the level on the full content', () => {
+  it('is the P window at level 0 on the full content', () => {
     expect(clampQAtLevel({ x: 10_000, y: 10_000 }, FULL, 0)).toEqual({ x: 1148, y: 908 });
     expect(clampQAtLevel({ x: -1, y: -1 }, FULL, 0)).toEqual({ x: 0, y: 0 });
-    expect(clampQAtLevel({ x: 10_000, y: 10_000 }, FULL, 3)).toEqual({ x: 1708, y: 1538 });
-    expect(clampQAtLevel({ x: -1, y: -1 }, FULL, 3)).toEqual({ x: 0, y: 0 });
+  });
+
+  it('shifts by -C(1 - 1/f) above level 0: the q window, not the P window', () => {
+    // f = 2.4: C(1 - 1/f) = (280, 315), so [0, W - 960/f] x [0, H - 1080/f] = [0,1708]x[0,1538]
+    // becomes [-280, 1428] x [-315, 1223].
+    const high = clampQAtLevel({ x: 10_000, y: 10_000 }, FULL, 3);
+    expect(high.x).toBe(1428);
+    expect(high.y).toBe(1223);
+    const low = clampQAtLevel({ x: -10_000, y: -10_000 }, FULL, 3);
+    expect(low.x).toBeCloseTo(-280, 9);
+    expect(low.y).toBeCloseTo(-315, 9);
+    // A q inside the window passes through unchanged (the §9.3 placement q is one of them).
+    expect(clampQAtLevel({ x: 228, y: 0 }, FULL, 3)).toEqual({ x: 228, y: 0 });
+  });
+
+  it('admits exactly the P window once converted, at every level', () => {
+    // The defining property: P = q + C(1 - 1/f) must lie in [0, W - 960/f] x [0, H - 1080/f].
+    for (const level of LEVELS) {
+      const factor = factorOf(level);
+      const topLeft = originFromQ(clampQAtLevel({ x: -1e6, y: -1e6 }, FULL, level), factor);
+      expect(topLeft.x).toBeCloseTo(0, 9);
+      expect(topLeft.y).toBeCloseTo(0, 9);
+      const bottomRight = originFromQ(clampQAtLevel({ x: 1e6, y: 1e6 }, FULL, level), factor);
+      expect(bottomRight.x).toBeCloseTo(FULL.width - MAP_STRIP.width / factor, 9);
+      expect(bottomRight.y).toBeCloseTo(FULL.height - MAP_STRIP.height / factor, 9);
+    }
   });
 
   it('never inverts a window narrower than the viewport', () => {
     expect(clampQAtLevel({ x: 10, y: 10 }, { width: 800, height: 900 }, 0)).toEqual({ x: 0, y: 0 });
+    // At level 3 that content is wider than the 400x450 viewport, so a real window remains.
+    expect(clampQAtLevel({ x: 10, y: 10 }, { width: 800, height: 900 }, 3)).toEqual({ x: 10, y: 10 });
+    // Narrower than the viewport even at max zoom: the window degenerates at its minimum.
+    const degenerate = clampQAtLevel({ x: -10_000, y: -10_000 }, { width: 300, height: 300 }, 3);
+    expect(degenerate.x).toBeCloseTo(-280, 9);
+    expect(degenerate.y).toBeCloseTo(-315, 9);
   });
 });
 

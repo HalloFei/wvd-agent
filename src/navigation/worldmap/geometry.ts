@@ -152,21 +152,32 @@ export function originFromQ(q: Point, factor: number): Point {
 }
 
 /**
- * Clamp a q (the placement offset §9.3 calls q_des) into the reachable pan window at a level:
- * `x in [0, W - MAP_STRIP.width / factor]`, `y in [0, H - MAP_STRIP.height / factor]`.
+ * Clamp a q (the placement offset §9.3 calls q_des) into the reachable q window at a level.
  *
- * At level 0 those maxima are the measured max-out pan range, W - 960 and H - 1080 (§9.2, A6: the
- * stitch is 1360x1496, so (400, 416)). At another level the window is the same expression with that
- * level's viewport (960/f x 1080/f atlas px), so it widens by 960 * (1 - 1/factor) horizontally and
- * 1080 * (1 - 1/factor) vertically. A content narrower than the viewport yields a maximum of 0,
- * never an inverted window. The result is not rounded: the planner rounds the drag it derives
- * (§10.4).
+ * **This is the q window, not the P window.** The P window that keeps the whole viewport over the
+ * content is `[0, W - 960/f] x [0, H - 1080/f]`; q is that origin shifted by the pose conversion
+ * `q = P - C * (1 - 1/f)` (§10.2), so the reachable q window is
+ *
+ *     x in [-480 * (1 - 1/f), W - 960/f - 480 * (1 - 1/f)]
+ *     y in [-540 * (1 - 1/f), H - 1080/f - 540 * (1 - 1/f)]
+ *
+ * At level 0 the shift is 0 and the two windows agree: the measured max-out pan range, W - 960 and
+ * H - 1080 (§9.2, A6: the stitch is 1360x1496, so (400, 416)). Above level 0 the q window starts
+ * negative — at f = 2.4 it is [-280, W - 400 - 280] x [-315, H - 450 - 315], e.g. [-280, 1428] x
+ * [-315, 1223] on the 2108x1988 content. A content narrower than the viewport collapses the window
+ * to its minimum, never to an inverted range. The result is not rounded: the planner rounds the
+ * drag it derives (§10.4).
  */
 export function clampQAtLevel(q: Point, content: MapContent, level: ZoomLevel): Point {
   const factor = factorOf(level);
-  const maxX = Math.max(0, content.width - MAP_STRIP.width / factor);
-  const maxY = Math.max(0, content.height - MAP_STRIP.height / factor);
-  return { x: clamp(q.x, 0, maxX), y: clamp(q.y, 0, maxY) };
+  // C * (1 - 1/f): the distance from q to the P it denotes.
+  const offset = centreOffset(factor);
+  // 0 - offset, not -offset: at level 0 the window starts at +0, not at a signed -0.
+  const minX = 0 - offset.x;
+  const minY = 0 - offset.y;
+  const maxX = Math.max(minX, content.width - MAP_STRIP.width / factor - offset.x);
+  const maxY = Math.max(minY, content.height - MAP_STRIP.height / factor - offset.y);
+  return { x: clamp(q.x, minX, maxX), y: clamp(q.y, minY, maxY) };
 }
 
 /**
