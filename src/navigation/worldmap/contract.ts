@@ -11,7 +11,7 @@
  */
 import type { RgbaImage, PixelRect, Point, ScreenId } from '../../contracts.ts';
 import type { MatchTemplate } from '../../perception/match.ts';
-import type { ZoomLevel } from './geometry.ts';
+import type { MapContent, ZoomLevel } from './geometry.ts';
 
 /** One atlas coordinate system, documented in §10. Atlas px, origin = atlas content top-left. */
 export interface Pose {
@@ -153,6 +153,19 @@ export interface SessionState {
   coverage: { visited: string[]; signature: string | null };
   attempts: { taps: number; drags: number; zoomPresses: number };
   lastEvidence: string;
+  /**
+   * The atlas bounds the coverage grid and the level-0 placement are computed against. Optional so
+   * a caller may override the committed atlas; absent means the committed atlas (Task 3).
+   */
+  content?: MapContent;
+  /** When the present logical stage began on the view clock (`view.atMs`), for §9.7's ceilings. */
+  phaseAtMs?: number;
+  /**
+   * The planner's in-flight level goal (Task 3): `level` is the level a key op is driving at,
+   * `from` the measured level when that press was emitted, and `presses` the presses spent on
+   * the goal. The spec's §7.2 declarations are otherwise unchanged.
+   */
+  plan?: { level: ZoomLevel | null; from: ZoomLevel | null; presses: number };
 }
 
 /** What the reducer returns: one op, or a terminal outcome, and never both. */
