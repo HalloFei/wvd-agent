@@ -1,7 +1,7 @@
 /**
  * nav-geometry: the one coordinate convention (spec §10, plan Task 1).
  *
- * Every assertion here is an invariant a later task imports: atlas <-> screen at all four measured
+ * Every assertion here is an invariant a later task imports: atlas <-> screen at all three measured
  * zoom levels (G1), the pose origin and the view centre (G2), the q/P conversion and its
  * zoom-centre invariance (G3), the reachable q window (which is not the P window above level 0), the
  * §9.3 projection to the tap level, and the two client rectangles (§7.4).
@@ -28,7 +28,7 @@ import {
   viewCentreAtlas,
 } from '../src/navigation/worldmap/geometry.ts';
 
-const LEVELS = [0, 1, 2, 3] as const;
+const LEVELS = [0, 1, 2] as const;
 
 /** The max-out stitch's content bounds: the map is 1360x1496 atlas px (worldmap-atlas.ts). */
 const STITCH = { width: 1360, height: 1496 } as const;
@@ -47,7 +47,7 @@ function seeded(seed: number): () => number {
   };
 }
 
-function poseAt(origin: Point, level: 0 | 1 | 2 | 3): Pose {
+function poseAt(origin: Point, level: 0 | 1 | 2): Pose {
   return { origin, level, factor: factorOf(level), score: 1, by: 'landmark' };
 }
 
@@ -58,9 +58,10 @@ describe('the constants', () => {
     expect(STRIP_CENTRE).toEqual({ x: 480, y: 540 });
     // The same point in client space: the view centre.
     expect(SCREEN_CENTRE).toEqual({ x: 960, y: 540 });
-    expect(ZOOM_LADDER).toEqual([1, 1.52, 1.96, 2.4]);
+    // Three levels, 0 = max out and 2 = max in: the frames' 1.96 is an animation frame, not a level.
+    expect(ZOOM_LADDER).toEqual([1, 1.52, 2.4]);
     expect(ZOOM_KEYS).toEqual({ in: 0x12, out: 0x10 });
-    expect(LEVELS.map((level) => factorOf(level))).toEqual([1, 1.52, 1.96, 2.4]);
+    expect(LEVELS.map((level) => factorOf(level))).toEqual([1, 1.52, 2.4]);
   });
 });
 
@@ -74,6 +75,8 @@ describe('levelForScale', () => {
     // Between two rungs, outside both bands: unmeasured, never guessed.
     expect(levelForScale(1.1)).toBeNull();
     expect(levelForScale(1.74)).toBeNull();
+    // The recorded 1.96 animation frame sits between the last two rungs: it names no level.
+    expect(levelForScale(1.96)).toBeNull();
     expect(levelForScale(0)).toBeNull();
   });
 });
@@ -120,7 +123,7 @@ describe('G2 — the pose origin and the view centre', () => {
 });
 
 describe('G3 — the q / P conversion', () => {
-  it('round-trips q and P within 1 px for all four factors', () => {
+  it('round-trips q and P within 1 px for all three factors', () => {
     const random = seeded(7);
     for (const level of LEVELS) {
       const factor = factorOf(level);
@@ -174,16 +177,16 @@ describe('clampQAtLevel — the reachable q window', () => {
   });
 
   it('shifts by -C(1 - 1/f) above level 0: the q window, not the P window', () => {
-    // f = 2.4: C(1 - 1/f) = (280, 315), so [0, W - 960/f] x [0, H - 1080/f] = [0,1708]x[0,1538]
-    // becomes [-280, 1428] x [-315, 1223].
-    const high = clampQAtLevel({ x: 10_000, y: 10_000 }, FULL, 3);
+    // Level 2 (f = 2.4, max in): C(1 - 1/f) = (280, 315), so [0, W - 960/f] x [0, H - 1080/f] =
+    // [0,1708]x[0,1538] becomes [-280, 1428] x [-315, 1223].
+    const high = clampQAtLevel({ x: 10_000, y: 10_000 }, FULL, 2);
     expect(high.x).toBe(1428);
     expect(high.y).toBe(1223);
-    const low = clampQAtLevel({ x: -10_000, y: -10_000 }, FULL, 3);
+    const low = clampQAtLevel({ x: -10_000, y: -10_000 }, FULL, 2);
     expect(low.x).toBeCloseTo(-280, 9);
     expect(low.y).toBeCloseTo(-315, 9);
     // A q inside the window passes through unchanged (the §9.3 placement q is one of them).
-    expect(clampQAtLevel({ x: 228, y: 0 }, FULL, 3)).toEqual({ x: 228, y: 0 });
+    expect(clampQAtLevel({ x: 228, y: 0 }, FULL, 2)).toEqual({ x: 228, y: 0 });
   });
 
   it('admits exactly the P window once converted, at every level', () => {
@@ -201,10 +204,10 @@ describe('clampQAtLevel — the reachable q window', () => {
 
   it('never inverts a window narrower than the viewport', () => {
     expect(clampQAtLevel({ x: 10, y: 10 }, { width: 800, height: 900 }, 0)).toEqual({ x: 0, y: 0 });
-    // At level 3 that content is wider than the 400x450 viewport, so a real window remains.
-    expect(clampQAtLevel({ x: 10, y: 10 }, { width: 800, height: 900 }, 3)).toEqual({ x: 10, y: 10 });
+    // At level 2 that content is wider than the 400x450 viewport, so a real window remains.
+    expect(clampQAtLevel({ x: 10, y: 10 }, { width: 800, height: 900 }, 2)).toEqual({ x: 10, y: 10 });
     // Narrower than the viewport even at max zoom: the window degenerates at its minimum.
-    const degenerate = clampQAtLevel({ x: -10_000, y: -10_000 }, { width: 300, height: 300 }, 3);
+    const degenerate = clampQAtLevel({ x: -10_000, y: -10_000 }, { width: 300, height: 300 }, 2);
     expect(degenerate.x).toBeCloseTo(-280, 9);
     expect(degenerate.y).toBeCloseTo(-315, 9);
   });

@@ -18,7 +18,7 @@ export interface Pose {
   /** The atlas point drawn at MAP_STRIP's top-left corner (P in §10). */
   origin: Point;
   level: ZoomLevel;
-  /** Measured factor of the level: 1, 1.52, 1.96 or 2.4 (refined ±4 %). */
+  /** Measured factor of the level: 1, 1.52 or 2.4 (refined ±4 %). */
   factor: number;
   /** 0..1. Evidence quality, for logs and for choosing a prior, never for a tap. */
   score: number;

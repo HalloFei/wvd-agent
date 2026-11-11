@@ -30,17 +30,24 @@ import type { PixelRect, Point } from '../../contracts.ts';
 // imports ZoomLevel from here; both imports are erased, so there is no runtime cycle.
 import type { Pose } from './contract.ts';
 
-/** The ladder's levels: 0 is max zoom-out, 3 max zoom-in. */
-export type ZoomLevel = 0 | 1 | 2 | 3;
+/** The ladder's levels — three of them, per the operator's naming: 0 is max zoom-out, 2 max zoom-in. */
+export type ZoomLevel = 0 | 1 | 2;
 
 /**
- * The zoom ladder — the measured factor of each level (§10.1; measured 2026-11-09 on the recorded
- * frames: 0.95-1.09, 1.48-1.55, 1.86-2.04, and 2.4 under the registration localiser).
+ * The zoom ladder — the measured factor of each of the game's three levels (§10.1; measured
+ * 2026-11-09 on the recorded frames: 0.95-1.09 at level 0, 1.48-1.55 at level 1, and 2.4 under the
+ * registration localiser at level 2).
+ *
+ * Three entries for three levels (operator, 2026-11-12): 0 = max zoom-out, 1 = middle, 2 = max
+ * zoom-in. The 1.96 the recorded frames also show (1.86-2.04 on a zoom-in frame) is an
+ * **intermediate animation frame**, not a level: the press was still travelling when that frame was
+ * captured. So 1.96 is not a rung, and no pose or measured scale may name it (M2 re-measures the
+ * settled factors).
  *
  * The legacy 1.34 per step is deleted: it is 13.4 % wrong at level 1 and is what put a site 500
  * atlas px away 90 screen px off (§10.3).
  */
-export const ZOOM_LADDER = [1, 1.52, 1.96, 2.4] as const;
+export const ZOOM_LADDER = [1, 1.52, 2.4] as const;
 
 /** The map's drawing strip in client space: the portrait band between the black pillars. */
 export const MAP_STRIP: PixelRect = { x: 480, y: 0, width: 960, height: 1_080 };
@@ -71,7 +78,7 @@ export interface MapContent {
   readonly height: number;
 }
 
-/** The factor of a level: 1, 1.52, 1.96 or 2.4. */
+/** The factor of a level: 1, 1.52 or 2.4. */
 export function factorOf(level: ZoomLevel): number {
   return ZOOM_LADDER[level];
 }
@@ -83,9 +90,10 @@ const SCALE_TOLERANCE = 0.04;
  * The ladder level of a measured **level-0 factor**, or null when no rung is within ±4 %.
  *
  * The argument is level-0-relative: a detector that matches a site icon at `scale` divides by the
- * site's `iconScaleAtLevel0` first (§8.5). No two rungs are both inside the band (the closest pair
- * is 1.96 and 2.4), so the nearest rung wins; a scale between rungs is unmeasured, never guessed,
- * and the caller calibrates instead (§8.5).
+ * site's `iconScaleAtLevel0` first (§8.5). No two rungs' ±4 % bands can both contain a scale — the
+ * closest pair, 1 and 1.52, is 0.52 apart, and the top pair, 1.52 and 2.4, is 0.88 — so the nearest
+ * rung wins; a scale between rungs is unmeasured, never guessed, and the caller calibrates instead
+ * (§8.5). The recorded animation frame's 1.96 is one of those between-rung scales: it names no level.
  */
 export function levelForScale(scale: number): ZoomLevel | null {
   if (!Number.isFinite(scale) || scale <= 0) return null;
