@@ -251,9 +251,85 @@ describe('detectTarget', () => {
     // tapPoint is the icon's own centre (no tapOffset): the measured icon centre, not the name's.
     expect(Math.abs((pair.tapPoint?.x ?? Number.NaN) - 880)).toBeLessThanOrEqual(4);
     expect(Math.abs((pair.tapPoint?.y ?? Number.NaN) - 360)).toBeLessThanOrEqual(4);
-    expect(pair.confidence).toBeGreaterThanOrEqual(0.85);
+    // Both components score above 0.99, so the design's raw value min + 0.1 * max is above 1 and the
+    // cap is what ships: confidence never exceeds 1, whatever the two scores are.
+    const iconScore = pair.icon?.score ?? Number.NaN;
+    const nameScore = pair.name?.score ?? Number.NaN;
+    const raw = Math.min(iconScore, nameScore) + 0.1 * Math.max(iconScore, nameScore);
+    expect(raw).toBeGreaterThan(1);
+    expect(pair.confidence).toBe(1);
     expect(pair.level).toBe(1);
     expect(measureLevel(pair, target)).toBe(1);
+  });
+
+  /**
+   * The plan's component-floor case (plan Task 2 Step 1; spec §8.4's "a test pins the floor case"):
+   * confidence >= 0.85 when the components sit at their floors, icon 0.82 and name 0.80.
+   *
+   * The exact 0.80-name half of that case is unreachable through this detector, and the brief's
+   * 0.82/0.80 pair is therefore not testable as written: the name gate is the floor plus the 0.04
+   * headroom — 0.84, because findTemplate returns no second-best margin to spend (§8.4 step 1, and
+   * detect.ts's NAME_FLOOR + NAME_HEADROOM) — so a name scoring 0.80 is rejected before a pair or a
+   * confidence exists. The reachable worst case is a name just above the 0.84 gate with the icon
+   * faded to about 0.82 (ICON_FLOOR). This test builds exactly that frame and pins the formula on
+   * the scores the detector actually reported, so a different formula (a floor, a weighted mean, a
+   * product) fails here rather than sliding through on ">= 0.85".
+   */
+  it('keeps confidence >= 0.85 at the reachable component floors', () => {
+    const target = fixedTarget();
+    // The name is faded just past the 0.84 gate (raw 0.845); the icon is faded to about 0.82
+    // (raw 0.826, above ICON_FLOOR = 0.82). That is the worst pair this detector can confirm.
+    const weakName = faded(NAME, 0.285, 12);
+    const weakIcon = faded(ICON, 0.49, 13);
+    const buffer = blank();
+    stamp(buffer, weakName, { x: 760, y: 500 });
+    stamp(buffer, weakIcon, { x: 880, y: 360 }, factorOf(1));
+
+    const pair = pairOf(detectTarget(frameOf(buffer), target));
+    const iconScore = pair.icon?.score ?? Number.NaN;
+    const nameScore = pair.name?.score ?? Number.NaN;
+
+    // The fixture is inside the reachable floor band, not merely above it: the name clears the
+    // absolute 0.84 gate and the icon clears ICON_FLOOR = 0.82, both only just.
+    expect(nameScore).toBeGreaterThanOrEqual(0.84);
+    expect(nameScore).toBeLessThan(0.86);
+    expect(iconScore).toBeGreaterThanOrEqual(0.82);
+    expect(iconScore).toBeLessThan(0.84);
+
+    // The design's formula on the *returned* scores: min + 0.1 * max, uncapped here because both are
+    // under 0.9. Reading the scores from the PairMatch (never hardcoding them) is what pins the
+    // arithmetic: any other combination of the same two numbers drifts off this value.
+    const expected = Math.min(iconScore, nameScore) + 0.1 * Math.max(iconScore, nameScore);
+    expect(expected).toBeLessThan(1);
+    expect(pair.confidence).toBeCloseTo(expected, 10);
+    expect(pair.confidence).toBeGreaterThanOrEqual(0.85);
+
+    // A floor-scoring pair is still a real detection: the icon scale is measured and the pair names
+    // level 1, so the floors do not buy the confidence by discarding the level.
+    expect(pair.level).toBe(1);
+    expect(pair.name).not.toBeNull();
+    expect(pair.icon).not.toBeNull();
+  });
+
+  it('rejects an icon whose score is below the 0.82 floor', () => {
+    const target = fixedTarget();
+    const buffer = blank();
+    stamp(buffer, faded(NAME, 0.285, 12), { x: 760, y: 500 });
+    stamp(buffer, faded(ICON, 0.51, 13), { x: 880, y: 360 }, factorOf(1));
+    const image = frameOf(buffer);
+
+    // The floor is pinned from below too, not only from the accepted side: this icon scores inside
+    // [0.80, 0.82) — above the name floor's sample and below ICON_FLOOR — so a pair here would mean
+    // the icon floor had slipped to the name floor. The name itself still clears its own gate.
+    const raw = findTemplate(image, MAP_STRIP, ICON, {
+      scales: [0.96, 0.98, 1.0, 1.02, 1.04].map((item) => factorOf(1) * item),
+      minScore: 0,
+    });
+    expect(raw).not.toBeNull();
+    expect(raw?.score ?? 0).toBeGreaterThanOrEqual(0.8);
+    expect(raw?.score ?? 0).toBeLessThan(0.82);
+
+    expect(detectTarget(image, target)).toBeNull();
   });
 
   it('finds a scaled-art pair at level 1 and measures the level', () => {
