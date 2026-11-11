@@ -17,7 +17,7 @@
  * the stored atlas, the navigator switch). `createNavigationEnv` is the one builder the dispatcher
  * uses; its clock defaults to performance.now, the domain of Frame.atMs (contracts §1).
  */
-import type { Actuator, Frame, Observation, ScreenId } from '../../contracts.ts';
+import type { Actuator, Frame, Observation, RgbaImage, ScreenId } from '../../contracts.ts';
 import type {
   NavFailure, NavOutcome, PairMatch, Pose, SessionState, SiteTemplate, WorldMapView,
 } from './contract.ts';
@@ -25,6 +25,15 @@ import { detectTarget } from './detect.ts';
 import { MAP_STRIP, factorOf, tapAreaRect } from './geometry.ts';
 import { OpExecutor } from './execute.ts';
 import { createSessionState, next, type Step } from './machine.ts';
+
+/**
+ * The house capture policy (contracts §5, the World's `captureAndObserve` and the task runner's
+ * screen scan): three attempts, 200 ms apart. The engine answers `stale-frame` while its worker
+ * recovers and a warming child misses a frame; one such reply already ended a live exit
+ * (2026-11-02), so a session travel never lets a single capture failure end it.
+ */
+const CAPTURE_ATTEMPTS = 3;
+const CAPTURE_RETRY_MS = 200;
 
 /** What the session needs from the caller. `perceive` is the test seam; production omits it. */
 export interface TravelEnv {
@@ -96,10 +105,10 @@ class Session implements TravelSession {
    * reducer's own rule (§8.8); with no perceive seam, a worldmap frame is then detected and posed.
    */
   async observeNext(): Promise<WorldMapView> {
-    const frame = await this.#env.capture();
-    const image = await frame.toRgba();
-    const observation = await this.#env.observe(frame);
-    const screen = observation.screen;
+    const captured = await this.#captureAndObserve();
+    const frame = captured.frame;
+    const image = captured.image;
+    const screen = captured.observation.screen;
     if (this.#env.perceive !== undefined) return this.#env.perceive(frame, screen);
     if (screen !== 'worldmap') {
       return {
@@ -126,6 +135,30 @@ class Session implements TravelSession {
       landmarks: [],
       tapArea: tapAreaRect(),
     };
+  }
+
+  /**
+   * One observation's input half under the house capture policy (§5): three attempts, 200 ms apart,
+   * with the abort checked between attempts. Capture, decode and the screen read are one attempt —
+   * a stale frame can surface in any of them — and only the third failure propagates to the caller,
+   * exactly as a single one used to. A stop between attempts rethrows the last I/O failure rather
+   * than spending another 200 ms on a dead child.
+   */
+  async #captureAndObserve(): Promise<{ frame: Frame; image: RgbaImage; observation: Observation }> {
+    let failure: unknown = null;
+    for (let attempt = 0; attempt < CAPTURE_ATTEMPTS; attempt += 1) {
+      if (attempt > 0 && this.#env.abort?.aborted === true) break;
+      try {
+        const frame = await this.#env.capture();
+        const image = await frame.toRgba();
+        const observation = await this.#env.observe(frame);
+        return { frame, image, observation };
+      } catch (error) {
+        failure = error;
+        await this.#env.sleep(CAPTURE_RETRY_MS);
+      }
+    }
+    throw failure instanceof Error ? failure : new Error(String(failure));
   }
 
   next(view: WorldMapView): Step {

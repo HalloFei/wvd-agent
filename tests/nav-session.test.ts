@@ -251,6 +251,25 @@ describe('nav-session: the Phase-1 loop', () => {
     expect(game.screen).toBe('dungeon-select');
   });
 
+  it('recovers when the first capture is stale', async () => {
+    const game = new FakeGame(TARGET);
+    let stale = 1;
+    const capture = async (): Promise<Frame> => {
+      if (stale > 0) {
+        stale -= 1;
+        throw new Error('stale-frame');
+      }
+      return game.capture();
+    };
+    const outcome = await runTravel(TARGET, envFor(game, { capture }), 'entry');
+
+    // Contracts §5: one stale reply is retried, never fatal; the whole loop still enters.
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(outcome.entered).toBe('dungeon-select');
+    expect(game.sleeps.filter((ms) => ms === 200)).toHaveLength(1);
+    expect(game.screen).toBe('dungeon-select');
+  });
+
   it('returns input-refused when the actuator refuses a target tap', async () => {
     const game = new FakeGame(TARGET);
     game.tapResult = { ok: false, reason: 'rejected', detail: 'not-foreground' };
@@ -350,6 +369,20 @@ describe('nav-session: observeNext', () => {
     expect(view.target).toBeNull();
     expect(view.pose).toBeNull();
     expect(view.atMs).toBe(0);
+  });
+
+  it('propagates a capture that fails three times', async () => {
+    const game = new FakeGame(TARGET);
+    const attempts: number[] = [];
+    const capture = async (): Promise<Frame> => {
+      attempts.push(game.clock);
+      throw new Error('stale-frame');
+    };
+    const session = createTravelSession(TARGET, 'entry', envFor(game, { capture }));
+
+    // Contracts §5: three attempts, 200 ms apart, then the failure propagates as before.
+    await expect(session.observeNext()).rejects.toThrow('stale-frame');
+    expect(attempts).toEqual([0, 200, 400]);
   });
 
   it('builds a pair pose from the icon geometry', () => {
