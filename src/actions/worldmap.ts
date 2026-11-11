@@ -13,7 +13,9 @@ const PAN_CONVERGED_PX = 40;
  * Failure is a value (contracts §0.6). A refused press ends the action at once; a stop hotkey is
  * honoured between gestures; a capture error is the caller's, not retried here.
  */
-import type { ActionFailure, Actuator, Frame, Observation, Point, RgbaImage, ScreenId } from '../contracts.ts';
+import type {
+  ActionFailure, Actuator, Frame, Observation, Point, RgbaImage, ScreenId, TravelFailure,
+} from '../contracts.ts';
 import { waitStable } from '../frames/stable.ts';
 import { DUNGEON_SELECT_AREA, DUNGEON_SELECT_FLOOR, DUNGEON_SELECT_SCALES } from '../perception/dungeon-select.ts';
 import { TOWN_PANEL_CHEVRON_BAND } from '../perception/location.ts';
@@ -40,6 +42,9 @@ import {
   type WorldMapSite,
 } from '../perception/worldmap-atlas.ts';
 import { localiseView, worldMapAtlas, type LocaliserAtlas } from '../perception/map-localiser.ts';
+import { buildCatalogue } from '../navigation/worldmap/catalogue.ts';
+import type { NavOutcome } from '../navigation/worldmap/contract.ts';
+import { createNavigationEnv, runTravel } from '../navigation/worldmap/session.ts';
 
 export interface WorldMapEnv {
   readonly actuator: Actuator;
@@ -69,10 +74,24 @@ export interface WorldMapEnv {
    * - `senses` — the new machine: find the site by its own icon (wide per-site scale bank), put the
    *   cursor on it, read the game's clickable ring, tap (actions/map-travel.ts). Finder proved live; the
    *   cursor move is not.
+   * - `session` — the redesign's session (src/navigation/worldmap/session.ts, spec §12.2): a target
+   *   is travelled by one verified operation at a time, mapped from NavOutcome by §11. Opt-in on this
+   *   branch; Task 6 makes it the only path and deletes the two above.
    *
    * Default `legacy`: a navigator earns the default by completing travels, not by being newer.
    */
-  readonly navigation?: 'legacy' | 'senses';
+  readonly navigation?: 'legacy' | 'senses' | 'session';
+  /**
+   * What the caller wants the travel for (spec §12.2): `entry` is a step into the farm site and is
+   * satisfied by a party already past the world-map entry; `leave` and `orient` need the target
+   * page itself. Default `entry` — the caller that does not say is entering.
+   */
+  readonly purpose?: 'entry' | 'leave' | 'orient';
+  /**
+   * Reset the World's stall clock after each executed op (spec §12.2, §12.5). Absent means the caller
+   * keeps the old blocking behaviour; the session reports it once per op.
+   */
+  readonly progress?: () => void;
   /**
    * Which pose source the atlas travel uses (operator, 2026-11-09: the LKMapTools shape as another
    * module, switchable, the old one kept).
@@ -90,16 +109,16 @@ export interface WorldMapEnv {
   readonly focus?: () => Promise<boolean>;
 }
 
-export type TravelReason =
-  | ActionFailure
-  | 'cancelled'
-  | 'capture-unavailable'
-  | 'unknown-location'
-  | 'world-map-control-not-found'
-  | 'location-not-found';
+/** The action's spelling of contracts §10's `TravelFailure`; one union, no drift. */
+export type TravelReason = TravelFailure;
 
+/** The action's result, the same declaration as contracts §10's `TravelOutcome`. */
 export type TravelResult =
-  | { readonly ok: true }
+  | {
+    readonly ok: true;
+    readonly entered?: 'town' | 'dungeon-select';
+    readonly alreadyPastEntry?: true;
+  }
   | { readonly ok: false; readonly reason: TravelReason; readonly detail?: string };
 
 /** Q — 缩小 on the world map (the legend's 移动至标记 code; there it also zooms out). */
@@ -1315,7 +1334,12 @@ export async function travelTo(id: string, env: WorldMapEnv): Promise<TravelResu
   const now = env.now ?? (() => Date.now());
   const entry = destinationOf(id);
   if (entry === null) return { ok: false, reason: 'unknown-location', detail: id };
+  // A Dungeon Select row is not a world-map site: it is selected on the list it is drawn on. This
+  // branch is the only caller of selectDungeon and stays before any catalog lookup or session.
   if (entry.kind === 'dungeon-select') return selectDungeon(entry, env);
+  // The transitional opt-in (§12.2, controller ruling 2026-11-12): the World's two bindings set
+  // `session`; every caller that does not keeps the measured navigators below.
+  if (env.navigation === 'session') return travelBySession(entry, env);
 
   // The stored atlas is the normal path for any node it catalogues: the site's coordinate is
   // measured and one label banner tells the view where it is, so the spiral below is the fallback
@@ -1420,6 +1444,120 @@ export async function travelTo(id: string, env: WorldMapEnv): Promise<TravelResu
     }
     return { ok: false, reason: 'location-not-found', detail: `${entry.label} was not found on the map` };
   }
+}
+
+/**
+ * The session dispatcher (spec §12.2, opt-in on this branch): catalogue, past-entry rule, EntryFlow,
+ * then Task 4's travel session, mapped to the action's result by §11.
+ *
+ * The order is the fix the redesign asks for: the Dungeon Select row and the caller's purpose are
+ * settled before any catalogue lookup or key; a party already past the world-map entry sends
+ * nothing; a world-map site the provisional catalogue does not hold (the atlas-native build is
+ * Phase 0) is an unknown location, never a template hunt.
+ */
+async function travelBySession(entry: LocationEntry, env: WorldMapEnv): Promise<TravelResult> {
+  const purpose = env.purpose ?? 'entry';
+  const target = buildCatalogue().get(entry.id);
+  if (target === undefined) return { ok: false, reason: 'unknown-location', detail: entry.id };
+
+  try {
+    const current = await captureAndObserve(env);
+    if (!current.ok) return current;
+    const screen = current.observation.screen;
+    if (screen === 'dungeon' || screen === 'dungeonmap') {
+      // Past the world-map entry: only an entry is satisfied; a leave or orient that names a site
+      // the party has not reached is a typed unexpected arrival, never an ok (§12.2).
+      return purpose === 'entry'
+        ? { ok: true, alreadyPastEntry: true }
+        : { ok: false, reason: 'unexpected-arrival', detail: 'in ' + screen + ' for ' + entry.id };
+    }
+    if (screen !== 'worldmap') {
+      const opened = await openWorldMap(env);
+      if (!opened.ok) {
+        env.log?.('wvd: the world-map entry failed (' + opened.reason + '); the session is not started');
+        return {
+          ok: false,
+          reason: 'world-map-control-not-found',
+          ...(opened.detail === undefined ? {} : { detail: opened.detail }),
+        };
+      }
+    }
+    const outcome = await runTravel(target, createNavigationEnv({
+      actuator: env.actuator,
+      capture: env.capture,
+      observe: env.observe,
+      sleep: env.sleep,
+      ...(env.now === undefined ? {} : { now: env.now }),
+      ...(env.abort === undefined ? {} : { abort: env.abort }),
+      ...(env.log === undefined ? {} : { log: env.log }),
+      ...(env.progress === undefined ? {} : { progress: env.progress }),
+    }), purpose);
+    return toTravelResult(outcome);
+  } catch (error) {
+    // The session's capture and decode are the World's I/O: a child that cannot answer is the old
+    // path's capture-unavailable, not an exception thrown into the tick.
+    return {
+      ok: false,
+      reason: 'capture-unavailable',
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/** One row of spec §11's mapping table: a NavFailure to the caller-visible TravelFailure. */
+function toTravelResult(outcome: NavOutcome): TravelResult {
+  if (outcome.ok) {
+    return {
+      ok: true,
+      ...(outcome.entered === undefined ? {} : { entered: outcome.entered }),
+      ...(outcome.alreadyPastEntry === true ? { alreadyPastEntry: true as const } : {}),
+    };
+  }
+  const detail = outcome.detail;
+  const failed = (reason: TravelReason): TravelResult =>
+    detail === undefined ? { ok: false, reason } : { ok: false, reason, detail };
+  switch (outcome.reason) {
+    case 'world-map-not-open':
+      return failed('world-map-control-not-found');
+    case 'not-found':
+      return failed('location-not-found');
+    case 'target-not-confirmed':
+      return failed('target-not-confirmed');
+    case 'input-ignored':
+      return failed('input-ignored');
+    case 'unexpected-arrival':
+      return failed('unexpected-arrival');
+    case 'unsupported-resolution':
+      return failed('unsupported-resolution');
+    case 'cancelled':
+      return failed('cancelled');
+    case 'input-refused': {
+      // The session prefixes the ActionFailure's own token onto the detail (session.ts); keep the
+      // actuator's reason, and its text when it carried any.
+      const action = actionFailureOf(detail);
+      if (action === null) return failed('rejected');
+      return action.detail === undefined
+        ? { ok: false, reason: action.reason }
+        : { ok: false, reason: action.reason, detail: action.detail };
+    }
+    case 'budget':
+      // §11: no new name for a budget; the phase the session was in rides the detail.
+      return {
+        ok: false,
+        reason: 'location-not-found',
+        detail: 'budget in ' + outcome.state + (detail === undefined ? '' : ': ' + detail),
+      };
+  }
+}
+
+/** The `reason` or `reason: detail` form the session writes for an input-refused detail. */
+function actionFailureOf(detail: string | undefined): { reason: ActionFailure; detail?: string } | null {
+  if (detail === undefined) return null;
+  for (const reason of ['unavailable', 'rejected', 'timeout'] as const) {
+    if (detail === reason) return { reason };
+    if (detail.startsWith(reason + ': ')) return { reason, detail: detail.slice(reason.length + 2) };
+  }
+  return null;
 }
 
 /**

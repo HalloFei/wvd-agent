@@ -57,13 +57,21 @@ export function createTaskRunner(deps: TaskRunnerDeps): SessionTask {
       }),
       abort: controller.signal,
       log: deps.log,
-      // The World travelling a task's node uses the stored atlas; the template spiral is the
-      // fallback inside travelTo when the atlas cannot place the destination.
+      // The legacy navigators still read this when a caller does not opt into the session; a task
+      // always does (below), so the stored atlas is not on a task travel's path.
       atlas: true,
     };
     return {
       ...shared,
-      travel: (to: string) => travelTo(to, { ...shared, now: () => Date.now() }),
+      travel: (to: string) => travelTo(to, {
+        ...shared,
+        // The session budget is measured on the frame clock: Frame.atMs is performance.now (§1).
+        now: () => performance.now(),
+        // The transitional opt-in (controller ruling 2026-11-12): the task's travel is an entry and
+        // takes the session; Task 6 makes this the only path.
+        purpose: 'entry',
+        navigation: 'session',
+      }),
     };
   };
 

@@ -415,12 +415,18 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
           // atlas (2026-11-11) with WVD_ATLAS=full.
           localiserAtlas: process.env.WVD_ATLAS === 'full' ? worldMapAtlasFull() : undefined,
           focus: () => focusGame(connect()),
-          // The senses path is **withheld until it can see the icons** (2026-11-09 01:26: two live runs,
-          // cropped or uncropped art, found no target and no landmark at level 0, while the atlas
-          // confirmed the same node on the same frames — and seven unmeasured pushes left the map where
-          // even the atlas could not place the site). The modules and the machine stay; the default does
-          // not depend on them.
-          navigation: process.env.WVD_NAV === 'senses' ? 'senses' : 'legacy',
+          // The transitional opt-in (controller ruling 2026-11-12): the session is the production
+          // default, and WVD_NAV still reaches the two measured paths until the live validation and
+          // Task 6's retirement. The WVD_LOCALISER/WVD_ATLAS switches above stay because those
+          // paths consume them; the session reads neither.
+          navigation: process.env.WVD_NAV === 'legacy'
+            ? 'legacy'
+            : process.env.WVD_NAV === 'senses' ? 'senses' : 'session',
+          // The orientation's one long command is an orient: a town/dungeon page counts only if it is
+          // this target's own (§12.2), never an unconditional ok.
+          purpose: 'orient',
+          // The session measures its budget on the frame clock (Frame.atMs, contracts §1).
+          now: () => performance.now(),
         });
       },
     },

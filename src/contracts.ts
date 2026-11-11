@@ -568,15 +568,31 @@ export type TaskLoad =
 
 export type TravelFailure =
   | ActionFailure | 'cancelled' | 'capture-unavailable' | 'unknown-location'
-  | 'world-map-control-not-found' | 'location-not-found';
+  | 'world-map-control-not-found' | 'location-not-found'
+  /**
+   * The session travel's four typed failures (navigation redesign §11): the target's evidence never
+   * confirmed a tap, the game ignored an operation, a tap arrived on a page the target does not
+   * predict, or the client rect is not the 1920x1080 the gestures were measured on. Each maps from
+   * one NavFailure, one-for-one, and none is retried as a whole travel.
+   */
+  | 'target-not-confirmed' | 'input-ignored' | 'unexpected-arrival' | 'unsupported-resolution';
 
 export type TravelOutcome =
-  | { readonly ok: true }
+  | {
+    readonly ok: true;
+    /** The page the session's tap arrived on (a session travel only). */
+    readonly entered?: 'town' | 'dungeon-select';
+    /** The party was already past the world-map entry, so no key or tap was sent. */
+    readonly alreadyPastEntry?: true;
+  }
   | { readonly ok: false; readonly reason: TravelFailure; readonly detail?: string };
 
 export type ScriptFailure =
   | ActionFailure | 'expect-timeout' | 'floor-mismatch' | 'script-timeout' | 'cancelled'
   | 'capture-unavailable' | 'unknown-location' | 'world-map-control-not-found' | 'location-not-found'
+  /** A `travel` step hands its travel's Failure straight to the script (steps.ts), so the session's
+   *  four names are here too; no other script step produces them. */
+  | 'target-not-confirmed' | 'input-ignored' | 'unexpected-arrival' | 'unsupported-resolution'
   /**
    * Not a failure: the game showed a screen the **loop** owns (a battle, a chest, the death scene),
    * so a per-tick stage yielded. The stage keeps its cursor and resumes when the loop hands the tick
