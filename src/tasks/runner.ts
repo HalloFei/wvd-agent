@@ -68,9 +68,13 @@ export function createTaskRunner(deps: TaskRunnerDeps): SessionTask {
         // The session budget is measured on the frame clock: Frame.atMs is performance.now (§1).
         now: () => performance.now(),
         // The transitional opt-in (controller ruling 2026-11-12): the task's travel is an entry and
-        // takes the session; Task 6 makes this the only path.
+        // takes the session; Task 6 makes this the only path. WVD_NAV keeps the measured paths
+        // reachable from a task, by the same rule the World's own travel binding uses (main.ts):
+        // without it a live session would have no escape from a broken navigator.
         purpose: 'entry',
-        navigation: 'session',
+        navigation: process.env.WVD_NAV === 'legacy'
+          ? 'legacy'
+          : process.env.WVD_NAV === 'senses' ? 'senses' : 'session',
       }),
     };
   };
