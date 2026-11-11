@@ -77,13 +77,22 @@ export function qWindow(content: MapContent): { min: Point; max: Point } {
   };
 }
 
-/** The axes on which q sits within BOUNDARY_SNAP_PX of the level-0 clamp (§9.2). */
-export function boundaryAxes(q: Point, window: { min: Point; max: Point }): string[] {
+/**
+ * The axes on which a no-move is explained by a level-0 clamp (§9.2): q sits within
+ * BOUNDARY_SNAP_PX of the clamp **and** the attempted q delta pushes further into it. A drag that
+ * moves away from a clamp is not boundary evidence — a no-move there is a swallowed gesture, and
+ * the attempted cell was never observed.
+ */
+export function boundaryAxes(
+  q: Point,
+  window: { min: Point; max: Point },
+  delta: Point,
+): string[] {
   const axes: string[] = [];
-  if (q.x - window.min.x <= BOUNDARY_SNAP_PX) axes.push('x-min');
-  if (window.max.x - q.x <= BOUNDARY_SNAP_PX) axes.push('x-max');
-  if (q.y - window.min.y <= BOUNDARY_SNAP_PX) axes.push('y-min');
-  if (window.max.y - q.y <= BOUNDARY_SNAP_PX) axes.push('y-max');
+  if (delta.x < 0 && q.x - window.min.x <= BOUNDARY_SNAP_PX) axes.push('x-min');
+  if (delta.x > 0 && window.max.x - q.x <= BOUNDARY_SNAP_PX) axes.push('x-max');
+  if (delta.y < 0 && q.y - window.min.y <= BOUNDARY_SNAP_PX) axes.push('y-min');
+  if (delta.y > 0 && window.max.y - q.y <= BOUNDARY_SNAP_PX) axes.push('y-max');
   return axes;
 }
 
@@ -141,7 +150,11 @@ export function nearestGridCell(cells: readonly Point[], q: Point): Point {
   return found ?? cells[0]!;
 }
 
-/** The next cell to observe: the target-covering cell first, then nearest, skipping visited ones. */
+/**
+ * The next cell to observe: the target-covering cell first, then nearest, skipping visited ones.
+ * A `blocked:<cell>` entry records a cell a confirmed boundary prevented us from reaching: it was
+ * never observed, so it is not covered, but it is not re-planned from the same placement either.
+ */
 export function chooseNextCell(
   cells: readonly Point[],
   visited: readonly string[],
@@ -169,7 +182,9 @@ function orderForTarget(cells: readonly Point[], target: SiteTemplate, content: 
 
 function isVisitedCell(visited: readonly string[], cell: Point): boolean {
   const key = cellKey(cell);
-  return visited.includes(key) || visited.includes('covered:' + key);
+  return visited.includes(key)
+    || visited.includes('covered:' + key)
+    || visited.includes('blocked:' + key);
 }
 
 /**
@@ -237,13 +252,16 @@ export function distanceBetween(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-/** The screens a target tap is expected to settle on, for the envelope's postcondition. */
+/**
+ * The screens a target tap must settle on: the target's own entry page (town or dungeon-select), or
+ * the arrival loading screen. Every purpose travels through the same entry page — leave and orient do
+ * not widen the list, or a tap that opens the wrong page would be reported as a success (§9.4).
+ */
 export function arrivalScreensFor(state: {
   purpose: 'entry' | 'leave' | 'orient';
   target: SiteTemplate;
 }): ScreenId[] {
-  if (state.purpose === 'entry') return [state.target.entry, 'loading'];
-  return ['town', 'dungeon-select', 'dungeon', 'loading'];
+  return [state.target.entry, 'loading'];
 }
 
 /** A cheap deterministic signature of the frame, to tell "moved" from "moved nothing" (§9.2). */

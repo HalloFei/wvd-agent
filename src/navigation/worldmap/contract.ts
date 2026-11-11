@@ -147,6 +147,7 @@ export interface SessionState {
   startedAtMs: number;
   budgetMs: number;
   level: ZoomLevel | null;              // last measured level; null = unknown
+  /** Which key lowers the zoom when the nominal mapping proved inverted ('e-lowers' = E lowers); null = nominal. */
   keyDirection: 'q-lowers' | 'e-lowers' | null;
   gain: { x: number; y: number };       // measured pan gain, per axis
   q: Point | null;                      // last known level-0 offset (P - C(1 - 1/f))

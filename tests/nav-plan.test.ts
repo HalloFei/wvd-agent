@@ -12,7 +12,7 @@ import type {
   PairMatch, Pose, SessionState, SiteTemplate, WorldMapView,
 } from '../src/navigation/worldmap/contract.ts';
 import { createSessionState, next, type Step } from '../src/navigation/worldmap/machine.ts';
-import { MAP_CONTENT, coverageGrid } from '../src/navigation/worldmap/plan.ts';
+import { MAP_CONTENT, boundaryAxes, coverageGrid, qWindow } from '../src/navigation/worldmap/plan.ts';
 import {
   ZOOM_KEYS, factorOf, originFromQ, parchmentRect, projectionAtLevel, tapAreaRect,
   type ZoomLevel,
@@ -163,6 +163,59 @@ describe('nav-plan: CONFIRM and the tap pair gate', () => {
     expect(step.state.lastEvidence).toBe('confirm');
     expect(step.state.plan && step.state.plan.level).toBe(1);
   });
+
+  it('restarts the centre ceiling when the target appears late in the seek walk', () => {
+    // A coverage pan has been running since t=0; the pair shows up at 44 s, inside SEEK's 45 s.
+    const pair = pairFor(TARGET, { x: 0, y: 0 }, 0);
+    let step = next(
+      seekState({
+        phase: 'pan',
+        level: 0,
+        q: { x: 0, y: 0 },
+        lastEvidence: 'coverage',
+        phaseAtMs: 0,
+        coverage: { visited: ['0,0'], signature: 'sig:before' },
+      }),
+      viewOf(44_000, { level: 0, pose: poseAt({ x: 0, y: 0 }, 0), target: pair }),
+    );
+    const centre = dragOp(step);
+    expect(centre.op.purpose).toBe('centre');
+    // The centre subtype starts now, not when the coverage pan did.
+    expect(step.state.phaseAtMs).toBe(44_000);
+
+    // 500 ms later the placement is reached: the centre ceiling must not spend SEEK's clock.
+    step = next(
+      step.state,
+      viewOf(44_500, {
+        level: 0,
+        pose: poseAt({ x: 228, y: 0 }, 0),
+        target: pairFor(TARGET, { x: 228, y: 0 }, 0),
+      }),
+    );
+    const zoom = keyOp(step);
+    expect(zoom.op.purpose).toBe('zoom-in');
+    expect(step.state.phase).toBe('set-level');
+  });
+
+  it('fails input-ignored instead of repeating an identical centre drag', () => {
+    // The drag was planned from q (0,0); the same q comes back, so the gesture moved nothing.
+    const step = next(
+      seekState({
+        phase: 'pan',
+        level: 0,
+        q: { x: 0, y: 0 },
+        lastEvidence: 'centre',
+        phaseAtMs: 1_000,
+      }),
+      viewOf(2_000, { level: 0, pose: poseAt({ x: 0, y: 0 }, 0) }),
+    );
+    const outcome = failureOf(step);
+    expect(outcome.reason).toBe('input-ignored');
+    expect(outcome.detail).toContain('centre');
+    expect(outcome.detail).toContain('no measured boundary');
+    expect(step.state.phase).toBe('failed');
+    expect(step.state.attempts.drags).toBe(0);
+  });
 });
 
 describe('nav-plan: SEEK and the coverage walk', () => {
@@ -208,7 +261,9 @@ describe('nav-plan: SEEK and the coverage walk', () => {
     expect(outcome.state).toBe('seek');
   });
 
-  it('marks a boundary when a drag moves nothing at a measured clamp (progress)', () => {
+  it('does not treat a corner swallow moving away from the clamps as boundary progress', () => {
+    // q sits on two clamps, but the planned drag moves east and north, away from both: the map
+    // not moving is a swallowed gesture, never evidence that (400, 0) was covered.
     const step = next(
       seekState({
         phase: 'pan',
@@ -219,13 +274,22 @@ describe('nav-plan: SEEK and the coverage walk', () => {
       }),
       viewOf(1_500, { level: 0, pose: poseAt({ x: 0, y: 416 }, 0) }),
     );
-    const visited = step.state.coverage.visited;
-    expect(visited.some((entry) => entry.startsWith('boundary:x-min'))).toBe(true);
-    expect(visited.some((entry) => entry.startsWith('boundary:y-max'))).toBe(true);
-    expect(visited.some((entry) => entry.startsWith('covered:'))).toBe(true);
-    // Progress, not a failure: the walk continues toward another cell.
-    expect(step.decision.kind).toBe('op');
-    expect(dragOp(step).op.purpose).toBe('pan');
+    const outcome = failureOf(step);
+    expect(outcome.reason).toBe('input-ignored');
+    expect(outcome.detail).toContain('no measured boundary');
+    expect(step.state.phase).toBe('failed');
+    expect(step.state.coverage.visited).toEqual(['0,416']);
+  });
+
+  it('marks only the clamp the attempted q delta pushes into', () => {
+    const window = qWindow(MAP_CONTENT);
+    expect(window).toEqual({ min: { x: 0, y: 0 }, max: { x: 400, y: 416 } });
+    // At the north-west corner, a drag further west/north is blocked by both clamps.
+    expect(boundaryAxes({ x: 0, y: 0 }, window, { x: -400, y: -416 })).toEqual(['x-min', 'y-min']);
+    // The same q with a drag away from the corner: the clamps explain nothing.
+    expect(boundaryAxes({ x: 0, y: 0 }, window, { x: 400, y: 416 })).toEqual([]);
+    expect(boundaryAxes({ x: 0, y: 416 }, window, { x: 400, y: -416 })).toEqual([]);
+    expect(boundaryAxes({ x: 400, y: 416 }, window, { x: 10, y: 10 })).toEqual(['x-max', 'y-max']);
   });
 
   it('fails input-ignored when a drag moves nothing with no boundary evidence', () => {
@@ -286,10 +350,10 @@ describe('nav-plan: canonical zoom', () => {
       step = next(step.state, viewOf(600 + press * 500, { level }));
     }
 
-    // Three "zoom-in" presses ended at max-out: the key is inverted.
-    expect(step.state.keyDirection).toBe('q-lowers');
+    // Three nominal E presses ended at max-out: E is the key that lowers, so the token names E.
+    expect(step.state.keyDirection).toBe('e-lowers');
     expect(step.state.level).toBe(0);
-    // The step to the tap level now uses ZOOM_KEYS.out (0x10) as the working zoom-in key.
+    // E lowers, so the working zoom-in key is ZOOM_KEYS.out (Q, 0x10) and zoom-out stays E.
     const stepOut = keyOp(step);
     expect(stepOut.op.scan).toBe(ZOOM_KEYS.out);
     expect(stepOut.op.purpose).toBe('zoom-in');
@@ -298,8 +362,18 @@ describe('nav-plan: canonical zoom', () => {
     const pair = pairFor(TARGET, { x: 228, y: 0 }, 1);
     step = next(step.state, viewOf(2_200, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1), target: pair }));
     expect(step.state.level).toBe(1);
-    expect(step.state.keyDirection).toBe('q-lowers');
+    expect(step.state.keyDirection).toBe('e-lowers');
     expect(step.state.attempts.taps).toBe(1);
+  });
+
+  it('maps each inversion token to the key that actually lowers', () => {
+    const zoomOutStep = (keyDirection: SessionState['keyDirection']) =>
+      next(seekState({ level: 2, keyDirection }), viewOf(500, { level: 2 }));
+    // Nominal: Q (ZOOM_KEYS.out) lowers, so a zoom-out press is Q; 'q-lowers' says the same.
+    expect(keyOp(zoomOutStep(null)).op.scan).toBe(ZOOM_KEYS.out);
+    expect(keyOp(zoomOutStep('q-lowers')).op.scan).toBe(ZOOM_KEYS.out);
+    // The observed inversion: E lowers, so a zoom-out press is E.
+    expect(keyOp(zoomOutStep('e-lowers')).op.scan).toBe(ZOOM_KEYS.in);
   });
 });
 
@@ -417,6 +491,58 @@ describe('nav-plan: TAP, the leave poll and LEFT', () => {
     const step = next(seekState({ attempts: { taps: 0, drags: 0, zoomPresses: 0 } }), viewOf(1_000, { screen: 'town' }));
     expect(failureOf(step).reason).toBe('unexpected-arrival');
     expect(step.state.attempts.taps).toBe(0);
+  });
+
+  const tappedInto = (purpose: 'leave' | 'orient', screen: WorldMapView['screen'], target = TARGET) => {
+    const state: SessionState = {
+      ...createSessionState(target, purpose, 0),
+      phase: 'tap',
+      level: 1,
+      lastEvidence: 'tap-issued',
+      attempts: { taps: 1, drags: 0, zoomPresses: 0 },
+    };
+    return next(state, viewOf(2_000, { screen, level: 1 }));
+  };
+
+  it('expects only the target entry screen after a leave tap', () => {
+    const pair = pairFor(TARGET, { x: 228, y: 0 }, 1);
+    const step = next(
+      seekState({ purpose: 'leave', level: 1 }),
+      viewOf(1_000, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1), target: pair }),
+    );
+    expect(opOf(step).expect).toEqual({ kind: 'screen', oneOf: ['dungeon-select', 'loading'] });
+  });
+
+  it('arrives at the target entry for a leave purpose', () => {
+    const step = tappedInto('leave', 'dungeon-select');
+    if (step.decision.kind !== 'done') throw new Error('expected done');
+    expect(step.decision.outcome.ok).toBe(true);
+    expect(step.decision.outcome.ok && step.decision.outcome.entered).toBe('dungeon-select');
+    expect(step.state.phase).toBe('done');
+  });
+
+  it('fails unexpected-arrival when leave lands on a screen other than the entry', () => {
+    // 'town' used to be accepted for any non-entry purpose; the dungeon target enters via
+    // dungeon-select, so a town arrival is the wrong page and must not be reported ok.
+    const step = tappedInto('leave', 'town');
+    const outcome = failureOf(step);
+    expect(outcome.reason).toBe('unexpected-arrival');
+    expect(outcome.detail).toContain('dungeon-select');
+    expect(step.state.phase).toBe('failed');
+  });
+
+  it('arrives at a town entry for an orient purpose', () => {
+    const townTarget: SiteTemplate = { ...TARGET, id: 'town-site', entry: 'town' };
+    const step = tappedInto('orient', 'town', townTarget);
+    if (step.decision.kind !== 'done') throw new Error('expected done');
+    expect(step.decision.outcome.ok && step.decision.outcome.entered).toBe('town');
+  });
+
+  it('fails unexpected-arrival when orient lands on a non-entry page', () => {
+    // 'dungeon' was in the old leave/orient arrival list; it is not this target's entry page.
+    const step = tappedInto('orient', 'dungeon');
+    expect(failureOf(step).reason).toBe('unexpected-arrival');
+    expect(step.state.phase).toBe('failed');
   });
 });
 

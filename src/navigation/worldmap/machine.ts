@@ -188,6 +188,17 @@ function enter(
   };
 }
 
+/**
+ * Enter the pan phase's centre subtype. A coverage pan and a centre pan share the phase name, so the
+ * stage clock would otherwise keep the coverage walk's start; §9.7's 6 s centre ceiling starts when
+ * the centre subtype does, or a target found late in SEEK would spend its first centre view over it.
+ */
+function enterCentre(state: SessionState, view: WorldMapView): SessionState {
+  const alreadyCentring = state.phase === 'pan' && state.lastEvidence === 'centre';
+  const entered = enter(state, 'pan', view, 'centre');
+  return alreadyCentring ? entered : { ...entered, phaseAtMs: view.atMs };
+}
+
 function opStep(state: SessionState, envelope: NavOpEnvelope): Step {
   return { state, decision: { kind: 'op', op: envelope } };
 }
@@ -254,10 +265,10 @@ function waitForMap(state: SessionState, view: WorldMapView): Step {
 }
 
 /**
- * §8.5's canonical state: press the nominal zoom-in key three times, then read the icon scale.
- * Level 2 is the saturation; level 0 means the key was inverted (the brief records `q-lowers` and
- * every later step uses ZOOM_KEYS.out); anything else fails input-ignored. Then step out to the
- * site's tap level, verifying each press.
+ * §8.5's canonical state: press the nominal zoom-in key (E, ZOOM_KEYS.in) three times, then read the
+ * icon scale. Level 2 is the saturation; level 0 means that key *lowered* the zoom, recorded as
+ * `e-lowers` (every later step then uses ZOOM_KEYS.out as the working zoom-in key); anything else
+ * fails input-ignored. Then step out to the site's tap level, verifying each press.
  */
 function startCanonical(state: SessionState, view: WorldMapView): Step {
   const base = enter({ ...state, level: view.level ?? state.level }, 'ensure-map', view, 'canonicalize');
@@ -287,7 +298,7 @@ function canonicalResult(state: SessionState, view: WorldMapView): Step {
     const level = view.level;
     if (level === 2) return stepOutOfSaturation({ ...state, level: 2 }, view, 2);
     if (level === 0) {
-      return stepOutOfSaturation({ ...state, level: 0, keyDirection: 'q-lowers' }, view, 0);
+      return stepOutOfSaturation({ ...state, level: 0, keyDirection: 'e-lowers' }, view, 0);
     }
     return failStep(
       { ...state, level },
@@ -409,16 +420,17 @@ function rungToward(from: ZoomLevel, goal: ZoomLevel): ZoomLevel {
 }
 
 /**
- * §8.5: the key direction is measured once. A saturated-out result from the nominal zoom-in key
- * records the brief's `q-lowers` token, after which every step uses ZOOM_KEYS.out as the working
- * zoom-in key (and ZOOM_KEYS.in as the working zoom-out key).
+ * §8.5: the key direction is measured once. `keyDirection` names the key that **lowers** the zoom
+ * when the config's nominal mapping is inverted: `e-lowers` means E (ZOOM_KEYS.in) lowers, so the
+ * working zoom-in key is Q (ZOOM_KEYS.out) and the working zoom-out key is E; `q-lowers` means Q
+ * lowers, which is the nominal mapping; null is nominal (E zooms in, Q zooms out).
  */
 function zoomInScan(state: SessionState): number {
-  return state.keyDirection === null ? ZOOM_KEYS.in : ZOOM_KEYS.out;
+  return state.keyDirection === 'e-lowers' ? ZOOM_KEYS.out : ZOOM_KEYS.in;
 }
 
 function zoomOutScan(state: SessionState): number {
-  return state.keyDirection === null ? ZOOM_KEYS.out : ZOOM_KEYS.in;
+  return state.keyDirection === 'e-lowers' ? ZOOM_KEYS.in : ZOOM_KEYS.out;
 }
 
 /* -------------------------------------------------------------------------------------------------
@@ -450,9 +462,10 @@ function coveragePlanner(observed: Observed): Step {
     return failStep(state, view, 'not-found', 'coverage exhausted; visited ' + visited.join(' '));
   }
 
-  // §9.2's boundary-versus-swallow discriminator: after a drag, no movement at a measured clamp is
-  // progress (the axis is done); no movement anywhere else is a swallowed gesture, and the session
-  // fails input-ignored rather than looping. The liveness probe is not modelled (documented).
+  // §9.2's boundary-versus-swallow discriminator: after a drag, a no-move is boundary progress only
+  // when the planned q delta pushes into a clamp the pose already sits on; the same no-move away
+  // from a clamp is a swallowed gesture, and the session fails input-ignored rather than looping.
+  // The liveness probe is not modelled (documented).
   if (state.phase === 'pan' && (state.lastEvidence === 'coverage' || state.lastEvidence === 'northwest')) {
     if (state.lastEvidence === 'northwest') {
       if (state.coverage.signature !== null && observed.signature === state.coverage.signature) {
@@ -467,7 +480,12 @@ function coveragePlanner(observed: Observed): Step {
       return failStep(state, view, 'input-ignored', 'pose lost after a coverage drag');
     } else if (observed.previousQ !== null && distanceBetween(observed.poseQ, observed.previousQ) < NO_MOVE_PX) {
       const window = qWindow(content);
-      const axes = boundaryAxes(observed.previousQ, window);
+      const attempted = chooseNextCell(cells, visited, state.target, content);
+      // The drag had q going to the attempted cell: that difference is the attempted q delta.
+      const delta = attempted === null
+        ? { x: 0, y: 0 }
+        : { x: attempted.x - observed.previousQ.x, y: attempted.y - observed.previousQ.y };
+      const axes = boundaryAxes(observed.previousQ, window, delta);
       if (axes.length === 0) {
         return failStep(
           { ...state, q: observed.poseQ },
@@ -478,9 +496,10 @@ function coveragePlanner(observed: Observed): Step {
             + ') with no measured boundary',
         );
       }
-      const attempted = chooseNextCell(cells, visited, state.target, content);
+      // Boundary evidence: the axis is done. The attempted cell was never observed, so it is not
+      // covered; it is recorded as blocked so the identical drag is not planned again.
       for (const axis of axes) visited.push('boundary:' + axis);
-      if (attempted !== null) visited.push('covered:' + cellKey(attempted));
+      if (attempted !== null) visited.push('blocked:' + cellKey(attempted));
     }
   }
 
@@ -614,6 +633,34 @@ function confirmPlanner(observed: Observed): Step {
     if (current === null) {
       return failStep({ ...state, level, q: null }, view, 'input-ignored', 'no pose at level 0 to place the target');
     }
+    // A centre drag is proven only by a fresh q. If the pose repeats the q the drag was planned from,
+    // replanning the same drag would loop to the centre ceiling: boundary evidence or not, the
+    // identical drag is never repeated.
+    if (
+      state.phase === 'pan'
+      && state.lastEvidence === 'centre'
+      && observed.previousQ !== null
+      && distanceBetween(current, observed.previousQ) < NO_MOVE_PX
+    ) {
+      const delta = { x: qDes.x - observed.previousQ.x, y: qDes.y - observed.previousQ.y };
+      const axes = boundaryAxes(observed.previousQ, qWindow(content), delta);
+      if (axes.length === 0) {
+        return failStep(
+          { ...state, level, q: current },
+          view,
+          'input-ignored',
+          'centre drag moved nothing at q ('
+            + Math.round(observed.previousQ.x) + ',' + Math.round(observed.previousQ.y)
+            + ') with no measured boundary',
+        );
+      }
+      return failStep(
+        { ...state, level, q: current },
+        view,
+        'target-not-confirmed',
+        'the centre placement is blocked at the ' + axes.join('/') + ' boundary',
+      );
+    }
     const drag = dragBetween(current, qDes, state.gain);
     if (drag === null) {
       return failStep(
@@ -624,16 +671,14 @@ function confirmPlanner(observed: Observed): Step {
       );
     }
     return opStep(
-      enter(
+      enterCentre(
         {
           ...state,
           level,
           q: current,
           attempts: { ...state.attempts, drags: state.attempts.drags + 1 },
         },
-        'pan',
         view,
-        'centre',
       ),
       dragEnvelope(drag.from, drag.to, 'centre'),
     );
@@ -716,16 +761,12 @@ function arrival(state: SessionState, view: WorldMapView): Step {
       }),
     );
   }
+  // §9.4: every purpose arrives through the target's own entry page. leave and orient do not license
+  // accepting any screen — a tap that opened the wrong page is a typed failure, not a success.
   const left = enter(state, 'left', view, 'arrival');
-  if (state.purpose === 'entry') {
-    const expected = state.target.entry;
-    if (view.screen === expected) return doneStep(left, view, expected);
-    return failStep(left, view, 'unexpected-arrival', 'arrived at ' + view.screen + '; expected ' + expected);
-  }
-  let entered: 'town' | 'dungeon-select' | undefined;
-  if (view.screen === 'town') entered = 'town';
-  if (view.screen === 'dungeon-select') entered = 'dungeon-select';
-  return doneStep(left, view, entered);
+  const expected = state.target.entry;
+  if (view.screen === expected) return doneStep(left, view, expected);
+  return failStep(left, view, 'unexpected-arrival', 'arrived at ' + view.screen + '; expected ' + expected);
 }
 
 function dedupe(values: readonly string[]): string[] {
