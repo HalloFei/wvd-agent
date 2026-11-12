@@ -189,11 +189,11 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
     FFXI_GCN,
   );
   // The opener panel is a **fixed slot** in production (plan 2026-11-13): `ChestPerceiver` names the
-  // 由谁打开? screen by its gate alone and answers `chest-open` with no members, and the World taps the
-  // configured `worlds.wvd.openerSlot` card. Nothing on the panel is read — no 陷阱 field, no heart, no
-  // OCR — so the opener's OCR tier, its window and its tier log are not wired here. The parser stays
-  // for the tests and diagnostics.
-  const chestPerceiver = new ChestPerceiver({ openerMode: 'fixed' });
+  // 由谁打开? screen by its gate and the configured card's border, answers `chest-open` with no
+  // members, and the World taps the configured `worlds.wvd.openerSlot` card. The border is a layout
+  // readiness check, not a value read — no 陷阱 field, no heart, no OCR — so the opener's OCR tier, its
+  // window and its tier log are not wired here. The parser stays for the tests and diagnostics.
+  const chestPerceiver = new ChestPerceiver({ openerMode: 'fixed', openerSlot: cfg.openerSlot });
   // The order and the try-order comments live in **one** place (perception/reader-set.ts), so the app,
   // the live CLI and the triage script compose the same chain and a saved frame answers the question
   // the loop asked. Only the ingredients differ here — the site, the OCR tiers, the trust book.

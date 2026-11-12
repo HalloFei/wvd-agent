@@ -31,12 +31,16 @@ tests and diagnostics.
   partial-data eligibility/fallback rules. Cost if wrong: the operator must
   change one config value instead of the loop detecting the main.)
 - Production opener path must **not** read trap fields, hearts or OCR. The
-  `由谁打开?` panel is recognised only by its existing dark-band/title gate;
-  its `chest-open` observation carries `opener: { members: [] }`.
+  `由谁打开?` panel is recognised by its existing dark-band/title gate **plus
+  the configured card's border** (layout readiness, no value reads); only when
+  that card is drawn does the `chest-open` observation carry
+  `opener: { members: [] }`.
 - No contract change to `OpenerMember` is required on this branch. The parser
   and its tests remain as-is for diagnostics; they are not in the production
   opener path.
-- The panel gate's `chest-open` must never become `unknown`; QTE, loot and
+- A gate match with the configured card drawn is `chest-open`; while that
+  card is still missing the answer is `unknown` at 0 (never a tap), and an
+  undefined/invalid configured slot keeps the gate-only answer. QTE, loot and
   the rest of the chest flow are unchanged.
 - `ChestPerceiver` keeps `openerMode: 'parse'` as its default so existing
   parser tests keep their behaviour. `src/main.ts` uses `'fixed'`.
@@ -91,32 +95,40 @@ opener behaviour change yet.
 ## Task 2: Use the fixed slot in the production chest path
 
 **Goal:** on the production `由谁打开?` panel, the World recognises the panel
-cheaply and taps the configured card centre. It never parses member values for
-the opener choice.
+cheaply, waits for the configured card's border, and taps that card centre. It
+never parses member values for the opener choice.
 
 **Files:**
 - `src/perception/chest.ts`
-- `src/perception/opener.ts` (export the existing panel gate)
+- `src/perception/opener.ts` (export the panel gate and card-border check)
 - `src/main.ts`
 - `src/world.ts`
-- `tests/chest.test.ts`
+- `tests/opener.test.ts`
 - `tests/world.test.ts`
+- `tests/readers-wiring.test.ts`
 - `docs/status.md`
 
 **Requirements:**
-1. Export the existing `isOpenerPanel(data, width)` gate from
-   `src/perception/opener.ts`; do not change its anchors.
-2. Add `openerMode?: 'parse' | 'fixed'` to `ChestPerceiverOptions`, default
-   `'parse'`. In `'fixed'` mode:
+1. Export the existing `isOpenerPanel(data, width)` gate and a cheap
+   `openerCardPresent(data, width, index)` (the parser's own card-border check)
+   from `src/perception/opener.ts`; do not change their anchors and read no
+   card value.
+2. Add `openerMode?: 'parse' | 'fixed'` and `openerSlot?: string` to
+   `ChestPerceiverOptions`, default `'parse'`. In `'fixed'` mode:
    - decode the frame once;
-   - if `isOpenerPanel` passes, return `{ screen: 'chest-open', confidence: 1,
-     opener: { members: [] } }`;
+   - if `isOpenerPanel` passes **and** the configured card's border is drawn,
+     return `{ screen: 'chest-open', confidence: 1, opener: { members: [] } }`;
+   - if the gate passes but the configured card's border is absent, return
+     `{ screen: 'unknown', confidence: 0 }` and do not tap; an undefined or
+     invalid `openerSlot` keeps the gate-only `chest-open` for diagnostics and
+     the World's invalid-slot refusal;
    - do not call `parseOpenerDetailed`, do not read trap/heart fields, do not
      call OCR;
    - otherwise continue to the existing QTE parse.
 3. `src/main.ts` constructs its production `ChestPerceiver` with
-   `openerMode: 'fixed'`. The opener OCR options may be removed from that
-   construction; the map OCR and every other reader stay.
+   `openerMode: 'fixed'` and `openerSlot: cfg.openerSlot`. The opener OCR
+   options may be removed from that construction; the map OCR and every other
+   reader stay.
 4. In `src/world.ts`'s `#open-chest` for `fromScreen === 'chest-open'`:
    - when `#lastObservation.opener.members.length === 0`, resolve the configured
      `cfg.openerSlot` with `openerSlotIndex`;
@@ -127,20 +139,25 @@ the opener choice.
      path owns the stop;
    - the existing parsed-members branch stays for tests and must not run in
      production.
-5. Screen semantics: a fixed panel is `chest-open`; it is never `unknown`.
-   The panel can be tapped without reading a single value.
+5. Screen semantics: a fixed panel whose configured card is drawn is
+   `chest-open`; while the card is missing it is `unknown` at 0, so the
+   panel's entrance is never tapped. The panel can be tapped without reading a
+   single value.
 6. Tests:
-   - fixed mode returns `chest-open` with empty members on a panel frame and
-     does not call the trap reader/OCR (inject a thrower reader and assert it
-     was not called);
+   - fixed mode returns `chest-open` with empty members on an intact panel
+     frame and does not call the trap reader/OCR (inject a thrower reader and
+     assert it was not called);
+   - a gate-true frame with the configured card's border erased is `unknown`
+     at 0, not `chest-open`, and still calls no reader or tier log;
    - fixed mode still parses a QTE bar on a QTE frame;
    - parse mode remains the default and keeps the existing opener fixture
      readable;
    - World taps the configured slot (e.g. `top-right`) for an empty-member
      `chest-open` observation and never calls `chooseOpener`;
    - invalid slot warns and does not tap;
-   - the production composition uses `'fixed'` (main wiring test or an
-     assertion at the composition seam).
+   - the production composition uses `'fixed'` and passes
+     `openerSlot: cfg.openerSlot` (main wiring test or an assertion at the
+     composition seam).
 7. Update `docs/status.md` with the fixed-slot production path, the config
    key, and the fact that the opener parser is diagnostic/test-only.
 8. TDD evidence: failing tests before code; report RED and GREEN.

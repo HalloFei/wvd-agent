@@ -76,6 +76,10 @@ export function observationLine(observation: Observation): string {
     }
     case 'chest-open': {
       const members = observation.opener.members;
+      // Production's fixed-slot panel carries no members (`ChestPerceiver`'s fixed mode reads no
+      // card): the opener is the configured `worlds.wvd.openerSlot`, so there is no willpower to
+      // rank — say that, instead of reporting an unreadable panel.
+      if (members.length === 0) return `${head}; opener panel, fixed slot (no member read)`;
       // A card that draws no heart has no willpower to compare (`NaN`, see `parseOpener`): it is left
       // out of the lowest, and "unreadable" is said when no member's numeral was read.
       let lowest: number | null = null;

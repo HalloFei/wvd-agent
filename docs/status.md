@@ -2093,18 +2093,27 @@ no card-value eligibility, no heart read, no automatic main-character fallback (
 character, name its slot).
 
 **Production.** `src/main.ts` builds the chest perceiver as
-`new ChestPerceiver({ openerMode: 'fixed' })`. Fixed mode decodes the frame once and asks the panel's
-own gate (`isOpenerPanel`, now exported); a panel answers `chest-open` at confidence 1 with
-`opener: { members: [] }` — **no 陷阱 field, no heart and no OCR read** — and the panel is never
-`unknown`. The World's `#open-chest` resolves the configured slot with `openerSlotIndex` and taps that
-card's measured centre under the pacer, counting the chest on success; an invalid slot id warns and
-taps nothing. The QTE bar and the loot path are unchanged, and a bar frame is still parsed in fixed
-mode.
+`new ChestPerceiver({ openerMode: 'fixed', openerSlot: cfg.openerSlot })`. Fixed mode asks the
+panel's own gate (`isOpenerPanel`, exported) and then the configured card's border
+(`openerCardPresent`, the parser's own presence test, also exported) — **layout readiness, no value
+read**. Only when that card is drawn does the panel answer `chest-open` at confidence 1 with
+`opener: { members: [] }` — no 陷阱 field, no heart, no OCR. While the card is still appearing the
+answer is `unknown` at 0, so a gate match during the entrance cannot become a tap and over-count the
+chest; an undefined or invalid slot id keeps the gate-only `chest-open` (diagnostics), and the
+World's invalid-id branch still warns and taps nothing. The cost of the readiness check is that a
+card this frame cannot see delays `chest-open` to `unknown` — held by the World's blank settle
+window, and the nothing-perceived stop if it persists — instead of tapping blind. The frame is not
+decoded twice: the composite hands the perceiver one decoded image (`decodeOnce`), and the fixed
+check and any QTE fall-through read that one decode. The World's `#open-chest` resolves the configured slot with
+`openerSlotIndex` and taps that card's measured centre under the pacer, counting the chest on
+success. The QTE bar and the loot path are unchanged, and a bar frame is still parsed in fixed mode.
 
 **The parser is diagnostic/test-only.** `ChestPerceiver` keeps `openerMode: 'parse'` as its default,
 so `parseOpenerDetailed`, its reader seam and the per-panel tier log keep their tests and can diagnose a
 recorded panel; the production composition wires none of them, and the farm never reads a member value
-for the opener choice. Tests: `tests/opener.test.ts` (the exported gate, fixed mode's empty panel with
-no reader or tier call, the bar still parsed, parse still the default), `tests/world.test.ts` (the
-configured `top-right` card tapped with `chooseOpener` never called; an invalid slot warning without a
-tap) and `tests/readers-wiring.test.ts` (the production composition is `'fixed'`).
+for the opener choice. Tests: `tests/opener.test.ts` (the exported gate and card border, fixed
+mode's empty panel with no reader or tier call, the configured card erased → `unknown` at 0, the bar
+still parsed, parse still the default), `tests/world.test.ts` (the configured `top-right` card tapped
+with `chooseOpener` never called; an invalid slot warning without a tap) and
+`tests/readers-wiring.test.ts` (the production composition is `'fixed'` and passes the configured
+slot).

@@ -102,8 +102,9 @@ export function nextIntent(state: RouteState): Intent {
       // presses into the ring; playing it is t-mvy6dvsw's open work.
       return { kind: 'wait', ms: HANDOFF_MS };
     case 'chest-open':
-      // The chest module owns the opener panel, and the panel is readable now (Task 12): the World
-      // reads the members, chooses one and clicks that card. Not a blind click — the choice comes from
+      // The chest module owns the opener panel. Production's fixed-slot panel carries `members: []`:
+      // the opener is the configured `worlds.wvd.openerSlot` and the World taps that card's measured
+      // centre, reading no value. A panel with parsed members (tests and diagnostics) still goes through
       // `chooseOpener`, and with no qualifying member the World escalates instead of clicking.
       return { kind: 'open-chest' };
     case 'chest-qte':

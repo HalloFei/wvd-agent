@@ -64,18 +64,23 @@ const REPORT_DIR = process.env.WVD_REPORT_DIR ?? join('.tmp', 'runs', fileStamp(
 const REPORT_PATH = join(REPORT_DIR, 'report.json');
 
 /**
- * The numerals OCR tier, wired before the World is built (`main.ts` reads the environment when it
- * constructs the readers).
+ * The numerals OCR tier (`readers/ocr.ts`), wired before the World is built (`main.ts` reads the
+ * environment when it constructs the readers).
  *
- * The opener's 陷阱 atlas is recorded for **both** codecs now (`perception/opener.ts`: the 2026-10-24
- * JPEG-era means plus the 2026-11-08 raw-era instances), so this tier answers the live panel on its
- * own — live 12:56, `12 fields on the template tier, 0 escalated`, 4.5 ms median. The OCR tier is the
- * **net** for a glyph the atlas has never seen: a run without it refuses the panel outright (live
- * 12:40: `template 0, ocr 0`, and the loop sat on 由谁打开 for seven minutes).
+ * Production does **not** read the 由谁打开? panel any more (plan 2026-11-13): `ChestPerceiver` fixed
+ * mode recognises it by its gate and the configured card's border and taps the configured slot, so
+ * this tier no longer decides the opener. It stays the map readout's path into the same interpreter
+ * (`main.ts` hands the map reader the same python and script) and the opener parser's diagnostic
+ * escalation. The opener's 陷阱 atlas is still recorded for **both** codecs
+ * (`perception/opener.ts`: the 2026-10-24 JPEG-era means plus the 2026-11-08 raw-era instances), so
+ * a parse-mode diagnostic of a recorded panel answers on the template tier alone — live 12:56,
+ * `12 fields on the template tier, 0 escalated`, 4.5 ms median. The OCR tier is the **net** for a
+ * glyph the atlas has never seen: a diagnostic parse without it refuses that panel outright (live
+ * 12:40, before the fixed slot existed: `template 0, ocr 0`, and the loop sat on 由谁打开 for seven
+ * minutes).
  *
- * The operator's allowance for that page is 4 s (`ChestPerceiver.OCR_WINDOW_MS` bounds how late a
- * second escalation may start), so a single call is bounded here too: past 3 s the page must decide,
- * not wait.
+ * The 3 s bound is the old opener allowance, kept as the tier's environment default: it bounds one
+ * diagnostic parse call, not the map readout (whose runner in `main.ts` carries its own 20 s bound).
  */
 const OCR_PYTHON = process.env.WVD_OCR_PYTHON ?? resolve('.tmp', 'ocr-venv', 'Scripts', 'python.exe');
 const OCR_SCRIPT = process.env.WVD_OCR_SCRIPT ?? resolve('scripts', 'ocr-readout.py');
@@ -112,8 +117,8 @@ const cfg = {
 const world = createWvdWorld({ cfg, timezone: 'Asia/Shanghai' });
 // Said at start, not discovered at the first chest: the tier's absence is a stall, not a slow read.
 console.log(ocrWired
-  ? 'OCR tier: ' + OCR_PYTHON + ' + ' + OCR_SCRIPT
-  : 'OCR tier: ABSENT (' + OCR_PYTHON + ') — a chest panel the JPEG-era atlas refuses will stall');
+  ? 'OCR tier: ' + OCR_PYTHON + ' + ' + OCR_SCRIPT + ' (map readout; the opener is a fixed slot)'
+  : 'OCR tier: ABSENT (' + OCR_PYTHON + ') — the map readout keeps its template tier; the opener is a fixed slot');
 // The escalation's own availability, said at start. A run with no model attached has **no net** for an
 // unnamed frame — only the fallback the question's timeout takes — and a silent net is a stall nobody
 // sees (2026-11-08: four minutes of escalations on a HUD-less cutscene).

@@ -21,6 +21,7 @@ import {
   isOpenerPanel,
   OPENER_SLOTS,
   openerCardCentre,
+  openerCardPresent,
   openerSlot,
   openerSlotIndex,
   parseOpener,
@@ -86,6 +87,16 @@ function paint(image: RgbaImage, rect: Rect, rgb: readonly [number, number, numb
       image.data[offset + 3] = 255;
     }
   }
+}
+
+/**
+ * Rub out one card's bottom border: the panel's layout *before that card is drawn*. The gate reads
+ * only the modal band and the title, so a frame erased this way is exactly the entrance frame the
+ * fixed path must not tap (review 2026-11-13, Important 1).
+ */
+function eraseCardBorder(image: RgbaImage, index: number): void {
+  const { rect } = OPENER_SLOTS[index]!;
+  paint(image, { x: rect.x0 - 1, y: rect.y1 - 1, w: rect.x1 - rect.x0 + 3, h: 3 }, [16, 16, 16]);
 }
 
 /**
@@ -305,8 +316,8 @@ describe('parseOpener — the 由谁打开? panel', () => {
 
 describe('isOpenerPanel', () => {
   it('is the panel gate itself: true on the panel, false on the bar and the opened chest', async () => {
-    // Exported for `ChestPerceiver`'s fixed mode (plan 2026-11-13), which needs the gate alone: the
-    // opener is a configured slot, so recognition is the only thing the panel is asked for.
+    // Exported for `ChestPerceiver`'s fixed mode (plan 2026-11-13): the gate plus the configured
+    // card's border name the panel, and recognition is the only thing the panel is asked for.
     const panel = await jpegImage('panel-00.jpg');
     expect(isOpenerPanel(panel.data, panel.width)).toBe(true);
 
@@ -315,6 +326,35 @@ describe('isOpenerPanel', () => {
 
     const opened = await jpegImage('after-pick.jpg');
     expect(isOpenerPanel(opened.data, opened.width)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// openerCardPresent — the configured card's border, fixed mode's readiness check
+// ---------------------------------------------------------------------------------------------
+
+describe('openerCardPresent', () => {
+  it("is the parser's card border: every card of the panel is drawn", async () => {
+    const image = await jpegImage('panel-00.jpg');
+    for (const slot of OPENER_SLOTS) {
+      expect(openerCardPresent(image.data, image.width, slot.index), slot.id).toBe(true);
+    }
+  });
+
+  it("is false once a card's bottom border is rubbed out, and only for that card", async () => {
+    const image = copyOf(await jpegImage('panel-00.jpg'));
+    eraseCardBorder(image, 4);
+
+    expect(openerCardPresent(image.data, image.width, 4)).toBe(false);
+    expect(openerCardPresent(image.data, image.width, 0)).toBe(true);
+    expect(openerCardPresent(image.data, image.width, 5)).toBe(true);
+  });
+
+  it('refuses an index no card sits at', async () => {
+    const image = await jpegImage('panel-00.jpg');
+    expect(openerCardPresent(image.data, image.width, -1)).toBe(false);
+    expect(openerCardPresent(image.data, image.width, 6)).toBe(false);
+    expect(openerCardPresent(image.data, image.width, 1.5)).toBe(false);
   });
 });
 
@@ -615,12 +655,14 @@ describe('ChestPerceiver', () => {
 
   it('fixed mode names the panel without reading a card or calling OCR (2026-11-13)', async () => {
     // Production's opener is the configured `worlds.wvd.openerSlot`, so the panel is recognised by its
-    // gate alone. The injected reader throws if the parser is reached, and the tier log fires once per
-    // parsed panel — neither may happen here.
+    // gate and the configured card's border — layout readiness, not a value read. The injected reader
+    // throws if the parser is reached, and the tier log fires once per parsed panel — neither may
+    // happen here.
     const reads: string[] = [];
     const tiers: Array<{ template: number; ocr: number }> = [];
     const observation = await new ChestPerceiver({
       openerMode: 'fixed',
+      openerSlot: 'bottom-middle',
       trapReader: {
         read: async () => {
           reads.push('read');
@@ -638,6 +680,70 @@ describe('ChestPerceiver', () => {
       confidence: 1,
       opener: { members: [] },
     });
+  });
+
+  it('does not name the panel until the configured card is drawn (2026-11-13 fix)', async () => {
+    // The live risk (review Important 1): the gate matches while the cards are still appearing, so the
+    // World could tap before the configured card exists and over-count the chest. The fixed path waits
+    // for that card's border — the parser's own presence test, no value read — and answers `unknown`
+    // at 0, which no route acts on.
+    const image = copyOf(await jpegImage('panel-00.jpg'));
+    eraseCardBorder(image, openerSlotIndex('bottom-middle')!);
+    // The gate reads only the modal band and the title, so this is exactly the entrance frame.
+    expect(isOpenerPanel(image.data, image.width)).toBe(true);
+
+    const reads: string[] = [];
+    const tiers: Array<{ template: number; ocr: number }> = [];
+    const observation = await new ChestPerceiver({
+      openerMode: 'fixed',
+      openerSlot: 'bottom-middle',
+      trapReader: {
+        read: async () => {
+          reads.push('read');
+          throw new Error('the fixed opener must not read a 陷阱 field');
+        },
+      },
+      onOpenerTiers: (summary) => tiers.push(summary),
+    }).observe(frameOf(image, 777));
+
+    expect(reads).toEqual([]);
+    expect(tiers).toEqual([]);
+    expect(observation).toEqual({ screen: 'unknown', atMs: 777, confidence: 0 });
+  });
+
+  it('names the panel when a different card is still missing but the configured one is drawn', async () => {
+    // The readiness check belongs to the configured card, not to "any card": a party's later card may
+    // still be appearing while the operator's card is already tappable.
+    const image = copyOf(await jpegImage('panel-00.jpg'));
+    eraseCardBorder(image, 0);
+
+    const observation = await new ChestPerceiver({ openerMode: 'fixed', openerSlot: 'bottom-middle' })
+      .observe(frameOf(image, 9));
+
+    expect(observation).toEqual({ screen: 'chest-open', atMs: 9, confidence: 1, opener: { members: [] } });
+  });
+
+  it('keeps the gate-only answer when no slot is configured (tests and diagnostics)', async () => {
+    // With no `openerSlot` the perceiver cannot name a card to wait for; the gate alone answers, as
+    // it did before this fix. Production always passes the config value.
+    const image = copyOf(await jpegImage('panel-00.jpg'));
+    eraseCardBorder(image, 4);
+
+    const observation = await new ChestPerceiver({ openerMode: 'fixed' }).observe(frameOf(image, 9));
+
+    expect(observation).toEqual({ screen: 'chest-open', atMs: 9, confidence: 1, opener: { members: [] } });
+  });
+
+  it('keeps the gate-only answer for a slot id no card sits at (the World refuses the tap)', async () => {
+    // An invalid id is the World's to refuse (it warns and taps nothing); the perceiver keeps its
+    // gate-only answer rather than inventing a readiness check for a card that was never named.
+    const image = copyOf(await jpegImage('panel-00.jpg'));
+    eraseCardBorder(image, 4);
+
+    const observation = await new ChestPerceiver({ openerMode: 'fixed', openerSlot: 'middle' })
+      .observe(frameOf(image, 9));
+
+    expect(observation).toEqual({ screen: 'chest-open', atMs: 9, confidence: 1, opener: { members: [] } });
   });
 
   it('fixed mode still parses the QTE bar when no panel is up', async () => {

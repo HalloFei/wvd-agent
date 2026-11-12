@@ -786,11 +786,26 @@ function cardPresent(data: Uint8Array, width: number, slot: number): boolean {
 }
 
 /**
+ * Is card `index` drawn? The parser's own presence test — the bottom border crossing most of the
+ * card — exported for `ChestPerceiver`'s fixed mode (plan 2026-11-13, review Important 1).
+ *
+ * It reads **layout, not values**: production waits for the configured card's border before it names
+ * the panel `chest-open`, so a gate match during the panel's entrance cannot become a tap before
+ * that card exists. No 陷阱 numeral, heart or OCR is touched. An index no card sits at is `false`,
+ * never a throw — the fixed path resolves the index itself and only asks about a card it found.
+ */
+export function openerCardPresent(data: Uint8Array, width: number, index: number): boolean {
+  if (!Number.isInteger(index) || index < 0 || index >= CARD_SLOTS) return false;
+  return cardPresent(data, width, index);
+}
+
+/**
  * Is this frame the opener panel at all? A dark modal band carrying the title's glyph ink.
  *
  * Exported for `ChestPerceiver`'s fixed mode (plan 2026-11-13): production recognises the panel by
- * this gate alone and taps the configured card slot, so nothing on the panel is read. The anchors are
- * the parser's own and are not duplicated.
+ * this gate **and the configured card's border** (`openerCardPresent`, layout readiness) and taps
+ * that slot, so no value on the panel is read. The anchors are the parser's own and are not
+ * duplicated.
  */
 export function isOpenerPanel(data: Uint8Array, width: number): boolean {
   let sum = 0;

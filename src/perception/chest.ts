@@ -14,8 +14,9 @@
  *
  * **The opener panel lives in `opener.ts`**, which owns the fixed card grid, the per-slot read and
  * the click point; `ChestPerceiver` only orders the two screens, the panel before the bar. In fixed
- * production mode the panel is only *recognised* here (by its gate), and the World taps the configured
- * slot; the per-slot read is the parser's, kept for tests and diagnostics.
+ * production mode the panel is *recognised* here by its gate and the configured card's border — a
+ * layout readiness check, never a value read — and the World taps the configured slot; the per-slot
+ * read is the parser's, kept for tests and diagnostics.
  *
  * The order is safe in one direction only: the panel gates on a **dark modal band with the title's
  * glyph ink and the cards' full-width bottom borders** at fixed rows, and the QTE bar lives in rows
@@ -43,7 +44,15 @@
  * device pixels, so a caller never does the offset arithmetic itself.
  */
 import type { Frame, Observation, Perceiver, PixelRect, Point, QteState, RgbaImage } from '../contracts.ts';
-import { createOcrBudget, isOpenerPanel, parseOpenerDetailed, type OcrBudget, type OpenerTierSummary } from './opener.ts';
+import {
+  createOcrBudget,
+  isOpenerPanel,
+  openerCardPresent,
+  openerSlotIndex,
+  parseOpenerDetailed,
+  type OcrBudget,
+  type OpenerTierSummary,
+} from './opener.ts';
 import type { NumeralsReader } from './readers/index.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -412,12 +421,24 @@ export interface ChestPerceiverOptions {
   /**
    * How the 由谁打开? panel is answered. **`'parse'` is the default** and keeps every existing
    * behaviour: the panel's 陷阱 fields and hearts are read through `parseOpenerDetailed`. `'fixed'`
-   * is production (plan 2026-11-13): the panel is recognised by `isOpenerPanel` alone and answered
-   * as `chest-open` with **no members**, because the opener is the configured `worlds.wvd.openerSlot`
-   * and its card centre is a constant. The QTE bar is parsed in both modes, and a fixed panel is
-   * `chest-open` at confidence 1 — never `unknown`.
+   * is production (plan 2026-11-13): the panel is recognised by `isOpenerPanel` and the configured
+   * card's border (`openerCardPresent`) and answered as `chest-open` with **no members**, because the
+   * opener is the configured `worlds.wvd.openerSlot` and its card centre is a constant. The QTE bar is
+   * parsed in both modes.
    */
   readonly openerMode?: 'parse' | 'fixed';
+  /**
+   * The configured card slot (`worlds.wvd.openerSlot`) fixed mode waits for before it names the panel.
+   *
+   * The panel's cards draw after its modal: without this, a gate match during the entrance becomes
+   * `chest-open`, the World taps, and the chest is counted before the configured card exists (review
+   * 2026-11-13, Important 1). While the resolved card's border is absent the answer is `unknown` at
+   * 0, which no route acts on. Still a layout check, never a value read.
+   *
+   * Absent (tests and diagnostics) or an id no card sits at keeps the gate-only `chest-open`: the
+   * World owns the invalid-id refusal (it warns and taps nothing).
+   */
+  readonly openerSlot?: string;
   /**
    * The reader a template-refused 陷阱 field **escalates to** (the opener's own strategy stays
    * `template`, R4). `main.ts` passes the package's OCR tier, exactly as the default does (ruling
@@ -450,10 +471,11 @@ export interface ChestPerceiverOptions {
  *
  * **Two opener modes** (plan 2026-11-13). The default `'parse'` reads the panel's cards, and every
  * test and diagnostic keeps that reading. `'fixed'` is production: the panel is recognised by its
- * gate alone and answered as `chest-open` with no members, because the opener is the configured
- * `worlds.wvd.openerSlot` and its card centre is a measured constant — no 陷阱 field, no heart and no
- * OCR is read for the choice. A fixed panel is `chest-open` at confidence 1, never `unknown`; the
- * QTE bar is still parsed in both modes.
+ * gate and the configured card's border (`openerSlot` + `openerCardPresent`), then answered as
+ * `chest-open` with no members, because the opener is the configured `worlds.wvd.openerSlot` and
+ * its card centre is a measured constant — no 陷阱 field, no heart and no OCR is read for the choice.
+ * While that card is not drawn yet the answer is `unknown` at 0, so the World cannot tap into the
+ * panel's entrance; the QTE bar is still parsed in both modes.
  */
 export class ChestPerceiver implements Perceiver {
   readonly #options: ChestPerceiverOptions;
@@ -474,9 +496,10 @@ export class ChestPerceiver implements Perceiver {
 
   async observe(frame: Frame): Promise<Observation> {
     if (this.#options.openerMode === 'fixed') {
-      // Production (plan 2026-11-13): the gate names the panel and the configured slot is the whole
-      // opener policy, so no member value is read. Anything else is the bar's frame.
-      const fixed = await observeFixedPanel(frame);
+      // Production (plan 2026-11-13): the gate and the configured card's border name the panel, and
+      // that slot is the whole opener policy, so no member value is read. Anything else is the bar's
+      // frame.
+      const fixed = await observeFixedPanel(frame, this.#options.openerSlot);
       if (fixed !== null) return fixed;
     } else {
       const opener = await parseOpenerDetailed(frame, {
@@ -519,15 +542,19 @@ export class ChestPerceiver implements Perceiver {
 /**
  * The fixed production panel (plan 2026-11-13): decode the frame once and ask the opener's own gate.
  *
- * A panel answers `chest-open` with **no members**. The opener is the configured `worlds.wvd.openerSlot`,
- * so the panel is tapped without reading a single value — no 陷阱 field, no heart, no OCR. The answer is
- * never `unknown`: the gate saw the modal, so the screen is named even though nothing on it was read.
+ * A drawn panel answers `chest-open` with **no members**. The opener is the configured
+ * `worlds.wvd.openerSlot`, so the panel is tapped without reading a single value — no 陷阱 field, no
+ * heart, no OCR. With a configured slot, the configured card must be **drawn** before the screen is
+ * named: its border is the parser's own presence test (`openerCardPresent`, layout only), and while
+ * it is missing the answer is `unknown` at 0 — the panel's entrance is not a click (review 2026-11-13,
+ * Important 1). An undefined or invalid slot keeps the gate-only answer, and the World owns the
+ * invalid id's refusal.
  *
  * `null` means "not the panel", and the caller continues to the QTE parse. A foreign frame size is not
  * the panel either — the anchors are measured at 1920 x 1080 only, exactly as `parseOpenerDetailed`
  * requires — and a frame that cannot decode is left to the QTE parse's own `decode-failed` refusal.
  */
-async function observeFixedPanel(frame: Frame): Promise<Observation | null> {
+async function observeFixedPanel(frame: Frame, openerSlot: string | undefined): Promise<Observation | null> {
   if (frame.width !== REFERENCE_WIDTH || frame.height !== REFERENCE_HEIGHT) return null;
   let image: RgbaImage;
   try {
@@ -536,6 +563,14 @@ async function observeFixedPanel(frame: Frame): Promise<Observation | null> {
     return null;
   }
   if (!isOpenerPanel(image.data, image.width)) return null;
+  if (openerSlot !== undefined) {
+    const index = openerSlotIndex(openerSlot);
+    // The panel's cards draw after its modal: a gate match with the configured card still missing is
+    // the entrance, not the panel. Answer `unknown` at 0 so no route acts and the World holds.
+    if (index !== null && !openerCardPresent(image.data, image.width, index)) {
+      return { screen: 'unknown', atMs: frame.atMs, confidence: 0 };
+    }
+  }
   return { screen: 'chest-open', atMs: frame.atMs, confidence: 1, opener: { members: [] } };
 }
 
