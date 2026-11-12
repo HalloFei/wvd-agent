@@ -38,6 +38,20 @@ If the operator chooses to run:
 - Capture the console log and every tap; a nav event must carry the pair evidence for each target tap.
 - The marker map can open on empty parchment; the session now falls back to the hand-atlas localiser and accepts the canonical key sequence when no level is measurable. A target is still confirmed only by a pair.
 
+## Switching the navigator
+
+The session path is opt-in through `WorldMapEnv.navigation`:
+
+- `'session'` — the new hand-atlas/navigation machine; the task runner, the main travel binding and the live CLI now default to it.
+- `'legacy'` — the measured old atlas path; `WVD_NAV=legacy` selects it.
+- `'senses'` — the old senses/pointer path; `WVD_NAV=senses` selects it on the CLI.
+
+This is an environment/binding switch, not a live hotkey: set `WVD_NAV` before starting the task, or edit the binding. The old paths stay compiled until Task 6. The task runner's entry path always uses `session` (it reads `WVD_NAV=legacy`/`senses`).
+
+## Canonical zoom operation
+
+The session path is enabled and does perform it on every travel: three **E key presses** (not a mouse tap on the `+` button) to saturate max-in, then a Q step to the tap level; SEEK may press Q again to level 0. Since the live frame often carries no catalogue icon, canonicalization now accepts the declared sequence when the level is unmeasured and lets the first pair/landmark correct it. A target tap still requires a matched pair.
+
 ## Live verification (2026-11-13)
 
 Attempted from town with `tasks/test_worldmap_navigation.json` (city-royal -> ffxi-gcn -> vnh, three cycles). The task did **not** complete; the findings are:

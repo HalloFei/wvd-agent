@@ -176,8 +176,11 @@ try {
     atlas: true,
     // The pose source for the atlas travel; WVD_LOCALISER=registration uses map-localiser.ts.
     localiser: process.env.WVD_LOCALISER === 'registration' ? 'registration' : 'anchor',
-    // The CLI defaults to the new navigator for testing; WVD_NAV=legacy switches it back.
-    navigation: process.env.WVD_NAV === 'legacy' ? 'legacy' : 'senses',
+    // The CLI defaults to the new navigator for testing; WVD_NAV=legacy switches it back and
+    // WVD_NAV=senses reaches the measured senses path. The entry command's own runner sets session.
+    navigation: process.env.WVD_NAV === 'legacy'
+      ? 'legacy'
+      : process.env.WVD_NAV === 'senses' ? 'senses' : 'session',
     focus: () => focusGame(client),
   });
 
