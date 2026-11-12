@@ -101,7 +101,8 @@ export function levelForScale(scale: number): ZoomLevel | null {
   let bestError = Infinity;
   for (let index = 0; index < ZOOM_LADDER.length; index += 1) {
     const error = Math.abs(scale / ZOOM_LADDER[index] - 1);
-    if (error <= SCALE_TOLERANCE && error < bestError) {
+    // The floating-point top edge (e.g. 0.4333/0.4167 = 1.0400000000000003) is still the band.
+    if (error <= SCALE_TOLERANCE + 1e-9 && error < bestError) {
       bestError = error;
       best = index as ZoomLevel;
     }

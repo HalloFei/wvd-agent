@@ -16,7 +16,7 @@ import { buildCatalogue } from '../src/navigation/worldmap/catalogue.ts';
 import {
   detectLandmarks, detectTarget, measureFrameLevel, measureLevel, pairOffset,
 } from '../src/navigation/worldmap/detect.ts';
-import { MAP_STRIP, factorOf } from '../src/navigation/worldmap/geometry.ts';
+import { MAP_STRIP, factorOf, levelForScale } from '../src/navigation/worldmap/geometry.ts';
 import { LABEL_ANCHORS, siteById } from '../src/perception/worldmap-atlas.ts';
 import { HAND_SITES, HAND_TO_LEVEL0, handToLevel0 } from '../src/navigation/worldmap/hand-sites.ts';
 
@@ -456,9 +456,9 @@ describe('detectTarget', () => {
     expect(detectTarget(frameOf(buffer), fixedTarget())).toBeNull();
   });
 
-  it('returns the pair but a null level when the icon scale lands outside the ladder bands', () => {
-    // The measured scale sits exactly on level 1's +4 % edge; levelForScale's inclusive band misses
-    // it by floating point, so the icon is still confirmed but names no level (§8.5: never guess).
+  it('names level 1 at the inclusive +4% edge and still rejects a between-rung scale', () => {
+    // The measured scale sits exactly on level 1's +4 % edge; the top edge is part of the band, so
+    // the icon names level 1. The recorded animation scale (1.8) is between rungs and still null.
     const target = fixedTarget();
     const buffer = blank();
     stamp(buffer, NAME, { x: 760, y: 500 });
@@ -467,8 +467,9 @@ describe('detectTarget', () => {
     const pair = pairOf(detectTarget(frameOf(buffer), target, { levelHint: 1 }));
     expect(pair.icon).not.toBeNull();
     expect(pair.name).not.toBeNull();
-    expect(pair.level).toBeNull();
-    expect(measureLevel(pair, target)).toBeNull();
+    expect(pair.level).toBe(1);
+    expect(measureLevel(pair, target)).toBe(1);
+    expect(levelForScale(1.8)).toBeNull();
   });
 
   it('rejects a name score that clears the floor but not floor + 0.04', () => {

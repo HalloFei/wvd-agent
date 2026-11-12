@@ -21,9 +21,11 @@ import type { Actuator, Frame, Observation, RgbaImage, ScreenId } from '../../co
 import type {
   Landmark, NavFailure, NavOutcome, PairMatch, Pose, SessionState, SiteTemplate, WorldMapView,
 } from './contract.ts';
+import { localiseView, worldMapAtlasFull } from '../../perception/map-localiser.ts';
 import { buildCatalogue } from './catalogue.ts';
 import { detectLandmarks, detectTarget, measureFrameLevel } from './detect.ts';
-import { MAP_STRIP, factorOf, tapAreaRect, type ZoomLevel } from './geometry.ts';
+import { MAP_STRIP, factorOf, levelForScale, tapAreaRect, type ZoomLevel } from './geometry.ts';
+import { HAND_TO_LEVEL0 } from './hand-sites.ts';
 import { OpExecutor } from './execute.ts';
 import { createSessionState, next, type Step } from './machine.ts';
 
@@ -137,16 +139,31 @@ class Session implements TravelSession {
     const sites = sitesFor(target);
     const measured = measureFrameLevel(image, sites);
     const pair = measured === null ? null : detectTarget(image, target, { levelHint: measured });
-    const level = pair?.level ?? measured;
+    let level = pair?.level ?? measured;
     // With no target pair, a catalogue icon still proves the level and anchors the pose (§9.2). The
     // target's own icon is in `sites`, so a culled banner cannot hide a visible target either.
-    const landmarks = pair === null && level !== null ? detectLandmarks(image, sites, level) : [];
+    let landmarks = pair === null && level !== null ? detectLandmarks(image, sites, level) : [];
+    let pose = pair !== null ? poseFromPair(target, pair) : poseFromLandmarks(landmarks, level);
+
+    // A level-2 view can contain none of the three catalogue icons (the map opens on empty
+    // parchment). Canonicalization still needs the frame's level and pose, so fall back to the
+    // hand-atlas localiser: it reads the map texture itself, no icon required. This is also the
+    // hand-atlas-authority path for an off-screen target before any landmark is in view.
+    if (level === null) {
+      const registered = poseFromLocaliser(image);
+      if (registered !== null) {
+        level = registered.level;
+        pose = registered.pose;
+        landmarks = [];
+      }
+    }
+
     return {
       atMs: frame.atMs,
       screen,
       image,
       level,
-      pose: pair !== null ? poseFromPair(target, pair) : poseFromLandmarks(landmarks, level),
+      pose,
       target: pair,
       landmarks,
       tapArea: tapAreaRect(),
@@ -182,6 +199,37 @@ class Session implements TravelSession {
     this.#state = step.state;
     return step;
   }
+}
+
+/**
+ * The pose the hand-atlas localiser proves when no catalogue icon is in the frame. The localiser
+ * works in hand-atlas pixels and reports its factor in screen px per hand px; divide by the
+ * hand-to-level-0 calibration to get the game ladder factor, then convert the origin the same way.
+ * Null when the texture cannot be registered or its factor does not name one of the three rungs.
+ */
+function poseFromLocaliser(image: RgbaImage): { level: ZoomLevel; pose: Pose } | null {
+  let registered;
+  try {
+    registered = localiseView(image, worldMapAtlasFull(), { minScore: 0.5 });
+  } catch {
+    return null;
+  }
+  if (registered === null) return null;
+  const level = levelForScale(registered.factor / HAND_TO_LEVEL0);
+  if (level === null) return null;
+  return {
+    level,
+    pose: {
+      origin: {
+        x: registered.origin.x * HAND_TO_LEVEL0,
+        y: registered.origin.y * HAND_TO_LEVEL0,
+      },
+      level,
+      factor: factorOf(level),
+      score: registered.score,
+      by: 'registration',
+    },
+  };
 }
 
 /**

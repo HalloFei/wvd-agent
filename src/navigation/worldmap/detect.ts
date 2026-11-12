@@ -314,7 +314,13 @@ function searchIcon(
 function onExpectedSide(icon: Point, name: Point, target: SiteTemplate): boolean {
   const dx = target.iconAtlas.x - target.nameAtlas.x;
   const dy = target.iconAtlas.y - target.nameAtlas.y;
-  if (dx !== 0 && Math.sign(icon.x - name.x) !== Math.sign(dx)) return false;
-  if (dy !== 0 && Math.sign(icon.y - name.y) !== Math.sign(dy)) return false;
+  // The hand-atlas positions are measured to a few px, and the live pair can sit just across the
+  // expected axis (the city-royal icon is ~7 px left of its label centre while the hand delta says
+  // right). The site circle is the real gate; keep the side check only as a coarse mirror guard.
+  const sideSlack = 16;
+  const actualX = icon.x - name.x;
+  const actualY = icon.y - name.y;
+  if (dx !== 0 && Math.sign(actualX) !== Math.sign(dx) && Math.abs(actualX) > sideSlack) return false;
+  if (dy !== 0 && Math.sign(actualY) !== Math.sign(dy) && Math.abs(actualY) > sideSlack) return false;
   return true;
 }

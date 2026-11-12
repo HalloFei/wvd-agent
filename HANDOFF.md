@@ -13,15 +13,18 @@ Plan: docs/plans/2026-11-12-worldmap-navigation-redesign.md.
 - Final critical fix wave: 4a5648e (measure level + landmarks; C1/C2), b297832 (WVD_NAV escape; C3). Scoped re-review: all three ADDRESSED, no new Critical/Important (2 new Minors).
 - 2026-11-12 post-review fixes: 3cde27b — I1 stable-map hold after open, I2 past-entry before the catalogue, I3 town target on a dungeon screen is unexpected-arrival, I5 open failures keep their typed reason. 7de8a4a — live label crops/templates from the operator's three zoom-level shots.
 - 2026-11-12 HAND-ATLAS AUTHORITY (operator ruling): the hand-made 2108x1988 full map is the navigation authority. The committed 1360x1496 site table is no longer read for positions. `hand-sites.ts` carries the measured hand-frame positions for the live task's three targets (city-royal, ffxi-gcn, vnh), converted by 0.625 = localiser factor 1.5 / game factor 2.4; `MAP_CONTENT` is 1317.5x1242.5; pair offsets are `scales`; the white hit circle is the pair window and tap region. city-port and the remaining sites are absent until annotated in the hand frame.
-- Full suite after the hand switch: see the latest run; focused nav/travel 93/93 before the full run; tsc clean.
+- Full suite after the hand switch and live fixes: 1161 passed / 1173 total, exit 0; focused nav 72/72; tsc clean.
+- 2026-11-13 live-run fixes: the session falls back to the hand-atlas localiser when no catalogue icon is visible; canonicalization tolerates an unmeasured frame after the 3-E saturation and the Q step-outs; `levelForScale` includes the +4% edge; the side gate has a 16 px mirror slack. Live edge-case details below.
 - Task 6 (delete the old navigators, flip the default, remove the World whole-travel retry) is deferred until after live validation.
 
 ## Not yet ready for the full live acceptance
 
 The final whole-branch review (9c3d219..8c1b1ec, before the C1/C2/C3 fix) said the session path was not live-ready. C1/C2/C3 are fixed, and the 2026-11-12 post-review fixes close I1/I2/I3/I5. These Important items remain:
 - I6: progress is not supplied by the bindings; the World's whole-travel retry is still on (Task 6).
-- I8: low-ink drag start, liveness probe, and gain fitting are live load-bearing but deferred.
-- Hand catalogue scope: only city-royal/ffxi-gcn/vnh are annotated; city-port and the other sites are absent. The hand positions are grid-measured (±5 hand px); refine them when the live frames arrive. The localiser pose is not yet the session's pose; the pair/landmark pose uses the hand positions and the 0.625 calibration.
+- I8: low-ink drag start, liveness probe, and gain fitting are live load-bearing but deferred. The first live attempt hit the missing liveness probe: a no-move north-west drag was fatal before the target was re-read.
+- Hand catalogue scope: only city-royal/ffxi-gcn/vnh are annotated; city-port and the other sites are absent. The hand positions are grid-measured (±5 hand px); the live level-0 frame confirmed city-royal/vnh but the city-royal pair crosses its label axis by ~7 px, which is why the side gate now has slack.
+- Live arrival: a target tap can land in a 3D town with an arrival story dialogue. The current screen reader calls that `unknown`/`chest-opening` (0.2-0.6), so the task's `expect screen: town` fails as unexpected-arrival even though the map left. This is a real blocking classifier gap for town targets with a first-time cutscene.
+- The live CLI can hit a native koffi fatal (`win32-native.mjs:51`) when a second engine child starts for the next command; a new engine reconnects and the input already landed. Treat repeated CLI invocations as one-shot and re-check the screen before further input.
 - C1 caveat: the literal pair.level == tapLevel gate was not added; the effective gate uses the same-frame measured level. Safe against the stale-hint route, but make it literal before full acceptance.
 
 ## Narrow live smoke test only (not the 25-travel acceptance)
@@ -33,7 +36,18 @@ If the operator chooses to run:
 - Keep WVD_NAV=legacy ready as the escape; the task runner honours it.
 - The positions are measured from the hand atlas grid; treat the first run as frame validation and capture the console log/any miss.
 - Capture the console log and every tap; a nav event must carry the pair evidence for each target tap.
-- The machine needs one measurable catalogue icon at max-in; a map opened away from all three sites fails typed 'view.level is unmeasured'. This is a known Phase 0 data limitation, not a safe pass.
+- The marker map can open on empty parchment; the session now falls back to the hand-atlas localiser and accepts the canonical key sequence when no level is measurable. A target is still confirmed only by a pair.
+
+## Live verification (2026-11-13)
+
+Attempted from town with `tasks/test_worldmap_navigation.json` (city-royal -> ffxi-gcn -> vnh, three cycles). The task did **not** complete; the findings are:
+
+- The first run failed after three E presses with `view.level is unmeasured`: the max-in view had no catalogue icon. Fixed by the hand-atlas localiser fallback and an open-loop canonical assumption.
+- The second run reached level 0, but the target was not detected: vnh's icon scale sat on the +4% edge (null level) and city-royal's icon centre is ~7 px left of the label centre, so the strict side gate rejected it. The inclusive edge and 16 px side slack now detect city-royal at confidence 1.0 (name 0.977, icon 0.962) and vnh at 0.919.
+- The third run tapped the city-royal target; the map left and a 3D town with an arrival story dialogue appeared. The screen reader reports `unknown` (0.2) / `chest-opening` (0.6), so LEFT returns unexpected-arrival and the task's `expect town` fails.
+- Manual space/tap advanced the story, but the same dialogue remained; the engine child also crashed with a native koffi fatal on a later CLI command and reconnected. Live input was stopped there.
+
+So the navigation **reaches and taps the target**, but arrival into a town with a first-time story dialogue is not classified as `town`; the three-cycle verification is not complete. A clean retry needs a save where the city-royal cutscene has already been seen, or a target path without an arrival cutscene; the operator must clear the current dialogue.
 
 ## Live label templates (2026-11-12)
 

@@ -300,19 +300,31 @@ function canonicalResult(state: SessionState, view: WorldMapView): Step {
     if (level === 0) {
       return stepOutOfSaturation({ ...state, level: 0, keyDirection: 'e-lowers' }, view, 0);
     }
+    if (level === null) {
+      // A max-in frame can carry no catalogue icon (the map opens on empty parchment), and the
+      // level-1 localiser is not reliable enough to name the rung. The three presses are the
+      // canonical sequence; assume saturation and step out. The first measured pair/landmark
+      // corrects the state if it disagrees.
+      return stepOutOfSaturation({ ...state, level: 2 }, view, 2);
+    }
     return failStep(
       { ...state, level },
       view,
       'input-ignored',
-      'canonical zoom unverified: view.level is '
-        + (level === null ? 'unmeasured' : String(level))
-        + ' after three zoom-in presses',
+      'canonical zoom unverified: view.level is ' + String(level) + ' after three zoom-in presses',
     );
   }
 
   const goal = plan.level ?? tapLevelOf(state.target);
   const measured = view.level;
   if (measured === null) {
+    const assumed = (state.lastEvidence === 'canonical-step' && goal === tapLevelOf(state.target))
+      || (state.lastEvidence === 'seek-level' && goal === 0);
+    if (assumed) {
+      return seekPlanner(observe(enter(
+        { ...state, level: goal, plan: resetPlan() }, 'seek', view, 'canonical-assumed',
+      ), view));
+    }
     return failStep({ ...state, level: null }, view, 'input-ignored', 'level unmeasured after a zoom press toward ' + goal);
   }
   if (plan.from !== null) {
@@ -356,6 +368,17 @@ function levelResult(state: SessionState, view: WorldMapView): Step {
   const goal = plan.level;
   const measured = view.level;
   if (measured === null) {
+    // The canonical step-out is the one open-loop press we allow: the key sequence has brought a
+    // saturated map to the tap level, and a level-1 frame can carry no catalogue icon or a label
+    // the hand localiser cannot register. Accept the declared goal, keep the keyboard sequence as
+    // the evidence, and let the first measured pair/landmark correct the state if it disagrees.
+    const assumed = (state.lastEvidence === 'canonical-step' && goal === tapLevelOf(state.target))
+      || (state.lastEvidence === 'seek-level' && goal === 0);
+    if (assumed) {
+      return seekPlanner(observe(enter(
+        { ...state, level: goal, plan: resetPlan() }, 'seek', view, 'canonical-assumed',
+      ), view));
+    }
     return failStep({ ...state, level: null }, view, 'input-ignored', 'level unmeasured after a zoom press toward ' + goal);
   }
   if (plan.from !== null) {
