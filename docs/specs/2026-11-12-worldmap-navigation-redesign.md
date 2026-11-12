@@ -671,9 +671,14 @@ The redesign keeps both facts and fixes only the weakness:
 The committed 1360x1496 stitch and its site table are not authority and are kept only as legacy
 fallback/reference. Site positions and offsets are measured in the hand frame; the hand frame is
 normalised to planner units by the localiser calibration `0.625 = 1.5 / 2.4` (a live level-2 frame
-registers on the hand atlas at factor 1.5; a global scale cancels in every site-to-site offset). The
-first hand-authority slice is the live task's three targets: `city-royal`, `ffxi-gcn`, `vnh`; the
-remaining sites join after their hand-frame annotations.
+registers on the hand atlas at factor 1.5; a global scale cancels in every site-to-site offset).
+All nine world-map sites are annotated in the hand frame; their icon/name crops are saved under
+`testdata/worldmap-live/2026-11-13/templates` and generated into
+`src/navigation/worldmap/hand-sites.generated.ts`. The target screen offset is
+`stripOrigin + factor * (handToLevel0(target) - pose.origin)`; the pose comes from the
+pair/landmark/localiser. Icon art uses the best available source per site: captured level-2 art
+(`ffxi-gcn`, `vnh`), the legacy crop (`city-royal`, `city-port`), or the hand crop (the other five).
+Names use the committed screen banners plus the live FFXI label.
 
 The catalogue is generated from the hand-atlas annotations (§13), one entry per site:
 
@@ -1439,7 +1444,7 @@ that would have caught the six banner-derived coordinates and the full-atlas fra
 | Fact | Current value | Consequence | Fix |
 | --- | --- | --- | --- |
 | Committed atlas | 1360x1496 stitch; its site table is wrong for navigation | not authority | legacy fallback/reference only; do not use its site coordinates |
-| Full atlas (authority) | 2108x1988 hand-made full map; localiser registers a live level-2 frame at factor 1.5 | the navigation authority (operator ruling 2026-11-12) | measure sites in hand px; normalise by 0.625 to planner units; first slice city-royal/ffxi-gcn/vnh |
+| Full atlas (authority) | 2108x1988 hand-made full map; localiser registers a live level-2 frame at factor 1.5 | the navigation authority (operator ruling 2026-11-12) | all nine sites measured in hand px; templates saved under testdata/worldmap-live/2026-11-13; normalise by 0.625 to planner units |
 | Site coordinates | 3 icon-confirmed, 6 banner-derived | 5-10 px site error, worse at level 1 | re-measure every icon in the atlas (A8) |
 | Localiser score | 0.45-0.81, floor 0.45 vs a 0.507 page false positive | cannot gate a tap | demote to a search prior (§8.7) |
 | Zoom ladder | measured [1,1.52,2.4] vs legacy 1.34 | 13 % scale error and 130 px at the strip diagonal | one measured ladder (§10) |

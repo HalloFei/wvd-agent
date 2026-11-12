@@ -17,7 +17,7 @@ import {
   detectLandmarks, detectTarget, measureFrameLevel, measureLevel, pairOffset,
 } from '../src/navigation/worldmap/detect.ts';
 import { MAP_STRIP, factorOf, levelForScale } from '../src/navigation/worldmap/geometry.ts';
-import { LABEL_ANCHORS, siteById } from '../src/perception/worldmap-atlas.ts';
+import { siteById } from '../src/perception/worldmap-atlas.ts';
 import { HAND_SITES, HAND_TO_LEVEL0, handToLevel0 } from '../src/navigation/worldmap/hand-sites.ts';
 
 const FRAME = { width: 1_920, height: 1_080 } as const;
@@ -178,11 +178,13 @@ function fixedFrame(): RgbaImage {
 }
 
 describe('the provisional catalogue bridge', () => {
-  it('returns the hand-atlas task targets with hand-frame positions', () => {
+  it('returns every world-map site with hand-frame positions and templates', () => {
     const catalogue = buildCatalogue();
-    expect([...catalogue.keys()].sort()).toEqual(['city-royal', 'ffxi-gcn', 'vnh']);
+    const ids = ['ancient-shrine', 'black-plum-pavilion', 'city-port', 'city-royal', 'ffxi-gcn',
+      'guard-fortress', 'red-sand-bastion', 'varian-plain', 'vnh'];
+    expect([...catalogue.keys()].sort()).toEqual(ids);
 
-    for (const id of ['city-royal', 'ffxi-gcn', 'vnh']) {
+    for (const id of ids) {
       const entry = catalogue.get(id);
       expect(entry).toBeDefined();
       if (entry === undefined) continue;
@@ -196,6 +198,7 @@ describe('the provisional catalogue bridge', () => {
       expect(entry.icon.gray.length).toBe(entry.icon.width * entry.icon.height);
       expect(entry.name.gray.length).toBe(entry.name.width * entry.name.height);
       expect(entry.nameScaleMode).toBe('fixed');
+      // All eight committed banners (and the live FFXI label) are screen-size art at 1.0.
       expect(entry.nameScaleAtLevel0).toBe(1);
       expect(entry.pairOffsetMode).toBe('scales');
       expect(entry.siteRadiusAtLevel0).toBeCloseTo(40.9375, 4);
@@ -208,12 +211,17 @@ describe('the provisional catalogue bridge', () => {
 
     // The hand atlas is the authority: 2108x1988 hand px -> 0.625 level-0 units per hand px.
     expect(HAND_TO_LEVEL0).toBe(0.625);
-    // ffxi-gcn and vnh use their level-2 captures; city-royal uses the legacy icon crop.
+    // ffxi-gcn/vnh use level-2 captures, city-royal the legacy crop, the other six the hand crop.
     expect(catalogue.get('ffxi-gcn')?.iconScaleAtLevel0).toBeCloseTo(1 / 2.4, 10);
     expect(catalogue.get('vnh')?.iconScaleAtLevel0).toBeCloseTo(1 / 2.4, 10);
     expect(catalogue.get('city-royal')?.iconScaleAtLevel0).toBe(0.45);
-    // The old committed city-port is not in the hand-authority first slice.
-    expect(catalogue.has('city-port')).toBe(false);
+    // city-port also has a legacy icon; the remaining five use the hand-atlas crop.
+    expect(catalogue.get('city-port')?.iconScaleAtLevel0).toBe(0.45);
+    for (const id of ['ancient-shrine', 'black-plum-pavilion', 'guard-fortress',
+      'red-sand-bastion', 'varian-plain']) {
+      expect(catalogue.get(id)?.iconScaleAtLevel0).toBeCloseTo(0.625, 10);
+    }
+    expect(catalogue.has('city-port')).toBe(true);
   });
 });
 

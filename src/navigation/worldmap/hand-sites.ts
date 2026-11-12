@@ -16,10 +16,12 @@
  * atlas. A global scale would cancel in every site-to-site offset; 0.625 is only the bridge to the
  * planner's units.
  *
- * These three sites are the live task's targets (city-royal -> ffxi-gcn -> vnh). The remaining
- * sites still need hand-atlas annotations before they join the catalogue.
+ * All nine world-map sites are now annotated here; the templates are generated from the same hand
+ * atlas in hand-sites.generated.ts. The live task's three targets are city-royal, ffxi-gcn and vnh.
  */
 import type { Point } from '../../contracts.ts';
+import type { MatchTemplate } from '../../perception/match.ts';
+import { HAND_TEMPLATE_SITES } from './hand-sites.generated.ts';
 
 export const HAND_ATLAS = { width: 2_108, height: 1_988 } as const;
 
@@ -36,25 +38,27 @@ export const HAND_CONTENT = {
 } as const;
 
 /**
- * One site measured in the hand atlas. icon/name are the icon and label centres; the label is
- * screen-space art but its centre is map-anchored, so the pair vector scales with the zoom.
+ * One site measured in the hand atlas. icon/name are the icon and label centres; iconTemplate and
+ * nameTemplate are the hand-atlas crops. The label is screen-space art but its centre is
+ * map-anchored, so the pair vector scales with the zoom.
  */
 export interface HandSite {
   readonly id: string;
   readonly icon: Point;
   readonly name: Point;
+  readonly iconTemplate: MatchTemplate;
+  readonly nameTemplate: MatchTemplate;
   /** Hand-atlas px radius of the white hit/selection ring at level 2. */
   readonly ringRadius: number;
 }
 
-export const HAND_SITES: readonly HandSite[] = [
-  // 北穿幽冥城: icon centre (975,482), label centre (975,546); ring on the live shot r=65.5 hand px.
-  { id: 'ffxi-gcn', icon: { x: 975, y: 482 }, name: { x: 975, y: 546 }, ringRadius: 65.5 },
-  // 诺森霍洛村: house icon (865,537), label (880,587).
-  { id: 'vnh', icon: { x: 865, y: 537 }, name: { x: 880, y: 587 }, ringRadius: 65.5 },
-  // 王都卢库纳里亚: castle icon (815,910), label (800,975).
-  { id: 'city-royal', icon: { x: 815, y: 910 }, name: { x: 800, y: 975 }, ringRadius: 65.5 },
-];
+/** The measured white ring radius (hand px); one circle for the pair window and the tap region. */
+export const HAND_RING_RADIUS = 65.5;
+
+export const HAND_SITES: readonly HandSite[] = HAND_TEMPLATE_SITES.map((site) => ({
+  ...site,
+  ringRadius: HAND_RING_RADIUS,
+}));
 
 /** Convert a hand-atlas point to the planner's level-0 units. */
 export function handToLevel0(point: Point): Point {

@@ -162,9 +162,9 @@ describe('travel-adapter: dispatch order', () => {
 
   it('observes the screen, then refuses a world-map id the hand-authority catalogue does not know', async () => {
     const world = new FakeWorld({ screen: 'worldmap', navigation: 'session' });
-    const result = await travelTo('city-port', asEnv(world));
+    const result = await travelTo('city-dhi', asEnv(world));
 
-    expect(result).toEqual({ ok: false, reason: 'unknown-location', detail: 'city-port' });
+    expect(result).toEqual({ ok: false, reason: 'unknown-location', detail: 'city-dhi' });
     expect(world.captures).toBe(1);
     expect(runTravel).not.toHaveBeenCalled();
   });
