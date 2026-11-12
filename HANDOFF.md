@@ -11,16 +11,13 @@ Plan: docs/plans/2026-11-12-worldmap-navigation-redesign.md.
 - Task 3 (planner/machine): complete, reviewed.
 - Task 4+5 (session/executor + opt-in dispatcher): complete, reviewed; capture retry added (8c1b1ec).
 - Final critical fix wave: 4a5648e (measure level + landmarks; C1/C2), b297832 (WVD_NAV escape; C3). Scoped re-review: all three ADDRESSED, no new Critical/Important (2 new Minors).
-- Full suite at b297832: 1159 passed / 1171 total, exit 0, 273 s; focused nav/travel 150/150; tsc --noEmit clean.
+- 2026-11-12 post-review fixes: 3cde27b — I1 stable-map hold after open, I2 past-entry before the catalogue, I3 town target on a dungeon screen is unexpected-arrival, I5 open failures keep their typed reason. 7de8a4a — live label crops/templates from the operator's three zoom-level shots.
+- Full suite after the post-review fixes: 1161 passed / 1173 total, exit 0, 273 s; focused nav/travel 150/150 + travel-adapter 21/21; tsc --noEmit clean.
 - Task 6 (delete the old navigators, flip the default, remove the World whole-travel retry) is deferred until after live validation.
 
 ## Not yet ready for the full live acceptance
 
-The final whole-branch review (9c3d219..8c1b1ec, before the C1/C2/C3 fix) said the session path was not live-ready. The fix addresses C1/C2/C3, but these Important items remain and were not fixed:
-- I1: no stable-map hold after openWorldMap before the first zoom press (fade can swallow keys).
-- I2: the past-entry screen rule is checked after the catalogue lookup.
-- I3: an entry-purpose travel to a town returns ok when the party is in a dungeon; spec 9.6.1 says unexpected-arrival.
-- I5: open failures are flattened to world-map-control-not-found.
+The final whole-branch review (9c3d219..8c1b1ec, before the C1/C2/C3 fix) said the session path was not live-ready. C1/C2/C3 are fixed, and the 2026-11-12 post-review fixes close I1/I2/I3/I5. These Important items remain:
 - I6: progress is not supplied by the bindings; the World's whole-travel retry is still on (Task 6).
 - I7: ffxi-gcn is absent from the catalogue; the spec's live matrix is ffxi-gcn-based.
 - I8: low-ink drag start, liveness probe, and gain fitting are live load-bearing but deferred.
@@ -30,11 +27,19 @@ The final whole-branch review (9c3d219..8c1b1ec, before the C1/C2/C3 fix) said t
 
 If the operator chooses to run:
 - Start in a town near vnh / city-royal / city-port; use one of those three targets only.
-- Wait for the map to be visibly stable after it opens; the first zoom press is not held by a settle.
-- Keep WVD_NAV=legacy ready as the escape; the task runner now honours it.
-- Do not travel to ffxi-gcn (unknown-location until its name template lands).
+- The map is now held stable after opening before the first zoom press; still wait for the visual fade before issuing the travel command.
+- Keep WVD_NAV=legacy ready as the escape; the task runner honours it.
+- Do not travel to ffxi-gcn yet: its live label crop is saved (see below), but its catalogue nameAtlas/iconAtlas bridge is not wired.
 - Capture the console log and every tap; a nav event must carry the pair evidence for each target tap.
 - The machine needs one measurable catalogue icon at max-in; a map opened away from all three sites fails typed 'view.level is unmeasured'. This is a known Phase 0 data limitation, not a safe pass.
+
+## Live label templates (2026-11-12)
+
+`testdata/worldmap-live/2026-11-12/labels/` holds the operator's three zoom-level shots, cropped label banners, `manifest.json` (id, label, level, rect, PNG, grayscale base64) and `contact.png`.
+
+- Assumed: shot-a = level 2, shot-b = level 1, shot-c = level 0. Label crop heights are 34-35 px at all levels, so `nameScaleMode='fixed'`, `nameScaleAtLevel0=1`.
+- ffxi-gcn, vnh and mage-trial labels are cut. ffxi-gcn now has a live name template; vnh has all three levels; mage-trial has levels 1-2 and is not in `WORLD_MAP_SITES`.
+- Not yet wired into `buildCatalogue`: `nameAtlas` needs the icon-to-label screen vector in a known-level full frame, divided by that level's factor (or an atlas-anchored capture). The crops are the template half; the atlas anchor is the remaining measurement.
 
 ## Offline checks
 
