@@ -266,6 +266,12 @@ function waitForMap(state: SessionState, view: WorldMapView): Step {
  */
 function startCanonical(state: SessionState, view: WorldMapView): Step {
   const base = enter({ ...state, level: view.level ?? state.level }, 'ensure-map', view, 'canonicalize');
+  // Saturation is the canonical state, and the frame is the authority: a map opened from
+  // Dungeon Select is already at max-in. Pressing E there is a no-op, and every no-op costs a
+  // frame wait; stop at the measured saturation instead of spending the ensure-map ceiling on it.
+  if (view.level === 2) {
+    return level2Planner(observe(enter({ ...base, level: 2, plan: resetPlan() }, 'seek', view, 'seek'), view));
+  }
   return pressBlindIn({ ...base, plan: { level: 2, from: null, presses: 0 } }, view);
 }
 
@@ -286,11 +292,17 @@ function pressBlindIn(state: SessionState, view: WorldMapView): Step {
 function canonicalResult(state: SessionState, view: WorldMapView): Step {
   const plan = state.plan ?? { level: 2 as ZoomLevel, from: null, presses: 0 };
   if (state.lastEvidence === 'canonicalize') {
+    // The measured level is the canonical state. A saturated frame needs no further press,
+    // whether it was already there or the presses just reached it.
+    if (view.level === 2) {
+      return level2Planner(observe(enter(
+        { ...state, level: 2, plan: resetPlan() }, 'seek', view, 'seek',
+      ), view));
+    }
     if (plan.presses < SATURATION_PRESSES) {
       return pressBlindIn({ ...state, level: view.level ?? state.level }, view);
     }
     const level = view.level;
-    if (level === 2) return stepOutOfSaturation({ ...state, level: 2 }, view, 2);
     if (level === 0) {
       return stepOutOfSaturation({ ...state, level: 0, keyDirection: 'e-lowers' }, view, 0);
     }

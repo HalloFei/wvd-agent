@@ -211,10 +211,10 @@ describe('nav-session: the Phase-1 loop', () => {
     expect(outcome.ok).toBe(true);
     if (outcome.ok) {
       expect(outcome.entered).toBe('dungeon-select');
-      expect(outcome.ops).toBe(4);
+      expect(outcome.ops).toBe(3);
     }
-    // §8.5: three zoom-ins saturate at max-in; navigation and tap stay at level 2.
-    expect(game.keys).toEqual([IN_SCAN, IN_SCAN, IN_SCAN]);
+    // §8.5: two zoom-ins reach max-in from level 0; the third would be a no-op and is skipped.
+    expect(game.keys).toEqual([IN_SCAN, IN_SCAN]);
     expect(game.level).toBe(2);
     expect(game.taps).toHaveLength(1);
     const icon = screenOf(TARGET.iconAtlas, {
@@ -228,7 +228,7 @@ describe('nav-session: the Phase-1 loop', () => {
     expect(game.taps[0]!.y).toBeCloseTo(icon.y, 6);
     expect(game.screen).toBe('dungeon-select');
     // One progress call per executed op, and per op only.
-    expect(game.progressCalls).toBe(4);
+    expect(game.progressCalls).toBe(3);
   });
 
   it('travels a town target to the town', async () => {

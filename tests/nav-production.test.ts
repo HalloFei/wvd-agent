@@ -286,8 +286,9 @@ describe('nav-production: level measurement on real frames (C1)', () => {
       const outcome = await runTravel(TARGET, env, 'entry');
       expect(outcome.ok, JSON.stringify({ outcome, keys: game.keys, level: game.level })).toBe(true);
       if (outcome.ok) expect(outcome.entered).toBe('town');
-      // §8.5: three zoom-ins saturate at max-in from any start; navigation and tap stay at level 2.
-      expect(game.keys).toEqual([IN_SCAN, IN_SCAN, IN_SCAN]);
+      // §8.5: the presses run only until the measured saturation; extra presses at level 2 are
+      // no-ops and are skipped. Navigation and the tap still stay at level 2.
+      expect(game.keys).toEqual(start === 0 ? [IN_SCAN, IN_SCAN] : start === 1 ? [IN_SCAN] : []);
       expect(game.level).toBe(2);
       expect(game.taps).toHaveLength(1);
       expect(game.screen).toBe('town');

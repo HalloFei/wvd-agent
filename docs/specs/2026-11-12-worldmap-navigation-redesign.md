@@ -655,8 +655,9 @@ run succeeded with.
 
 The redesign keeps both facts and fixes only the weakness:
 
-- **One canonical level (level 2).** Three E presses saturate at max-in; navigation, panning and the
-  tap all stay there (operator ruling 2026-11-13). The hand-atlas target coordinate and the current
+- **One canonical level (level 2).** Press E until the frame measures max-in, at most three presses;
+  a map already at level 2 takes none. Navigation, panning and the tap all stay there (operator
+  ruling 2026-11-13). The hand-atlas target coordinate and the current
   posegive the screen offset; the target is tapped at the circle/icon centre. The earlier
   pan-at-level-0 / tap-at-level-1 sequence is retired.
 - **The atlas supplies the missing primitive: where the camera is.** It turns "swipe this way for this
@@ -667,8 +668,9 @@ The redesign keeps both facts and fixes only the weakness:
 
 ### 8.3 The template catalogue (the data that replaces the site table's assumptions)
 
-**Level-2-only navigation (operator ruling 2026-11-13).** Canonicalize with three E presses and stay
-at level 2. SEEK computes `targetScreen = stripOrigin + factor * (targetAtlas - pose.origin)` from the
+**Level-2-only navigation (operator ruling 2026-11-13).** Canonicalize to max-in with up to three E
+presses, stopping as soon as the frame measures level 2 (the live Dungeon Select map opens there, so
+the extra presses are no-ops and each costs a frame wait). Stay at level 2. SEEK computes `targetScreen = stripOrigin + factor * (targetAtlas - pose.origin)` from the
 catalogue target and the pair/landmark/localiser pose; if the point is outside the tap area, drag
 toward the level-2 placement, then tap the target icon/circle centre. The old SEEK drop to level 0 and
 the Q step-out to level 1 are removed. I1's pair gate still applies whenever a pair is present; with no
@@ -831,7 +833,9 @@ an unknown start is not a state, but **saturation is**: the game clamps at max z
 no-ops at level 2), so pressing the zoom-in key N times from any state ends at level 2, regardless of
 the starting level. That is the guarantee, provided it is verified:
 
-1. Press zoom-in N times (N = 3, the number of levels) with 500 ms settles.
+1. Press zoom-in up to N times (N = 3, the number of levels) with 500 ms settles, stopping once
+   the frame measures level 2. A map that opens at max-in takes no press: a blind no-op costs a full
+   frame wait, and on the leave path that wait is what expired the ensure-map ceiling.
 2. Measure an icon's scale, or the title/icon pair. If it reads factor(2) = 2.4 within 4 %, max-in is
    confirmed and level 2 is recorded.
 3. If it reads factor(0) = 1.0 instead, the key was the other one (it zoomed out); swap the key and

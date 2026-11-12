@@ -178,25 +178,25 @@ describe('nav-plan: level-2 target-offset navigation', () => {
 
 describe('nav-plan: canonical zoom', () => {
   for (const start of [0, 1, 2] as ZoomLevel[]) {
-    it('saturates from level ' + start + ' to level 2 in three presses and taps there', () => {
+    it('saturates from level ' + start + ' to level 2 in the presses the rung needs, then taps there', () => {
       let level: ZoomLevel = start;
       let state = createSessionState(TARGET, 'entry', 0);
-      for (let press = 0; press < 3; press += 1) {
-        const step = next(state, viewOf(100 + press * 500, { level }));
+      const presses = 2 - start;
+      for (let press = 0; press < presses; press += 1) {
+        const step = next(state, viewOf(100 + press * 500, { level, pose: poseAt({ x: 228, y: 0 }, level) }));
         const { op } = keyOp(step);
         expect(op.purpose).toBe('zoom-in');
         expect(op.scan).toBe(ZOOM_KEYS.in);
         state = step.state;
         level = Math.min(2, level + 1) as ZoomLevel;
       }
-
       // No step-out: the pair is visible and tapped at level 2.
       const pair = pairFor(TARGET, { x: 228, y: 0 }, 2);
       const step = next(state, viewOf(2_000, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2), target: pair }));
       expect(opOf(step).op.kind).toBe('tap');
       expect(step.state.level).toBe(2);
       expect(step.state.keyDirection).toBeNull();
-      expect(step.state.attempts.zoomPresses).toBe(3);
+      expect(step.state.attempts.zoomPresses).toBe(presses);
       expect(step.state.attempts.taps).toBe(1);
     });
   }
