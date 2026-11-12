@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the four world-map navigators with one target-first TravelSession that detects a site's icon+name pair in the frame, uses a measured zoom level and a bounded coverage walk, and emits small verified operations, then wire it as the single travel path.
+**Goal:** Replace the four world-map navigators with one travel session that navigates and taps at level 2, using the hand-atlas catalogue target coordinate plus the current pair/landmark/localiser pose; the icon+name pair remains the identity gate when present.
 
-**Architecture:** A pure `src/navigation/worldmap/` module (geometry, catalogue adapter, detector, planner/state machine, executor/session driver) sits between the World/task callers and the existing Actuator/capture path. The frame's icon+name pair is the tap authority; the atlas is only a search prior. Phase 1+2 offline: the new module and its integration are implemented and tested without live input. The atlas-native catalogue build and the Phase 0 live measurements (M1-M8) remain the data project described in the spec.
+**Architecture:** A pure `src/navigation/worldmap/` module (geometry, hand-atlas catalogue, detector, planner/state machine, executor/session driver) sits between the World/task callers and the existing Actuator/capture path. Level-2-only navigation is the operator ruling of 2026-11-13: three E presses saturate, then the target screen offset drives pan/tap; the level-0 coverage walk and level-1 step-out are retired. The hand-atlas templates/positions are the data authority.
 
 **Tech Stack:** TypeScript 5.9, Node 22, vitest 2.1, existing `src/perception/match.ts`, `src/engine/child.ts`, `src/contracts.ts`.
 
@@ -14,8 +14,8 @@
 
 - One geometry convention: `MAP_STRIP = {x:480,y:0,width:960,height:1080}`, `C = (480,540)`, `ZOOM_LADDER = [1, 1.52, 2.4]` (three levels: 0 = max out, 2 = max in); `screen(a) = stripOrigin + factor*(a - origin)`; `q = origin - C*(1 - 1/factor)`; the strip centre shows `origin + C/factor`. No second convention.
 - The tap authority is the target's icon+name pair matched in the same frame. No tap without a non-null `tapPoint` and `confidence >= 0.85` (formula: `min(icon,name) + 0.1*max(icon,name)`, capped at 1). The atlas is never consulted for the tap point.
-- Canonical zoom: saturate max-in with `ZOOM_LADDER.length` (=3) zoom-in ops; verify an icon scale equal to 2.4 within 4%; then step out to the target level and verify each step. Three zoom-ins from any state end at level 2 (max in); level 1 is one zoom-out, level 0 two. The pressed count is never the state; the icon scale is.
-- A tap happens only at the site's `tapLevel` (default 1). A site whose tapLevel is 0 needs a measured descriptor; no level-0 tap otherwise.
+- Canonical zoom: saturate max-in with three zoom-in ops; stay at level 2. The pressed count is not the state; verify from the icon scale/localiser when measurable, otherwise accept the canonical sequence and let the first pair/landmark correct it.
+- Navigation and tap happen at level 2. The target screen point is `stripOrigin + factor * (targetAtlas - pose.origin)`; pan at level 2 until it is inside the tap area, then tap the icon/circle centre. A detected pair must still pass I1; without a pair the pose + catalogue coordinate are the tap authority and arrival verifies.
 - Ops: one primitive + settle <= 800 ms; a step adds the postcondition poll. Session budget 90 s hard; phase budgets are ceilings inside it. Cancellation is checked before every op and between poll ticks.
 - Fixed client 1920x1080: read the engine's client rect at session start and refuse with `unsupported-resolution` if it differs; never infer it from a frame.
 - Failure union: `world-map-not-open | not-found | target-not-confirmed | input-refused | input-ignored | unexpected-arrival | unsupported-resolution | cancelled | budget`. No free-text branching.

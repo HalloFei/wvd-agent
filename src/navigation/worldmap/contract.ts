@@ -143,8 +143,7 @@ export interface SiteTemplate {
    */
   siteRadiusAtLevel0?: number;
   /**
-   * The level the site is tapped at; default 1. A site that refuses level 1 needs its own entry and
-   * a name template captured at that level, or it stays out of v1 (§9.3).
+   * The level the site is tapped at; default 2 (max-in). All hand-atlas sites tap there.
    */
   tapLevel?: ZoomLevel;
 }

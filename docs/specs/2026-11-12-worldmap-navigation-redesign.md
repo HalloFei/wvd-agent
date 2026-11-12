@@ -655,9 +655,10 @@ run succeeded with.
 
 The redesign keeps both facts and fixes only the weakness:
 
-- **One canonical tap level (level 1).** Every title is drawn there and every site is clickable. The
-  target's icon is matched against the atlas-native template at factor(1) = 1.52 and its title at M4's
-  art scale (1.0 under the current fixed-art evidence). One scale pair, not a bank.
+- **One canonical level (level 2).** Three E presses saturate at max-in; navigation, panning and the
+  tap all stay there (operator ruling 2026-11-13). The hand-atlas target coordinate and the current
+  posegive the screen offset; the target is tapped at the circle/icon centre. The earlier
+  pan-at-level-0 / tap-at-level-1 sequence is retired.
 - **The atlas supplies the missing primitive: where the camera is.** It turns "swipe this way for this
   start town" into "the target is at atlas (708,365); pan the view toward it within the reachable
   range", and it bounds the search when the target is not in view.
@@ -665,6 +666,13 @@ The redesign keeps both facts and fixes only the weakness:
   safe tap (operator ruling 2026-11-12).
 
 ### 8.3 The template catalogue (the data that replaces the site table's assumptions)
+
+**Level-2-only navigation (operator ruling 2026-11-13).** Canonicalize with three E presses and stay
+at level 2. SEEK computes `targetScreen = stripOrigin + factor * (targetAtlas - pose.origin)` from the
+catalogue target and the pair/landmark/localiser pose; if the point is outside the tap area, drag
+toward the level-2 placement, then tap the target icon/circle centre. The old SEEK drop to level 0 and
+the Q step-out to level 1 are removed. I1's pair gate still applies whenever a pair is present; with no
+pair, the pose + catalogue coordinate are the tap authority, and arrival verifies the result.
 
 **Hand-atlas authority (operator ruling 2026-11-12).** The hand-made full atlas
 (`testdata/worldmap/2026-11-11-level2-hand/world-map.jpg`, 2108x1988) is the navigation authority.

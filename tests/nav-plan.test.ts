@@ -18,7 +18,7 @@ import {
   type ZoomLevel,
 } from '../src/navigation/worldmap/geometry.ts';
 
-const TAP_LEVEL: ZoomLevel = 1;
+const TAP_LEVEL: ZoomLevel = 2;
 const TARGET: SiteTemplate = {
   id: 'ffxi-gcn',
   label: '北穿幽冥城',
@@ -112,12 +112,12 @@ function dragOp(step: Step) {
   return { envelope, op: envelope.op };
 }
 
-describe('nav-plan: CONFIRM and the tap pair gate', () => {
-  it('taps a pair found at the tap level and carries the attempts forward', () => {
-    const state = seekState({ level: 1 });
+describe('nav-plan: level-2 target-offset navigation', () => {
+  it('taps a pair found at level 2 and carries the attempts forward', () => {
+    const state = seekState({ level: 2 });
     const before = structuredClone(state);
-    const pair = pairFor(TARGET, { x: 228, y: 0 }, 1);
-    const step = next(state, viewOf(500, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1), target: pair }));
+    const pair = pairFor(TARGET, { x: 228, y: 0 }, 2);
+    const step = next(state, viewOf(500, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2), target: pair }));
 
     const envelope = opOf(step);
     expect(envelope.op).toEqual({ kind: 'tap', at: pair.tapPoint, purpose: 'target' });
@@ -125,295 +125,141 @@ describe('nav-plan: CONFIRM and the tap pair gate', () => {
     expect(envelope.expect).toEqual({ kind: 'screen', oneOf: ['dungeon-select', 'loading'] });
     expect(step.state.phase).toBe('tap');
     expect(step.state.attempts.taps).toBe(1);
-    expect(step.state.level).toBe(1);
+    expect(step.state.level).toBe(2);
     expect(step.state.lastEvidence).toBe('tap-issued');
     // I1: the tap is the matched pair's own point, never a projection.
-    expect(envelope.op.kind === 'tap' && envelope.op.at).toEqual({ x: 960, y: 274 });
-    // The input state was not mutated.
+    expect(envelope.op.kind === 'tap' && envelope.op.at).toEqual(pair.tapPoint);
     expect(state).toEqual(before);
   });
 
-  it('brings a detected target in at level 0 before zooming to the tap level', () => {
-    const pair = pairFor(TARGET, { x: 0, y: 0 }, 0);
-    const step = next(
-      seekState({ level: 0 }),
-      viewOf(1_000, { level: 0, pose: poseAt({ x: 0, y: 0 }, 0), target: pair }),
-    );
+  it('drags toward the target when its level-2 screen point is outside the tap area', () => {
+    const state = seekState({ level: 2, q: { x: 0, y: 0 } });
+    const step = next(state, viewOf(1_000, { level: 2, pose: poseAt({ x: 0, y: 0 }, 2) }));
     const envelope = dragOp(step);
-    expect(envelope.op.purpose).toBe('centre');
-    expect(envelope.op.to.x).toBeLessThan(envelope.op.from.x);
+    expect(envelope.op.purpose).toBe('pan');
     expect(insideParchment(envelope.op.from)).toBe(true);
     expect(insideParchment(envelope.op.to)).toBe(true);
     expect(step.state.phase).toBe('pan');
-    expect(step.state.lastEvidence).toBe('centre');
+    expect(step.state.lastEvidence).toBe('target-pan');
     expect(step.state.attempts.drags).toBe(1);
   });
 
-  it('zooms to the tap level once the level-0 placement is reached', () => {
-    const pair = pairFor(TARGET, { x: 228, y: 0 }, 0);
+  it('zooms to level 2 when the frame is at level 1', () => {
     const step = next(
-      seekState({ level: 0 }),
-      viewOf(1_000, { level: 0, pose: poseAt({ x: 228, y: 0 }, 0), target: pair }),
+      seekState({ level: 2 }),
+      viewOf(1_000, { level: 2, pose: poseAt({ x: 0, y: 0 }, 1) }),
     );
     const { envelope, op } = keyOp(step);
     expect(op.purpose).toBe('zoom-in');
     expect(op.scan).toBe(ZOOM_KEYS.in);
     expect(envelope.settleMs).toBe(500);
     expect(step.state.phase).toBe('set-level');
-    expect(step.state.lastEvidence).toBe('confirm');
-    expect(step.state.plan && step.state.plan.level).toBe(1);
+    expect(step.state.lastEvidence).toBe('seek-level');
+    expect(step.state.plan && step.state.plan.level).toBe(2);
   });
 
-  it('restarts the centre ceiling when the target appears late in the seek walk', () => {
-    // A coverage pan has been running since t=0; the pair shows up at 44 s, inside SEEK's 45 s.
-    const pair = pairFor(TARGET, { x: 0, y: 0 }, 0);
-    let step = next(
-      seekState({
-        phase: 'pan',
-        level: 0,
-        q: { x: 0, y: 0 },
-        lastEvidence: 'coverage',
-        phaseAtMs: 0,
-        coverage: { visited: ['0,0'], signature: 'sig:before' },
-      }),
-      viewOf(44_000, { level: 0, pose: poseAt({ x: 0, y: 0 }, 0), target: pair }),
-    );
-    const centre = dragOp(step);
-    expect(centre.op.purpose).toBe('centre');
-    // The centre subtype starts now, not when the coverage pan did.
-    expect(step.state.phaseAtMs).toBe(44_000);
-
-    // 500 ms later the placement is reached: the centre ceiling must not spend SEEK's clock.
-    step = next(
-      step.state,
-      viewOf(44_500, {
-        level: 0,
-        pose: poseAt({ x: 228, y: 0 }, 0),
-        target: pairFor(TARGET, { x: 228, y: 0 }, 0),
-      }),
-    );
-    const zoom = keyOp(step);
-    expect(zoom.op.purpose).toBe('zoom-in');
-    expect(step.state.phase).toBe('set-level');
-  });
-
-  it('fails input-ignored instead of repeating an identical centre drag', () => {
-    // The drag was planned from q (0,0); the same q comes back, so the gesture moved nothing.
+  it('fails input-ignored instead of repeating an identical target pan', () => {
     const step = next(
       seekState({
         phase: 'pan',
-        level: 0,
+        level: 2,
         q: { x: 0, y: 0 },
-        lastEvidence: 'centre',
+        lastEvidence: 'target-pan',
         phaseAtMs: 1_000,
       }),
-      viewOf(2_000, { level: 0, pose: poseAt({ x: 0, y: 0 }, 0) }),
+      viewOf(2_000, { level: 2, pose: poseAt({ x: 0, y: 0 }, 2) }),
     );
     const outcome = failureOf(step);
     expect(outcome.reason).toBe('input-ignored');
-    expect(outcome.detail).toContain('centre');
-    expect(outcome.detail).toContain('no measured boundary');
+    expect(outcome.detail).toContain('target pan moved nothing');
     expect(step.state.phase).toBe('failed');
-    expect(step.state.attempts.drags).toBe(0);
-  });
-});
-
-describe('nav-plan: SEEK and the coverage walk', () => {
-  it('drags toward the next coverage cell when a pose shows the map elsewhere', () => {
-    const step = next(
-      seekState({ level: 0, q: { x: 0, y: 0 } }),
-      viewOf(1_000, { level: 0, pose: poseAt({ x: 0, y: 0 }, 0) }),
-    );
-    const { envelope, op } = dragOp(step);
-    expect(op.purpose).toBe('pan');
-    expect(op.to.x).toBeLessThan(op.from.x);
-    expect(Math.abs(op.from.y - op.to.y)).toBeLessThan(1);
-    expect(dragLength(op)).toBeGreaterThanOrEqual(80);
-    expect(dragLength(op)).toBeLessThanOrEqual(400);
-    expect(insideParchment(op.from)).toBe(true);
-    expect(insideParchment(op.to)).toBe(true);
-    expect(envelope.settleMs).toBe(300);
-    expect(envelope.expect).toEqual({ kind: 'view-changed', minPx: 8 });
-    expect(step.state.phase).toBe('pan');
-    expect(step.state.attempts.drags).toBe(1);
-    expect(step.state.coverage.visited).toContain('0,0');
-    expect(step.state.lastEvidence).toBe('coverage');
-  });
-
-  it('starts the north-west clamp walk when there is no pose', () => {
-    const step = next(seekState({ level: 0 }), viewOf(900, { level: 0 }));
-    const { op } = dragOp(step);
-    expect(op.purpose).toBe('pan');
-    expect(op.to.x).toBeGreaterThan(op.from.x);
-    expect(dragLength(op)).toBeGreaterThanOrEqual(80);
-    expect(step.state.phase).toBe('pan');
-    expect(step.state.attempts.drags).toBe(1);
-    expect(step.state.coverage.visited).toContain('northwest:1');
-    expect(step.state.lastEvidence).toBe('northwest');
-  });
-
-  it('reports not-found once every coverage cell is visited', () => {
-    const visited = coverageGrid(MAP_CONTENT).map(cellKey);
-    const step = next(seekState({ level: 0, coverage: { visited, signature: null } }), viewOf(2_000, { level: 0 }));
-    const outcome = failureOf(step);
-    expect(outcome.reason).toBe('not-found');
-    expect(step.state.phase).toBe('failed');
-    expect(outcome.state).toBe('seek');
-  });
-
-  it('does not treat a corner swallow moving away from the clamps as boundary progress', () => {
-    // q sits on two clamps, but the planned drag moves east and north, away from both: the map
-    // not moving is a swallowed gesture, never evidence that the attempted corner was covered.
-    const corner = { x: 0, y: 162.5 };
-    const step = next(
-      seekState({
-        phase: 'pan',
-        level: 0,
-        q: corner,
-        lastEvidence: 'coverage',
-        coverage: { visited: [cellKey(corner)], signature: 'sig:before' },
-      }),
-      viewOf(1_500, { level: 0, pose: poseAt(corner, 0) }),
-    );
-    const outcome = failureOf(step);
-    expect(outcome.reason).toBe('input-ignored');
-    expect(outcome.detail).toContain('no measured boundary');
-    expect(step.state.phase).toBe('failed');
-    expect(step.state.coverage.visited).toEqual([cellKey(corner)]);
-  });
-
-  it('marks only the clamp the attempted q delta pushes into', () => {
-    const window = qWindow(MAP_CONTENT);
-    expect(window).toEqual({ min: { x: 0, y: 0 }, max: { x: 357.5, y: 162.5 } });
-    // At the north-west corner, a drag further west/north is blocked by both clamps.
-    expect(boundaryAxes({ x: 0, y: 0 }, window, { x: -400, y: -416 })).toEqual(['x-min', 'y-min']);
-    // The same q with a drag away from the corner: the clamps explain nothing.
-    expect(boundaryAxes({ x: 0, y: 0 }, window, { x: 400, y: 416 })).toEqual([]);
-    expect(boundaryAxes({ x: 0, y: 162.5 }, window, { x: 400, y: -416 })).toEqual([]);
-    expect(boundaryAxes({ x: 357.5, y: 162.5 }, window, { x: 10, y: 10 })).toEqual(['x-max', 'y-max']);
-  });
-
-  it('fails input-ignored when a drag moves nothing with no boundary evidence', () => {
-    const step = next(
-      seekState({ phase: 'pan', level: 0, q: { x: 200, y: 208 }, lastEvidence: 'coverage' }),
-      viewOf(1_500, { level: 0, pose: poseAt({ x: 200, y: 208 }, 0) }),
-    );
-    expect(failureOf(step).reason).toBe('input-ignored');
-    expect(step.state.phase).toBe('failed');
-  });
-
-  it('fails input-ignored when the level is unknown and no pair is detected', () => {
-    const step = next(seekState(), viewOf(800, { level: null }));
-    expect(failureOf(step).reason).toBe('input-ignored');
-    expect(step.state.phase).toBe('failed');
-    expect(step.state.attempts.taps).toBe(0);
   });
 });
 
 describe('nav-plan: canonical zoom', () => {
   for (const start of [0, 1, 2] as ZoomLevel[]) {
-    it('saturates from level ' + start + ' to max-in in three presses, then steps out to level 1', () => {
+    it('saturates from level ' + start + ' to level 2 in three presses and taps there', () => {
       let level: ZoomLevel = start;
-      let step = next(createSessionState(TARGET, 'entry', 0), viewOf(100, { level }));
-
+      let state = createSessionState(TARGET, 'entry', 0);
       for (let press = 0; press < 3; press += 1) {
-        const { envelope, op } = keyOp(step);
+        const step = next(state, viewOf(100 + press * 500, { level }));
+        const { op } = keyOp(step);
         expect(op.purpose).toBe('zoom-in');
         expect(op.scan).toBe(ZOOM_KEYS.in);
-        expect(envelope.settleMs).toBe(500);
+        state = step.state;
         level = Math.min(2, level + 1) as ZoomLevel;
-        step = next(step.state, viewOf(600 + press * 500, { level }));
       }
 
-      // The step out of saturation: one zoom-out press.
-      const stepOut = keyOp(step);
-      expect(stepOut.op.purpose).toBe('zoom-out');
-      expect(stepOut.op.scan).toBe(ZOOM_KEYS.out);
-
-      // The pair is visible at the tap level after the step-out: canonicalize, then tap.
-      const pair = pairFor(TARGET, { x: 228, y: 0 }, 1);
-      step = next(step.state, viewOf(2_200, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1), target: pair }));
-      expect(step.state.level).toBe(1);
-      expect(step.state.keyDirection).toBeNull();
-      expect(step.state.attempts.zoomPresses).toBe(4);
-      expect(step.state.attempts.taps).toBe(1);
+      // No step-out: the pair is visible and tapped at level 2.
+      const pair = pairFor(TARGET, { x: 228, y: 0 }, 2);
+      const step = next(state, viewOf(2_000, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2), target: pair }));
       expect(opOf(step).op.kind).toBe('tap');
+      expect(step.state.level).toBe(2);
+      expect(step.state.keyDirection).toBeNull();
+      expect(step.state.attempts.zoomPresses).toBe(3);
+      expect(step.state.attempts.taps).toBe(1);
     });
   }
 
-  it('records an inverted zoom key and uses the other scan for every later step', () => {
+  it('records an inverted zoom key and uses the working zoom-in key to reach level 2', () => {
     let level: ZoomLevel = 1;
-    let step = next(createSessionState(TARGET, 'entry', 0), viewOf(100, { level }));
-
+    let state = createSessionState(TARGET, 'entry', 0);
     for (let press = 0; press < 3; press += 1) {
+      const step = next(state, viewOf(100 + press * 500, { level }));
       expect(keyOp(step).op.scan).toBe(ZOOM_KEYS.in);
+      state = step.state;
       level = Math.max(0, level - 1) as ZoomLevel;
-      step = next(step.state, viewOf(600 + press * 500, { level }));
     }
-
-    // Three nominal E presses ended at max-out: E is the key that lowers, so the token names E.
+    // The first view after the three presses records the inversion and starts the step-out.
+    let step = next(state, viewOf(2_000, { level: 0 }));
     expect(step.state.keyDirection).toBe('e-lowers');
     expect(step.state.level).toBe(0);
-    // E lowers, so the working zoom-in key is ZOOM_KEYS.out (Q, 0x10) and zoom-out stays E.
-    const stepOut = keyOp(step);
-    expect(stepOut.op.scan).toBe(ZOOM_KEYS.out);
-    expect(stepOut.op.purpose).toBe('zoom-in');
-    expect(step.state.attempts.zoomPresses).toBe(4);
 
-    const pair = pairFor(TARGET, { x: 228, y: 0 }, 1);
-    step = next(step.state, viewOf(2_200, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1), target: pair }));
-    expect(step.state.level).toBe(1);
+    // E lowers, so the working zoom-in key is Q (0x10). From level 0 it takes two presses to 2.
+    expect(keyOp(step).op.scan).toBe(ZOOM_KEYS.out);
+    expect(keyOp(step).op.purpose).toBe('zoom-in');
+    state = step.state;
+    step = next(state, viewOf(2_500, { level: 1 }));
+    expect(keyOp(step).op.scan).toBe(ZOOM_KEYS.out);
+    state = step.state;
+    const pair = pairFor(TARGET, { x: 228, y: 0 }, 2);
+    step = next(state, viewOf(3_000, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2), target: pair }));
+    expect(step.state.level).toBe(2);
     expect(step.state.keyDirection).toBe('e-lowers');
     expect(step.state.attempts.taps).toBe(1);
-  });
-
-  it('maps each inversion token to the key that actually lowers', () => {
-    const zoomOutStep = (keyDirection: SessionState['keyDirection']) =>
-      next(seekState({ level: 2, keyDirection }), viewOf(500, { level: 2 }));
-    // Nominal: Q (ZOOM_KEYS.out) lowers, so a zoom-out press is Q; 'q-lowers' says the same.
-    expect(keyOp(zoomOutStep(null)).op.scan).toBe(ZOOM_KEYS.out);
-    expect(keyOp(zoomOutStep('q-lowers')).op.scan).toBe(ZOOM_KEYS.out);
-    // The observed inversion: E lowers, so a zoom-out press is E.
-    expect(keyOp(zoomOutStep('e-lowers')).op.scan).toBe(ZOOM_KEYS.in);
   });
 });
 
 describe('nav-plan: failures and the tap guard', () => {
-  it('fails target-not-confirmed when the best placement projects outside the tap area', () => {
-    const edge: SiteTemplate = { ...TARGET, id: 'edge', iconAtlas: { x: 1_350, y: 140 } };
-    const pair: PairMatch = {
-      icon: { at: { x: 600, y: 700 }, score: 0.95, scale: 1 },
-      name: { at: { x: 600, y: 740 }, score: 0.95 },
-      tapPoint: { x: 600, y: 700 },
-      confidence: 0.95,
-      level: 0,
-    };
+  it('fails target-not-confirmed when the target screen point is outside the tap area', () => {
+    const pair = pairFor(TARGET, { x: 0, y: 0 }, 2);
+    pair.tapPoint = { x: 100, y: 100 };
     const step = next(
-      { ...createSessionState(edge, 'entry', 0), phase: 'seek', phaseAtMs: 0, lastEvidence: 'seek' },
-      viewOf(1_000, { level: 0, target: pair }),
+      seekState({ level: 2 }),
+      viewOf(1_000, { level: 2, pose: poseAt({ x: 0, y: 0 }, 2), target: pair }),
     );
     const outcome = failureOf(step);
     expect(outcome.reason).toBe('target-not-confirmed');
-    expect(outcome.detail).toContain('tap area');
+    expect(outcome.detail).toContain('not a legal target tap');
     expect(step.state.phase).toBe('failed');
     expect(step.state.attempts.taps).toBe(0);
   });
 
   it('never taps a pair below the confidence floor', () => {
-    const pair = pairFor(TARGET, { x: 228, y: 0 }, 1, { confidence: 0.7 });
+    const pair = pairFor(TARGET, { x: 228, y: 0 }, 2, { confidence: 0.7 });
     const step = next(
-      seekState({ level: 1 }),
-      viewOf(1_000, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1), target: pair }),
+      seekState({ level: 2 }),
+      viewOf(1_000, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2), target: pair }),
     );
     expect(failureOf(step).reason).toBe('target-not-confirmed');
     expect(step.state.attempts.taps).toBe(0);
   });
 
   it('never taps a pair with no name', () => {
-    const pair = pairFor(TARGET, { x: 228, y: 0 }, 1, { name: null });
+    const pair = pairFor(TARGET, { x: 228, y: 0 }, 2, { name: null });
     const step = next(
-      seekState({ level: 1 }),
-      viewOf(1_000, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1), target: pair }),
+      seekState({ level: 2 }),
+      viewOf(1_000, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2), target: pair }),
     );
     expect(step.decision.kind).toBe('failed');
     expect(step.state.attempts.taps).toBe(0);
@@ -422,29 +268,29 @@ describe('nav-plan: failures and the tap guard', () => {
 
 describe('nav-plan: TAP, the leave poll and LEFT', () => {
   it('waits the full leave poll, retries once with a fresh pair, then fails target-not-confirmed', () => {
-    const pair = pairFor(TARGET, { x: 228, y: 0 }, 1);
+    const pair = pairFor(TARGET, { x: 228, y: 0 }, 2);
     let step = next(
-      seekState({ level: 1 }),
-      viewOf(1_000, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1), target: pair }),
+      seekState({ level: 2 }),
+      viewOf(1_000, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2), target: pair }),
     );
     expect(step.state.attempts.taps).toBe(1);
 
     // Still worldmap after the tap's settle: the full 6 s leave poll, never an early retap.
-    step = next(step.state, viewOf(1_400, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1) }));
+    step = next(step.state, viewOf(1_400, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2) }));
     expect(opOf(step).op).toEqual({ kind: 'wait', ms: 6_000, reason: 'leave poll after the first tap' });
     expect(step.state.lastEvidence).toBe('tap-wait');
 
     // The pair is still there after the poll: exactly one retry.
-    step = next(step.state, viewOf(7_500, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1), target: pair }));
+    step = next(step.state, viewOf(7_500, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2), target: pair }));
     expect(opOf(step).op.kind).toBe('tap');
     expect(step.state.attempts.taps).toBe(2);
     expect(step.state.phase).toBe('tap-retry');
 
     // Still worldmap after the retry: the same poll, then the failure.
-    step = next(step.state, viewOf(7_900, { level: 1 }));
+    step = next(step.state, viewOf(7_900, { level: 2 }));
     expect(opOf(step).op.kind).toBe('wait');
     expect(step.state.lastEvidence).toBe('tap-retry-wait');
-    step = next(step.state, viewOf(14_000, { level: 1 }));
+    step = next(step.state, viewOf(14_000, { level: 2 }));
     expect(failureOf(step).reason).toBe('target-not-confirmed');
     expect(step.state.attempts.taps).toBe(2);
   });
@@ -452,11 +298,11 @@ describe('nav-plan: TAP, the leave poll and LEFT', () => {
   it('arrives at dungeon-select for a dungeon target', () => {
     const state = seekState({
       phase: 'tap',
-      level: 1,
+      level: 2,
       lastEvidence: 'tap-issued',
       attempts: { taps: 1, drags: 0, zoomPresses: 0 },
     });
-    const step = next(state, viewOf(2_000, { screen: 'dungeon-select', level: 1 }));
+    const step = next(state, viewOf(2_000, { screen: 'dungeon-select', level: 2 }));
     if (step.decision.kind !== 'done') throw new Error('expected done');
     expect(step.decision.outcome.ok).toBe(true);
     expect(step.decision.outcome.ok && step.decision.outcome.entered).toBe('dungeon-select');
@@ -466,7 +312,7 @@ describe('nav-plan: TAP, the leave poll and LEFT', () => {
   it('fails unexpected-arrival when the tap opens the wrong screen', () => {
     const state = seekState({
       phase: 'tap',
-      level: 1,
+      level: 2,
       lastEvidence: 'tap-issued',
       attempts: { taps: 1, drags: 0, zoomPresses: 0 },
     });
@@ -478,7 +324,7 @@ describe('nav-plan: TAP, the leave poll and LEFT', () => {
   it('waits through an arrival loading screen before classifying', () => {
     const state = seekState({
       phase: 'tap',
-      level: 1,
+      level: 2,
       lastEvidence: 'tap-issued',
       attempts: { taps: 1, drags: 0, zoomPresses: 0 },
     });
@@ -498,18 +344,18 @@ describe('nav-plan: TAP, the leave poll and LEFT', () => {
     const state: SessionState = {
       ...createSessionState(target, purpose, 0),
       phase: 'tap',
-      level: 1,
+      level: 2,
       lastEvidence: 'tap-issued',
       attempts: { taps: 1, drags: 0, zoomPresses: 0 },
     };
-    return next(state, viewOf(2_000, { screen, level: 1 }));
+    return next(state, viewOf(2_000, { screen, level: 2 }));
   };
 
   it('expects only the target entry screen after a leave tap', () => {
-    const pair = pairFor(TARGET, { x: 228, y: 0 }, 1);
+    const pair = pairFor(TARGET, { x: 228, y: 0 }, 2);
     const step = next(
-      seekState({ purpose: 'leave', level: 1 }),
-      viewOf(1_000, { level: 1, pose: poseAt({ x: 228, y: 0 }, 1), target: pair }),
+      seekState({ purpose: 'leave', level: 2 }),
+      viewOf(1_000, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2), target: pair }),
     );
     expect(opOf(step).expect).toEqual({ kind: 'screen', oneOf: ['dungeon-select', 'loading'] });
   });

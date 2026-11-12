@@ -94,7 +94,7 @@ function fromHandSite(site: HandSite): SiteTemplate | null {
     pairOffsetMode: 'scales',
     entry: worldSite.kind === 'dungeon' ? 'dungeon-select' : 'town',
     siteRadiusAtLevel0: handRingRadiusAtLevel0(site),
-    tapLevel: 1,
+    tapLevel: 2,
   };
 }
 

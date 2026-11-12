@@ -194,7 +194,7 @@ describe('the provisional catalogue bridge', () => {
       expect(entry.id).toBe(id);
       expect(entry.label.length).toBeGreaterThan(0);
       expect(entry.entry).toBe(id === 'ffxi-gcn' ? 'dungeon-select' : 'town');
-      expect(entry.tapLevel).toBe(1);
+      expect(entry.tapLevel).toBe(2);
       expect(entry.icon.gray.length).toBe(entry.icon.width * entry.icon.height);
       expect(entry.name.gray.length).toBe(entry.name.width * entry.name.height);
       expect(entry.nameScaleMode).toBe('fixed');

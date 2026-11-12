@@ -32,7 +32,7 @@ const TARGET: SiteTemplate = {
   nameScaleMode: 'fixed',
   nameScaleAtLevel0: 1,
   entry: 'dungeon-select',
-  tapLevel: 1,
+  tapLevel: 2,
 };
 
 /** The same target whose entry page is the town. */
@@ -56,8 +56,8 @@ const OUT_SCAN = 0x10;
 /**
  * The fake game. Each primitive op moves the state the next view will draw:
  * a key changes the zoom rung, a drag moves q by `gain`, a tap near the icon leaves the map
- * (unless a swallow is armed). The map starts open at level 0 and q (0, 0) — the target's own
- * best placement — so a canonicalized view can tap it directly.
+ * (unless a swallow is armed). The map starts at the target's level-2 placement, so the canonical
+ * max-in view can tap the target without a pan.
  */
 class FakeGame {
   readonly target: SiteTemplate;
@@ -70,7 +70,7 @@ class FakeGame {
   progressCalls = 0;
   perceives = 0;
   level: ZoomLevel = 0;
-  q: Point = { x: 0, y: 0 };
+  q: Point;
   screen: FakeScreen = 'worldmap';
   visible = true;
   swallowedTaps = 0;
@@ -85,6 +85,8 @@ class FakeGame {
 
   constructor(target: SiteTemplate) {
     this.target = target;
+    // q = a - C: the target is at the strip centre at every level (screen = stripOrigin + C).
+    this.q = { x: target.iconAtlas.x - 480, y: target.iconAtlas.y - 540 };
     this.actuator = {
       tap: async (at) => {
         this.taps.push(at);
@@ -165,7 +167,8 @@ class FakeGame {
       screen,
       image: IMAGE,
       level: this.level,
-      pose: pair === null ? null : pose,
+      // The hand-atlas localiser gives a pose even when the target pair is not visible.
+      pose: screen === 'worldmap' ? pose : null,
       target: pair,
       landmarks: [],
       tapArea: tapAreaRect(),
@@ -208,24 +211,24 @@ describe('nav-session: the Phase-1 loop', () => {
     expect(outcome.ok).toBe(true);
     if (outcome.ok) {
       expect(outcome.entered).toBe('dungeon-select');
-      expect(outcome.ops).toBe(5);
+      expect(outcome.ops).toBe(4);
     }
-    // §8.5: three nominal zoom-ins prove the saturation, one step out reaches the tap level.
-    expect(game.keys).toEqual([IN_SCAN, IN_SCAN, IN_SCAN, OUT_SCAN]);
-    expect(game.level).toBe(1);
+    // §8.5: three zoom-ins saturate at max-in; navigation and tap stay at level 2.
+    expect(game.keys).toEqual([IN_SCAN, IN_SCAN, IN_SCAN]);
+    expect(game.level).toBe(2);
     expect(game.taps).toHaveLength(1);
     const icon = screenOf(TARGET.iconAtlas, {
-      origin: originFromQ({ x: 0, y: 0 }, factorOf(1)),
-      level: 1,
-      factor: factorOf(1),
+      origin: originFromQ({ x: TARGET.iconAtlas.x - 480, y: TARGET.iconAtlas.y - 540 }, factorOf(2)),
+      level: 2,
+      factor: factorOf(2),
       score: 0.95,
       by: 'pair',
     });
     expect(game.taps[0]!.x).toBeCloseTo(icon.x, 6);
     expect(game.taps[0]!.y).toBeCloseTo(icon.y, 6);
     expect(game.screen).toBe('dungeon-select');
-    // One progress call per executed op, and per op only (the wait op counts as an op).
-    expect(game.progressCalls).toBe(5);
+    // One progress call per executed op, and per op only.
+    expect(game.progressCalls).toBe(4);
   });
 
   it('travels a town target to the town', async () => {
@@ -323,19 +326,20 @@ describe('nav-session: the Phase-1 loop', () => {
 
   it('pans and centres the view when the target is not in the first map view', async () => {
     const game = new FakeGame(TARGET);
+    game.q = { x: 0, y: 0 };
     game.visible = false;
     game.revealAfterDrags = 1;
     game.gain = 1;
     const outcome = await runTravel(TARGET, envFor(game), 'entry');
 
     expect(outcome.ok, JSON.stringify({ outcome, keys: game.keys, drags: game.drags })).toBe(true);
-    // §9.2: one coverage drag, then the centre drag the placement needs.
-    expect(game.drags).toHaveLength(2);
+    // One level-2 target-offset drag; the target becomes visible and is tapped at level 2.
+    expect(game.drags).toHaveLength(1);
     for (const drag of game.drags) {
       expect(Math.hypot(drag.to.x - drag.from.x, drag.to.y - drag.from.y)).toBeGreaterThanOrEqual(80);
     }
-    expect(game.q.x).toBeCloseTo(0, 6);
-    expect(game.q.y).toBeCloseTo(0, 6);
+    expect(game.q.x).toBeCloseTo(TARGET.iconAtlas.x - 480, 6);
+    expect(game.q.y).toBeCloseTo(TARGET.iconAtlas.y - 540, 6);
     expect(game.taps).toHaveLength(1);
   });
 });

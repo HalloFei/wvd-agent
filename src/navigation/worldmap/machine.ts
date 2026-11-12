@@ -22,12 +22,12 @@ import type {
   Decision, NavFailure, NavOpEnvelope, NavOutcome, NavState, PairMatch, SessionState, SiteTemplate,
   WorldMapView,
 } from './contract.ts';
-import { ZOOM_KEYS, projectionAtLevel, qFromOrigin, type ZoomLevel } from './geometry.ts';
+import { ZOOM_KEYS, projectionAtLevel, qFromOrigin, screenOf, type ZoomLevel } from './geometry.ts';
 import {
   BOUNDARY_SNAP_PX, MAP_CONTENT, arrivalScreensFor, boundaryAxes, cellKey, chooseNextCell,
   coverageGrid, currentLevel, currentQOf, distanceBetween, dragBetween, dragEnvelope, dragVector,
-  keyEnvelope, nearestGridCell, near, pairTapPoint, placementQ, pointInRect, qWindow, tapEnvelope,
-  tapLevelOf, viewSignature, waitEnvelope,
+  keyEnvelope, nearestGridCell, near, pairTapPoint, placementQ, placementQAtLevel, pointInRect,
+  qWindow, tapEnvelope, tapLevelOf, viewSignature, waitEnvelope,
 } from './plan.ts';
 
 /** One step of the reducer: the state to persist, and the single decision for this view. */
@@ -128,13 +128,7 @@ export function next(state: SessionState, view: WorldMapView): Step {
   if (state.phase === 'set-level') return levelResult(state, view);
 
   const observed = observe(state, view);
-  if (view.target !== null) return confirmPlanner(observed);
-  if (state.phase === 'pan') {
-    return state.lastEvidence === 'centre' ? confirmPlanner(observed) : coveragePlanner(observed);
-  }
-  if (state.phase === 'confirm') return confirmPlanner(observed);
-  if (state.lastEvidence === 'confirm' || state.lastEvidence === 'centre') return confirmPlanner(observed);
-  return seekPlanner(observed);
+  return level2Planner(observed);
 }
 
 /* -------------------------------------------------------------------------------------------------
@@ -301,27 +295,21 @@ function canonicalResult(state: SessionState, view: WorldMapView): Step {
       return stepOutOfSaturation({ ...state, level: 0, keyDirection: 'e-lowers' }, view, 0);
     }
     if (level === null) {
-      // A max-in frame can carry no catalogue icon (the map opens on empty parchment), and the
-      // level-1 localiser is not reliable enough to name the rung. The three presses are the
-      // canonical sequence; assume saturation and step out. The first measured pair/landmark
-      // corrects the state if it disagrees.
+      // A max-in frame can carry no catalogue icon; the three presses are the canonical sequence.
+      // Stay at max-in and let the first measured pair/landmark correct the state if it disagrees.
       return stepOutOfSaturation({ ...state, level: 2 }, view, 2);
     }
-    return failStep(
-      { ...state, level },
-      view,
-      'input-ignored',
-      'canonical zoom unverified: view.level is ' + String(level) + ' after three zoom-in presses',
-    );
+    // One press was swallowed; the saturation goal is still level 2.
+    return stepOutOfSaturation({ ...state, level }, view, level);
   }
 
   const goal = plan.level ?? tapLevelOf(state.target);
   const measured = view.level;
   if (measured === null) {
     const assumed = (state.lastEvidence === 'canonical-step' && goal === tapLevelOf(state.target))
-      || (state.lastEvidence === 'seek-level' && goal === 0);
+      || (state.lastEvidence === 'seek-level' && goal === 2);
     if (assumed) {
-      return seekPlanner(observe(enter(
+      return level2Planner(observe(enter(
         { ...state, level: goal, plan: resetPlan() }, 'seek', view, 'canonical-assumed',
       ), view));
     }
@@ -340,7 +328,7 @@ function canonicalResult(state: SessionState, view: WorldMapView): Step {
   }
   if (measured === goal) {
     const base = { ...state, level: measured, plan: resetPlan() };
-    return seekPlanner(observe(enter(base, 'seek', view, 'seek'), view));
+    return level2Planner(observe(enter(base, 'seek', view, 'seek'), view));
   }
   if (plan.presses >= MAX_LEVEL_PRESSES) {
     return failStep({ ...state, level: measured }, view, 'input-ignored', 'level ' + goal + ' not reached in ' + MAX_LEVEL_PRESSES + ' presses');
@@ -351,7 +339,7 @@ function canonicalResult(state: SessionState, view: WorldMapView): Step {
 function stepOutOfSaturation(state: SessionState, view: WorldMapView, saturation: ZoomLevel): Step {
   const goal = tapLevelOf(state.target);
   if (saturation === goal) {
-    return seekPlanner(observe(enter({ ...state, plan: resetPlan() }, 'seek', view, 'seek'), view));
+    return level2Planner(observe(enter({ ...state, plan: resetPlan() }, 'seek', view, 'seek'), view));
   }
   return pressToward({ ...state, plan: { level: goal, from: saturation, presses: 0 } }, view, goal, 'canonical-step', 'ensure-map');
 }
@@ -373,9 +361,9 @@ function levelResult(state: SessionState, view: WorldMapView): Step {
     // the hand localiser cannot register. Accept the declared goal, keep the keyboard sequence as
     // the evidence, and let the first measured pair/landmark correct the state if it disagrees.
     const assumed = (state.lastEvidence === 'canonical-step' && goal === tapLevelOf(state.target))
-      || (state.lastEvidence === 'seek-level' && goal === 0);
+      || (state.lastEvidence === 'seek-level' && goal === 2);
     if (assumed) {
-      return seekPlanner(observe(enter(
+      return level2Planner(observe(enter(
         { ...state, level: goal, plan: resetPlan() }, 'seek', view, 'canonical-assumed',
       ), view));
     }
@@ -395,9 +383,9 @@ function levelResult(state: SessionState, view: WorldMapView): Step {
   if (measured === goal) {
     const base = { ...state, level: measured, plan: resetPlan() };
     if (state.lastEvidence === 'confirm') {
-      return confirmPlanner(observe(enter(base, 'confirm', view, 'confirm'), view));
+      return level2Planner(observe(enter(base, 'confirm', view, 'confirm'), view));
     }
-    return seekPlanner(observe(enter(base, 'seek', view, 'seek'), view));
+    return level2Planner(observe(enter(base, 'seek', view, 'seek'), view));
   }
   if (plan.presses >= MAX_LEVEL_PRESSES) {
     return failStep({ ...state, level: measured }, view, 'input-ignored', 'level ' + goal + ' not reached in ' + MAX_LEVEL_PRESSES + ' presses');
@@ -459,6 +447,110 @@ function zoomOutScan(state: SessionState): number {
 /* -------------------------------------------------------------------------------------------------
  * SEEK: the target first, otherwise the bounded level-0 coverage walk
  * ---------------------------------------------------------------------------------------------- */
+
+/**
+ * The navigation path: one target, level 2, atlas/localiser offset. No level-0 coverage, no
+ * level-1 step-out. A detected pair is the best tap evidence; when it is absent the pose and the
+ * catalogue target coordinate supply the screen point. Pan only until the target is inside the
+ * tap area; a no-move drag without new evidence is typed, not retried.
+ */
+function level2Planner(observed: Observed): Step {
+  const { state, view, level } = observed;
+  const target = state.target;
+  const tapLevel = 2 as ZoomLevel;
+
+  if (level !== null && level !== tapLevel) {
+    return pressToward({ ...state, level }, view, tapLevel, 'seek-level');
+  }
+
+  const pair = view.target;
+  if (pair !== null) {
+    const point = pairTapPoint(pair, pair.level, tapLevel, view.tapArea);
+    if (point !== null) return emitTap({ ...state, level: tapLevel }, view, pair, tapLevel, false);
+    // A detected pair that fails I1's gate is not replaced by the coordinate path: that would
+    // green-light a low-confidence or name-less pair.
+    return failStep(
+      { ...state, level: pair.level },
+      view,
+      'target-not-confirmed',
+      'the detected pair is not a legal target tap at level 2',
+    );
+  }
+
+  if (view.pose === null) {
+    return failStep({ ...state, level }, view, 'input-ignored', 'no pose at level 2; cannot place the target');
+  }
+  if (view.pose.level !== tapLevel) {
+    return pressToward({ ...state, level: view.pose.level }, view, tapLevel, 'seek-level');
+  }
+
+  const point = screenOf(target.iconAtlas, view.pose);
+  if (pointInRect(point, view.tapArea)) {
+    return emitTapAt({ ...state, level: tapLevel }, view, point, tapLevel, false);
+  }
+
+  const content = state.content ?? MAP_CONTENT;
+  const current = qFromOrigin(view.pose.origin, view.pose.factor);
+  const qDes = placementQAtLevel(target, content, tapLevel);
+  if (
+    state.phase === 'pan'
+    && state.lastEvidence === 'target-pan'
+    && observed.previousQ !== null
+    && distanceBetween(current, observed.previousQ) < NO_MOVE_PX
+  ) {
+    return failStep(
+      { ...state, level: tapLevel, q: current },
+      view,
+      'input-ignored',
+      'target pan moved nothing at q (' + Math.round(current.x) + ',' + Math.round(current.y) + ')',
+    );
+  }
+  if (state.attempts.drags >= MAX_SEEK_DRAGS) {
+    return failStep({ ...state, level: tapLevel }, view, 'not-found', 'target pan budget (' + MAX_SEEK_DRAGS + ') spent');
+  }
+  const drag = dragBetween(current, qDes, state.gain);
+  if (drag === null) {
+    return failStep(
+      { ...state, level: tapLevel, q: current },
+      view,
+      'target-not-confirmed',
+      'the target is at the best placement but its screen point is outside the tap area',
+    );
+  }
+  return opStep(
+    enter(
+      {
+        ...state,
+        level: tapLevel,
+        q: current,
+        attempts: { ...state.attempts, drags: state.attempts.drags + 1 },
+      },
+      'pan',
+      view,
+      'target-pan',
+    ),
+    dragEnvelope(drag.from, drag.to, 'pan'),
+  );
+}
+
+function emitTapAt(
+  state: SessionState,
+  view: WorldMapView,
+  at: Point,
+  level: ZoomLevel,
+  retry: boolean,
+): Step {
+  if (state.attempts.taps >= 2) {
+    return failStep(state, view, 'target-not-confirmed', 'two target taps have already been issued');
+  }
+  const tapped = enter(
+    { ...state, level, attempts: { ...state.attempts, taps: state.attempts.taps + 1 } },
+    retry ? 'tap-retry' : 'tap',
+    view,
+    retry ? 'tap-retry-issued' : 'tap-issued',
+  );
+  return opStep(tapped, tapEnvelope(at, arrivalScreensFor(state)));
+}
 
 function seekPlanner(observed: Observed): Step {
   const { state, view, level } = observed;
@@ -645,7 +737,7 @@ function confirmPlanner(observed: Observed): Step {
 
   // §9.3: after SET_LEVEL tapLevel, re-detect the pair; no pair means return to SEEK, tap nothing.
   if (pair === null && level === tapLevel) {
-    return seekPlanner(observe(enter({ ...state, level, plan: resetPlan() }, 'seek', view, 'seek'), view));
+    return level2Planner(observe(enter({ ...state, level, plan: resetPlan() }, 'seek', view, 'seek'), view));
   }
 
   const current = currentQOf(view, target, level, state.q);
@@ -756,7 +848,11 @@ function tapResult(state: SessionState, view: WorldMapView): Step {
       const point = pairTapPoint(pair, level, tapLevelOf(state.target), view.tapArea);
       if (point !== null) return emitTap({ ...state, level }, view, pair, level, true);
     }
-    return failStep(state, view, 'target-not-confirmed', 'still worldmap after the first tap and no confirmed pair to retry');
+    if (state.attempts.taps < 2 && view.pose !== null && view.pose.level === 2) {
+      const point = screenOf(state.target.iconAtlas, view.pose);
+      if (pointInRect(point, view.tapArea)) return emitTapAt({ ...state, level: 2 }, view, point, 2, true);
+    }
+    return failStep(state, view, 'target-not-confirmed', 'still worldmap after the first tap and no confirmed target to retry');
   }
   if (state.lastEvidence === 'tap-retry-issued') {
     return opStep(

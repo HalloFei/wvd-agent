@@ -136,7 +136,7 @@ const TARGET: SiteTemplate = {
   nameScaleMode: 'fixed',
   nameScaleAtLevel0: 1,
   entry: 'town',
-  tapLevel: 1,
+  tapLevel: 2,
 };
 
 /**
@@ -286,9 +286,9 @@ describe('nav-production: level measurement on real frames (C1)', () => {
       const outcome = await runTravel(TARGET, env, 'entry');
       expect(outcome.ok, JSON.stringify({ outcome, keys: game.keys, level: game.level })).toBe(true);
       if (outcome.ok) expect(outcome.entered).toBe('town');
-      // §8.5: three zoom-ins saturate at max-in from any start, then one step out to the tap level.
-      expect(game.keys).toEqual([IN_SCAN, IN_SCAN, IN_SCAN, OUT_SCAN]);
-      expect(game.level).toBe(1);
+      // §8.5: three zoom-ins saturate at max-in from any start; navigation and tap stay at level 2.
+      expect(game.keys).toEqual([IN_SCAN, IN_SCAN, IN_SCAN]);
+      expect(game.level).toBe(2);
       expect(game.taps).toHaveLength(1);
       expect(game.screen).toBe('town');
     }, 60_000);
@@ -333,16 +333,30 @@ describe('nav-production: an off-screen target has a pose (C2)', () => {
       lastEvidence: 'seek',
       phaseAtMs: 0,
     };
-    const step = next(state, view);
+    // The frame is level 0; the first decision is the level-2 zoom-in, not a drag.
+    let step = next(state, view);
+    expect(step.decision.kind, JSON.stringify(step.decision)).toBe('op');
+    if (step.decision.kind !== 'op') return;
+    expect(step.decision.op.op.kind).toBe('key');
+    expect(step.decision.op.op.kind === 'key' && step.decision.op.op.purpose).toBe('zoom-in');
+
+    // Level 1 is the intermediate rung; then level 2, where the target coordinate is outside the
+    // tap area and the machine drags.
+    const mid = { ...view, level: 1 as const, pose: view.pose === null ? null : { ...view.pose, level: 1 as const, factor: 1.52 } };
+    step = next(step.state, mid);
+    expect(step.decision.kind).toBe('op');
+    if (step.decision.kind !== 'op') return;
+    expect(step.decision.op.op.kind).toBe('key');
+    const zoomed = { ...view, level: 2 as const, pose: view.pose === null ? null : { ...view.pose, level: 2 as const, factor: 2.4 } };
+    step = next(step.state, zoomed);
     expect(step.decision.kind, JSON.stringify(step.decision)).toBe('op');
     if (step.decision.kind !== 'op') return;
     const op = step.decision.op.op;
     expect(op.kind).toBe('drag');
     expect(step.state.phase).toBe('pan');
-    expect(step.state.lastEvidence).toBe('coverage');
+    expect(step.state.lastEvidence).toBe('target-pan');
     if (op.kind !== 'drag') return;
     expect(op.purpose).toBe('pan');
-    // The drag is the coverage gesture itself: at least the 80 px threshold §9.2 requires.
     expect(Math.hypot(op.to.x - op.from.x, op.to.y - op.from.y)).toBeGreaterThanOrEqual(80);
   }, 60_000);
 });

@@ -104,9 +104,22 @@ export function placementQ(target: SiteTemplate, content: MapContent): Point {
   );
 }
 
-/** The site's tap level; §9.3's default is level 1. */
+/** The site's tap level; the navigation path now taps at max-in level 2. */
 export function tapLevelOf(target: SiteTemplate): ZoomLevel {
-  return target.tapLevel ?? 1;
+  return target.tapLevel ?? 2;
+}
+
+/** The q placement that centres the target at a given level, clamped to that level's window. */
+export function placementQAtLevel(
+  target: SiteTemplate,
+  content: MapContent,
+  level: ZoomLevel,
+): Point {
+  return clampQAtLevel(
+    { x: target.iconAtlas.x - STRIP_CENTRE.x, y: target.iconAtlas.y - STRIP_CENTRE.y },
+    content,
+    level,
+  );
 }
 
 /** The level the tap authority uses: the pair's own icon-scale measure, then the frame's read. */
