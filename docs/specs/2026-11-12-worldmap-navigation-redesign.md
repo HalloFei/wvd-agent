@@ -681,13 +681,23 @@ interface SiteTemplate {
   name: MatchTemplate;
   /** town or dungeon-select; the next travel step selects the floor row. */
   entry: 'town' | 'dungeon-select';
-  /** Per-site click offset from the icon centre, measured once; default (0,0). */
-  tapOffset?: Point;
+  /**
+   * Atlas px radius at level 0 of the site's hit/selection circle. The same circle, centred on the
+   * detected icon, is the icon-search region and the tap region; the tap point is the icon centre,
+   * so the tap offset is zero. Absent means the legacy ±60 px search window and a point tap.
+   */
+  siteRadiusAtLevel0?: number;
   /** The level the site is tapped at; default 1. A site that refuses level 1 needs its own entry and
    *  a name template captured at that level, or it stays out of v1. */
   tapLevel?: ZoomLevel;
 }
 ~~~
+
+The **site circle** replaces the old point `tapOffset`. The white selection ring measured on FFXI at
+zoom 2 is the same circle for both jobs: its centre is the icon centre, its radius is the search and
+tap tolerance. At zoom 2 the measured ring was centre `(134.5,110.1)`, radius `98.2 px`; with
+`factor(2)=2.4` that is `siteRadiusAtLevel0 = 40.9` atlas px. A point tap offset is the degenerate
+radius-0 case of this model; the code no longer carries it.
 
 Two properties make this catalogue different from today's LOCATIONS art:
 
@@ -730,7 +740,8 @@ Per frame:
    1.04], floor 0.82. Accept the best.
 3. **Pair consistency and confidence.** The matched icon centre must be on the correct side of the name
    (the sign of iconAtlas - nameAtlas) and within the window's tolerance; no tighter gate ships until
-   M4 fixes the model. When it holds, the pair is confirmed and tapPoint = icon centre + tapOffset.
+   M4 fixes the model. When it holds, the pair is confirmed and tapPoint is the icon centre — the
+   centre of the same site circle; the circle's radius is the accepted tap region.
    Confidence is defined as site-finder.ts:118 defines it:
    confidence = min(iconScore, nameScore) + 0.1 * max(iconScore, nameScore), capped at 1. At the
    component floors (icon 0.82, name 0.80) that is 0.882, above I1's 0.85. The absolute 0.84 name
@@ -949,7 +960,7 @@ is still inside the tap area (ffxi-gcn at q = (228,0) projects to (960,274)). A 
 residual is not a requirement and is removed.
 
 After SET_LEVEL tapLevel, re-detect the pair; if it is not found, tap nothing and return to SEEK. The
-tap point is the matched icon centre plus tapOffset, not p1.
+tap point is the matched icon centre (the site-circle centre), not p1.
 
 **World-edge case** is the Fail branch above. If M2 finds the zoom anchor is the cursor rather than
 the view centre, the projection takes the anchor as an input; placing the cursor on the target first
@@ -958,7 +969,8 @@ assumption.
 
 ### 9.4 TAP and arrival
 
-- Tap the detected icon centre plus the site's tapOffset (default 0). The tap is issued only on the
+- Tap the detected icon centre — the centre of the site circle; the circle is the accepted tap
+  region, and the centre is always safe. The tap is issued only on the
   frame that was just observed and matched.
 - Settle 300 ms, then poll the screen for up to 6 s. **Do not retap on a fading map:** the worldmap
   recogniser is structural, and a map that is fading out still names worldmap while the first tap is
@@ -1069,7 +1081,8 @@ and the map opens at q = (0,0), level 0 (the NW corner). The session's decisions
 1. ENSURE_MAP: screen town -> tap the measured world-map icon (icon 0.975 @ 0.66, hit point
    1177,1012) -> poll -> screen worldmap. No key pressed.
 2. SEEK: observe. The target icon is not assumed; the lookup at level 0 runs the icon template at
-   scale 1.0. Suppose it is found at screen (1188,365): that is the icon centre + tapOffset.
+   scale 1.0. Suppose it is found at screen (1188,365): that is the icon centre (the site-circle
+   centre), not a point offset.
 3. CONFIRM: compute the best reachable placement at level 0:
    q_des = clamp(a - C, [0,400] x [0,416]) = clamp((228,-175)) = (228,0).
    The drag is (q - q_des)/gain = (-228,0)/2 = (-114,0) screen px (factor 1 at level 0; 114 px is
@@ -1081,8 +1094,8 @@ and the map opens at q = (0,0), level 0 (the NW corner). The session's decisions
    target is tappable without another pan.
 5. SET_LEVEL: press the zoom-in key once, settle 500 ms, re-detect: the icon scale is now 1.52, so
    level 1. The icon is at about (960,274). The name template matches below it at the model M4
-   selects (fixed rise or factor-scaled; both are inside the +-60 px search window). Tap point =
-   the matched icon centre + tapOffset (about 960,274).
+   selects (fixed rise or factor-scaled; both are inside the site circle). Tap point = the matched
+   icon centre (about 960,274).
 6. TAP: tap; poll. The screen becomes dungeon-select within 6 s -> LEFT -> success, entered
    dungeon-select.
 7. The task's next travel step matches the Dungeon Select row (selectDungeon, unchanged) and enters
@@ -1673,7 +1686,7 @@ operator request (AGENTS.md §4); M1 and M6 run offline on recorded frames.
 | The atlas source decision stalls Phase 1 | medium | the detector and catalogue wait | Track A is scoped to one frame + anchors; a full rebuild is a separate data ticket |
 | A site's name is not drawn at level 1 (UI revision) | low | pair detection fails | icon-only plus the atlas coordinate; keep the culled-label fallback; add a board card per site |
 | The catalogue build needs manual label entry | medium | build effort | OCR offline or human transcription; it is a one-time data task |
-| Tap at level 1 is not accepted for some node types | low | that node fails | per-site tapLevel/tapOffset descriptor (defaults 1/0); a site that refuses level 1 stays out of v1; M5 measures it |
+| Tap at level 1 is not accepted for some node types | low | that node fails | per-site tapLevel / siteRadiusAtLevel0 descriptor (defaults 1 / legacy 60 px); a site that refuses level 1 stays out of v1; M5 measures it |
 | Detection false positive on a look-alike icon | low | wrong site entered | pair + margin + atlas prior; never tap on icon-only when a name was expected; unexpected-arrival catches the rest |
 | Fixed 1920x1080 assumption breaks on another setup | medium | refuse, not misclick | unsupported-resolution guard; the operator's machine is the target |
 | Screen reader names a transition frame worldmap | medium | a match on a fading frame | settle then re-read; the tap is re-detected on its own frame |

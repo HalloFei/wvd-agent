@@ -130,8 +130,12 @@ export interface SiteTemplate {
   nameScaleAtLevel0: number;
   /** town or dungeon-select; the next travel step selects the floor row. */
   entry: 'town' | 'dungeon-select';
-  /** Per-site click offset from the icon centre, measured once; default (0,0). */
-  tapOffset?: Point;
+  /**
+   * Atlas px radius at level 0 of the site's hit/selection circle. The same circle, centred on the
+   * detected icon, is the icon-search region and the tap region; the tap point is the icon centre,
+   * so the tap offset is zero. Absent means the legacy ±60 px search window and a point tap.
+   */
+  siteRadiusAtLevel0?: number;
   /**
    * The level the site is tapped at; default 1. A site that refuses level 1 needs its own entry and
    * a name template captured at that level, or it stays out of v1 (§9.3).

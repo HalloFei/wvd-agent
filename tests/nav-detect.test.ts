@@ -432,11 +432,16 @@ describe('detectTarget', () => {
     expect(measureLevel(pair, target)).toBe(2);
   });
 
-  it('applies the site tap offset to the icon centre', () => {
-    const target = fixedTarget({ tapOffset: { x: 3, y: -4 } });
-    const pair = pairOf(detectTarget(fixedFrame(), target));
-    expect(Math.abs((pair.tapPoint?.x ?? Number.NaN) - 883)).toBeLessThanOrEqual(1);
-    expect(Math.abs((pair.tapPoint?.y ?? Number.NaN) - 356)).toBeLessThanOrEqual(1);
+  it('uses the site circle radius as the icon-search window and taps the icon centre', () => {
+    const target = fixedTarget({ siteRadiusAtLevel0: 80 });
+    const buffer = blank();
+    stamp(buffer, NAME, { x: 760, y: 500 });
+    // 90 px from the expected icon centre: outside the legacy 60 px window, inside the circle.
+    stamp(buffer, ICON, { x: 970, y: 360 }, factorOf(1));
+    const pair = pairOf(detectTarget(frameOf(buffer), target));
+    expect(pair.tapPoint).toBeDefined();
+    expect(Math.abs((pair.tapPoint?.x ?? Number.NaN) - 970)).toBeLessThanOrEqual(1);
+    expect(Math.abs((pair.tapPoint?.y ?? Number.NaN) - 360)).toBeLessThanOrEqual(1);
   });
 
   it('returns null when the name is present but the icon is absent', () => {

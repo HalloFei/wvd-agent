@@ -108,13 +108,12 @@ export function detectTarget(
   if (best === null) return null;
 
   const iconCentre = centreOf(best);
-  const tapOffset = target.tapOffset ?? { x: 0, y: 0 };
   const weaker = Math.min(best.score, name.score);
   const stronger = Math.max(best.score, name.score);
   return {
     icon: { at: iconCentre, score: best.score, scale: best.scale },
     name: { at: nameCentre, score: name.score },
-    tapPoint: { x: iconCentre.x + tapOffset.x, y: iconCentre.y + tapOffset.y },
+    tapPoint: iconCentre,
     confidence: Math.min(1, weaker + 0.1 * stronger),
     // The icon's own scale is the authority; a between-rung scale names no level (§8.5).
     level: levelForScale(best.scale / target.iconScaleAtLevel0),
@@ -288,19 +287,22 @@ function searchIcon(
   const factor = factorOf(level);
   const scales = ICON_SCALE_BAND.map((band) => factor * target.iconScaleAtLevel0 * band);
   const widestBand = ICON_SCALE_BAND[ICON_SCALE_BAND.length - 1];
+  const searchRadius = target.siteRadiusAtLevel0 === undefined
+    ? ICON_SEARCH_RADIUS
+    : target.siteRadiusAtLevel0 * factor;
   const widest = Math.round(target.icon.width * factor * target.iconScaleAtLevel0 * widestBand);
   const tallest = Math.round(target.icon.height * factor * target.iconScaleAtLevel0 * widestBand);
   const area: PixelRect = {
-    x: Math.floor(expected.x - ICON_SEARCH_RADIUS - widest / 2),
-    y: Math.floor(expected.y - ICON_SEARCH_RADIUS - tallest / 2),
-    width: Math.ceil(ICON_SEARCH_RADIUS * 2 + widest) + 1,
-    height: Math.ceil(ICON_SEARCH_RADIUS * 2 + tallest) + 1,
+    x: Math.floor(expected.x - searchRadius - widest / 2),
+    y: Math.floor(expected.y - searchRadius - tallest / 2),
+    width: Math.ceil(searchRadius * 2 + widest) + 1,
+    height: Math.ceil(searchRadius * 2 + tallest) + 1,
   };
   const match = findTemplate(image, area, target.icon, { scales, minScore: ICON_FLOOR });
   if (match === null) return null;
   const centre = centreOf(match);
-  if (Math.abs(centre.x - expected.x) > ICON_SEARCH_RADIUS) return null;
-  if (Math.abs(centre.y - expected.y) > ICON_SEARCH_RADIUS) return null;
+  if (Math.abs(centre.x - expected.x) > searchRadius) return null;
+  if (Math.abs(centre.y - expected.y) > searchRadius) return null;
   return match;
 }
 
