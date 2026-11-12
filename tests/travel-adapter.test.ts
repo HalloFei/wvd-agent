@@ -136,6 +136,9 @@ describe('travel-adapter: dispatch order', () => {
     // The EntryFlow's one measured control: the Dungeon Select row that opens the map.
     expect(world.taps).toEqual([{ x: 1_100, y: 666 }]);
     expect(world.keys).toEqual([]);
+    // The map was held stable after opening before the session's first zoom press.
+    expect(world.clock).toBeGreaterThanOrEqual(500);
+    expect(world.captures).toBeGreaterThan(1);
     expect(runTravel).toHaveBeenCalledTimes(1);
     const [target, env, purpose] = vi.mocked(runTravel).mock.calls[0]!;
     expect(target.id).toBe('city-royal');
@@ -157,12 +160,12 @@ describe('travel-adapter: dispatch order', () => {
     expect(purpose).toBe('entry');
   });
 
-  it('refuses a world-map id the provisional catalogue does not know', async () => {
+  it('observes the screen, then refuses a world-map id the provisional catalogue does not know', async () => {
     const world = new FakeWorld({ screen: 'worldmap', navigation: 'session' });
     const result = await travelTo('ffxi-gcn', asEnv(world));
 
     expect(result).toEqual({ ok: false, reason: 'unknown-location', detail: 'ffxi-gcn' });
-    expect(world.captures).toBe(0);
+    expect(world.captures).toBe(1);
     expect(runTravel).not.toHaveBeenCalled();
   });
 
@@ -179,11 +182,25 @@ describe('travel-adapter: dispatch order', () => {
     expect(runTravel).not.toHaveBeenCalled();
   });
 
-  it('accepts an entry-purpose travel that is already past the world-map entry', async () => {
+  it('accepts an entry-purpose dungeon target that is already past the world-map entry, before the catalogue lookup', async () => {
+    // ffxi-gcn is absent from the provisional catalogue; the screen rule must still answer first.
+    const world = new FakeWorld({ screen: 'dungeon', navigation: 'session', purpose: 'entry' });
+    const result = await travelTo('ffxi-gcn', asEnv(world));
+
+    expect(result).toEqual({ ok: true, alreadyPastEntry: true });
+    expect(runTravel).not.toHaveBeenCalled();
+    expect(world.taps).toEqual([]);
+  });
+
+  it('fails an entry-purpose town target on a dungeon screen as an unexpected arrival', async () => {
     const world = new FakeWorld({ screen: 'dungeon', navigation: 'session', purpose: 'entry' });
     const result = await travelTo('city-royal', asEnv(world));
 
-    expect(result).toEqual({ ok: true, alreadyPastEntry: true });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe('unexpected-arrival');
+      expect(result.detail).toContain('dungeon');
+    }
     expect(runTravel).not.toHaveBeenCalled();
     expect(world.taps).toEqual([]);
   });
@@ -209,6 +226,19 @@ describe('travel-adapter: dispatch order', () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe('world-map-control-not-found');
+    expect(runTravel).not.toHaveBeenCalled();
+  });
+
+  it('keeps an actuator failure from the EntryFlow instead of flattening it to a missing control', async () => {
+    const world = new FakeWorld({ screen: 'dungeon-select', navigation: 'session' });
+    world.tapResult = { ok: false, reason: 'timeout', detail: 'foreground' };
+    const result = await travelTo('city-royal', asEnv(world));
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe('timeout');
+      expect(result.detail).toBe('foreground');
+    }
     expect(runTravel).not.toHaveBeenCalled();
   });
 });

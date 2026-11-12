@@ -1457,30 +1457,36 @@ export async function travelTo(id: string, env: WorldMapEnv): Promise<TravelResu
  */
 async function travelBySession(entry: LocationEntry, env: WorldMapEnv): Promise<TravelResult> {
   const purpose = env.purpose ?? 'entry';
-  const target = buildCatalogue().get(entry.id);
-  if (target === undefined) return { ok: false, reason: 'unknown-location', detail: entry.id };
+  const now = env.now ?? (() => Date.now());
 
   try {
     const current = await captureAndObserve(env);
     if (!current.ok) return current;
     const screen = current.observation.screen;
     if (screen === 'dungeon' || screen === 'dungeonmap') {
-      // Past the world-map entry: only an entry is satisfied; a leave or orient that names a site
-      // the party has not reached is a typed unexpected arrival, never an ok (§12.2).
-      return purpose === 'entry'
-        ? { ok: true, alreadyPastEntry: true }
-        : { ok: false, reason: 'unexpected-arrival', detail: 'in ' + screen + ' for ' + entry.id };
+      // Past the world-map entry. A dungeon target is satisfied by being inside a dungeon; a town
+      // target is not — the party is not there — so it is a typed unexpected arrival (§9.6.1).
+      if (purpose !== 'entry') {
+        return { ok: false, reason: 'unexpected-arrival', detail: 'in ' + screen + ' for ' + entry.id };
+      }
+      const site = siteById(entry.id);
+      if (site?.kind === 'dungeon') return { ok: true, alreadyPastEntry: true };
+      return { ok: false, reason: 'unexpected-arrival', detail: 'in ' + screen + ' for ' + entry.id };
     }
+
+    const target = buildCatalogue().get(entry.id);
+    if (target === undefined) return { ok: false, reason: 'unknown-location', detail: entry.id };
+
     if (screen !== 'worldmap') {
       const opened = await openWorldMap(env);
       if (!opened.ok) {
         env.log?.('wvd: the world-map entry failed (' + opened.reason + '); the session is not started');
-        return {
-          ok: false,
-          reason: 'world-map-control-not-found',
-          ...(opened.detail === undefined ? {} : { detail: opened.detail }),
-        };
+        return opened;
       }
+      // The map is still fading when the tap lands; hold it stable before the session's first
+      // blind zoom press, or a fade that names worldmap swallows the keys.
+      const stable = await settleOn(env, now);
+      if (stable === null) return { ok: false, reason: 'cancelled' };
     }
     const outcome = await runTravel(target, createNavigationEnv({
       actuator: env.actuator,

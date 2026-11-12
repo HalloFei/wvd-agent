@@ -1241,14 +1241,19 @@ async function travelTo(
 
   const screen = (await env.observe()).screen;
   if (screen === 'dungeon' || screen === 'dungeonmap') {
-    // Past the world-map entry: send no key. Only an entry-purpose travel is satisfied;
-    // any other purpose (a different site, a town) is a typed unexpected-arrival, not ok.
-    return purpose === 'entry'
+    // Past the world-map entry: send no key. An entry is satisfied only when the target is a
+    // dungeon; a town target is not there, so it is a typed unexpected-arrival (§9.6.1).
+    const site = siteById(id);
+    return purpose === 'entry' && site?.kind === 'dungeon'
       ? { ok: true, alreadyPastEntry: true }
       : { ok: false, reason: 'unexpected-arrival', detail: 'in ' + screen + ' for ' + id };
   }
 
-  const session = createTravelSession(entry, env, { budgetMs: 90_000 });
+  // The screen rule answers before the catalogue, so a data-gap id can still be a past-entry.
+  const target = buildCatalogue().get(id);
+  if (target === undefined) return unknownLocation(id);
+
+  const session = createTravelSession(target, env, { purpose, budgetMs: 90_000 });
   for (;;) {
     const view = await session.observeNext();       // fresh capture after settle
     const decision = session.next(view);
