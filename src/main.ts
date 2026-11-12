@@ -42,7 +42,6 @@ import { createChannel, layoutChannel, type FrameChannel } from './engine/vision
 import { captureJpeg, capturePng, focusGame, sendInput, Win32Capture } from './engine/win32.ts';
 import { takeSnapshot } from './escalation/image.ts';
 import { ChestPerceiver } from './perception/chest.ts';
-import { ocrReader } from './perception/readers/index.ts';
 import { activePartyMember } from './perception/party.ts';
 import { CompositePerceiver } from './perception/composite.ts';
 import { worldMapAtlasFull } from './perception/map-localiser.ts';
@@ -189,27 +188,12 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       : undefined,
     FFXI_GCN,
   );
-  // The opener's escalation is the OCR tier directly (ruling R9): a 陷阱 field its own 'template'
-  // strategy (R4) refuses goes to OCR, never to a chain whose 'auto' default starts with the rule
-  // tier — that tier names this font's 4 as a 3 and would silently name a refused field 93 where the
-  // screen says 92. The seam's strategy is a constructor argument (R12), not a config value: the
-  // config switch returns with the map readout migration, its first real consumer.
-  /**
-   * The operator's allowance for the 由谁打开 page, ms (2026-11-08): it must be read and pressed inside
-   * four seconds, never sat on. The template tier answers in **milliseconds** (4.5 ms median on the
-   * live panel), so this window bounds only the fallback — how late a *second* OCR call may start; the
-   * call's own bound is the harness's 3 s.
-   */
-  const PANEL_OCR_WINDOW_MS = 2_500;
-  const chestPerceiver = new ChestPerceiver({
-    trapReader: ocrReader,
-    ocrWindowMs: PANEL_OCR_WINDOW_MS,
-    // The tier mix, once per panel (acceptance 2): a run that starts falling to the escalation must
-    // be visible in the log before it dies, and the line names the counts, never a glyph.
-    onOpenerTiers: ({ template, ocr }) => world?.note(
-      `wvd: opener panel: ${template} fields on the template tier, ${ocr} escalated`,
-    ),
-  });
+  // The opener panel is a **fixed slot** in production (plan 2026-11-13): `ChestPerceiver` names the
+  // 由谁打开? screen by its gate alone and answers `chest-open` with no members, and the World taps the
+  // configured `worlds.wvd.openerSlot` card. Nothing on the panel is read — no 陷阱 field, no heart, no
+  // OCR — so the opener's OCR tier, its window and its tier log are not wired here. The parser stays
+  // for the tests and diagnostics.
+  const chestPerceiver = new ChestPerceiver({ openerMode: 'fixed' });
   // The order and the try-order comments live in **one** place (perception/reader-set.ts), so the app,
   // the live CLI and the triage script compose the same chain and a saved frame answers the question
   // the loop asked. Only the ingredients differ here — the site, the OCR tiers, the trust book.

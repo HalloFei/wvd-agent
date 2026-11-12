@@ -1,24 +1,26 @@
 /**
- * The composition root's reader wiring (readers plan 2026-11-07, rulings R9 and R12).
+ * The composition root's chest wiring (plan 2026-11-13: the fixed opener slot).
  *
- * `ChestPerceiver` — the composite's first perceiver — is built in `main.ts` with **the package's OCR
- * tier** as the reader a template-refused 陷阱 field escalates to (R9), and with the tier log Task 4
- * added. The R8 experiment (a config-built chain whose `auto` default starts with the rule tier, in
- * front of OCR) is gone: review F2 / ruling R12 removed `worlds.wvd.readers.numerals` and its factory
- * from this branch, because nothing read the key. The seam stays switchable through
- * `createNumeralsReader`'s `strategy` argument; this file pins what the composition root hands over.
+ * `ChestPerceiver` — the composite's first perceiver — is built in `main.ts` in `'fixed'` opener
+ * mode: production names the 由谁打开? panel by its gate alone and the World taps the configured
+ * `worlds.wvd.openerSlot`, so no opener OCR tier, OCR window or tier log is wired. `ChestPerceiver`
+ * still accepts all three for the parser, which stays for tests and diagnostics.
  *
- * It replaces `tests/readers-config.test.ts`, which asserted the same wiring plus the config row and
- * the factory — both removed.
+ * The R8/R9 history this file used to pin — the OCR tier as the opener's escalation — ended with the
+ * fixed slot: there is no 陷阱 field in the production opener choice to escalate.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { WVD_DEFAULTS } from '../src/config.ts';
 import { createWvdWorld } from '../src/main.ts';
-import { ocrReader } from '../src/perception/readers/index.ts';
 
 /** The composition root's own wiring, captured rather than run: `createWvdWorld` builds the chest perceiver. */
 const openerOptions = vi.hoisted(
-  () => [] as Array<{ readonly trapReader?: unknown; readonly onOpenerTiers?: unknown }>,
+  () => [] as Array<{
+    readonly openerMode?: unknown;
+    readonly trapReader?: unknown;
+    readonly onOpenerTiers?: unknown;
+    readonly ocrWindowMs?: unknown;
+  }>,
 );
 
 vi.mock('../src/perception/chest.ts', async (importOriginal) => {
@@ -26,7 +28,12 @@ vi.mock('../src/perception/chest.ts', async (importOriginal) => {
   return {
     ...actual,
     ChestPerceiver: class {
-      constructor(options: { trapReader?: unknown; onOpenerTiers?: unknown } = {}) {
+      constructor(options: {
+        openerMode?: unknown;
+        trapReader?: unknown;
+        onOpenerTiers?: unknown;
+        ocrWindowMs?: unknown;
+      } = {}) {
         openerOptions.push(options);
       }
       observe() {
@@ -36,13 +43,15 @@ vi.mock('../src/perception/chest.ts', async (importOriginal) => {
   };
 });
 
-describe('the composition root builds the opener with the OCR tier as its escalation (R9)', () => {
-  it("hands ChestPerceiver the OCR tier and the tier log, from the config's own defaults", () => {
+describe('the composition root opens the chest with the fixed slot, not the parser', () => {
+  it('constructs ChestPerceiver in fixed mode and wires no opener OCR read', () => {
     openerOptions.length = 0;
     createWvdWorld({ cfg: WVD_DEFAULTS, timezone: 'Asia/Shanghai' });
 
     expect(openerOptions).toHaveLength(1);
-    expect(openerOptions[0]!.trapReader).toBe(ocrReader);
-    expect(openerOptions[0]!.onOpenerTiers).toBeTypeOf('function');
+    expect(openerOptions[0]!.openerMode).toBe('fixed');
+    expect(openerOptions[0]!.trapReader).toBeUndefined();
+    expect(openerOptions[0]!.onOpenerTiers).toBeUndefined();
+    expect(openerOptions[0]!.ocrWindowMs).toBeUndefined();
   });
 });

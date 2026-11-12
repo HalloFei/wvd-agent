@@ -785,8 +785,14 @@ function cardPresent(data: Uint8Array, width: number, slot: number): boolean {
   return lit >= CARD_BORDER_MIN_COLUMNS;
 }
 
-/** Is this frame the opener panel at all? A dark modal band carrying the title's glyph ink. */
-function isOpenerPanel(data: Uint8Array, width: number): boolean {
+/**
+ * Is this frame the opener panel at all? A dark modal band carrying the title's glyph ink.
+ *
+ * Exported for `ChestPerceiver`'s fixed mode (plan 2026-11-13): production recognises the panel by
+ * this gate alone and taps the configured card slot, so nothing on the panel is read. The anchors are
+ * the parser's own and are not duplicated.
+ */
+export function isOpenerPanel(data: Uint8Array, width: number): boolean {
   let sum = 0;
   let count = 0;
   for (let y = PANEL_BAND.y0; y < PANEL_BAND.y1; y += 1) {

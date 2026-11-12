@@ -13,7 +13,7 @@
  *   the timeout or a cancel — never in a second question;
  * - the three tools answer with prose receipts and refuse what they must.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EventEnvelope, LogLevel, Logger, ToolCallContext, ToolOutcome, WorldHost } from 'cortico/core/types.ts';
 import { decodePng } from '../src/perception/ledger.ts';
 import type {
@@ -43,8 +43,19 @@ import { routePolicy } from '../src/policy/route.ts';
 import { createTaskPolicy } from '../src/tasks/policy.ts';
 import { tileOnScreen } from '../src/perception/map.ts';
 import { classify } from '../src/policy/session.ts';
+import { chooseOpener } from '../src/policy/chest.ts';
 import { LEAVE_DEADLINE_MS, WvdWorld, type WvdSession } from '../src/world.ts';
 import { PARTY_PANEL_COLLAPSE } from '../src/policy/recover.ts';
+
+/**
+ * `chooseOpener` is the parsed-panel choice. The fixed production branch must not reach it at all
+ * (plan 2026-11-13): this wrapper delegates to the real policy, so the parsed-member tests still
+ * exercise it, and the fixed-slot test can assert it was never asked.
+ */
+vi.mock('../src/policy/chest.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/policy/chest.ts')>();
+  return { ...actual, chooseOpener: vi.fn(actual.chooseOpener) };
+});
 
 const CTX = {} as ToolCallContext;
 /** The Windows set-1 codes the World's receipts report; the commands' own are in `actions/`. */
@@ -375,6 +386,17 @@ const openerUnread: Observation = {
   atMs: 100,
   confidence: 1,
   opener: { members: [openerMember(10, 105, Number.NaN), openerMember(10, 40, 59)] },
+};
+
+/**
+ * Production's fixed opener panel (2026-11-13): the gates named the screen and no card value was read,
+ * so there is nothing to rank. The World taps the configured slot; the centre is the measured card.
+ */
+const fixedPanel: Observation = {
+  screen: 'chest-open',
+  atMs: 100,
+  confidence: 1,
+  opener: { members: [] },
 };
 
 /**
@@ -3042,6 +3064,47 @@ describe('the opener click', () => {
     await tick;
 
     expect(actuator.calls.filter((call) => call.startsWith('tap '))).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The opener's fixed slot — production's whole opener policy (2026-11-13)
+// ---------------------------------------------------------------------------------------------
+
+describe("the opener's fixed slot", () => {
+  it('taps the configured card for a panel with no parsed members, never asking chooseOpener', async () => {
+    vi.mocked(chooseOpener).mockClear();
+    const { world, host, actuator } = makeWorld({
+      observation: fixedPanel,
+      // A regression must fail on the tap, not wait out the escalation timeout.
+      cfg: { openerSlot: 'top-right', escalateTimeoutMs: 25 },
+    });
+    await started(world, host);
+
+    await world.tick();
+
+    // top-right is the third card (x 1057–1220, y 729–839): its measured centre is (1139, 784).
+    expect(actuator.calls).toEqual(['tap 1139,784']);
+    expect(chooseOpener).not.toHaveBeenCalled();
+    expect(world.isRunning()).toBe(true);
+  });
+
+  it('warns and does not tap when the configured slot is not a card', async () => {
+    const { world, host, actuator } = makeWorld({
+      observation: fixedPanel,
+      cfg: { openerSlot: 'middle', escalateTimeoutMs: 25 },
+    });
+    await started(world, host);
+
+    await world.tick();
+
+    // A blind tap would spend the chest on a card the operator did not name: refuse, and let the
+    // failed latch and the stall clock own the stop.
+    expect(actuator.calls).toEqual([]);
+    expect(host.logRecords.some(
+      (record) => record.level === 'warn' && record.message.includes('worlds.wvd.openerSlot "middle"'),
+    )).toBe(true);
+    expect(world.isRunning()).toBe(true);
   });
 });
 

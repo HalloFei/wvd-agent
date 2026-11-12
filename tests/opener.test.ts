@@ -18,6 +18,7 @@ import type { Actuator, Frame, OpenerMember, OpenerPanel, Point, RgbaImage } fro
 import { tapOpenerCard } from '../src/actions/opener.ts';
 import { ChestPerceiver } from '../src/perception/chest.ts';
 import {
+  isOpenerPanel,
   OPENER_SLOTS,
   openerCardCentre,
   openerSlot,
@@ -295,6 +296,25 @@ describe('parseOpener — the 由谁打开? panel', () => {
     };
     expect(await parseOpener(frame)).toBeNull();
     expect(decodes).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// isOpenerPanel — the cheap gate production's fixed mode reads
+// ---------------------------------------------------------------------------------------------
+
+describe('isOpenerPanel', () => {
+  it('is the panel gate itself: true on the panel, false on the bar and the opened chest', async () => {
+    // Exported for `ChestPerceiver`'s fixed mode (plan 2026-11-13), which needs the gate alone: the
+    // opener is a configured slot, so recognition is the only thing the panel is asked for.
+    const panel = await jpegImage('panel-00.jpg');
+    expect(isOpenerPanel(panel.data, panel.width)).toBe(true);
+
+    const bar = await jpegImage('frame-3.jpg', QTE_FIXTURES);
+    expect(isOpenerPanel(bar.data, bar.width)).toBe(false);
+
+    const opened = await jpegImage('after-pick.jpg');
+    expect(isOpenerPanel(opened.data, opened.width)).toBe(false);
   });
 });
 
@@ -591,6 +611,53 @@ describe('ChestPerceiver', () => {
     expect(
       (await new ChestPerceiver().observe(await jpegFrame('minimap-and-hud.jpg', 1_000, NAV_FIXTURES))).screen,
     ).toBe('unknown');
+  });
+
+  it('fixed mode names the panel without reading a card or calling OCR (2026-11-13)', async () => {
+    // Production's opener is the configured `worlds.wvd.openerSlot`, so the panel is recognised by its
+    // gate alone. The injected reader throws if the parser is reached, and the tier log fires once per
+    // parsed panel — neither may happen here.
+    const reads: string[] = [];
+    const tiers: Array<{ template: number; ocr: number }> = [];
+    const observation = await new ChestPerceiver({
+      openerMode: 'fixed',
+      trapReader: {
+        read: async () => {
+          reads.push('read');
+          throw new Error('the fixed opener must not read a 陷阱 field');
+        },
+      },
+      onOpenerTiers: (summary) => tiers.push(summary),
+    }).observe(await jpegFrame('panel-00.jpg', 4_321));
+
+    expect(reads).toEqual([]);
+    expect(tiers).toEqual([]);
+    expect(observation).toEqual({
+      screen: 'chest-open',
+      atMs: 4_321,
+      confidence: 1,
+      opener: { members: [] },
+    });
+  });
+
+  it('fixed mode still parses the QTE bar when no panel is up', async () => {
+    const observation = await new ChestPerceiver({ openerMode: 'fixed' })
+      .observe(await jpegFrame('frame-3.jpg', 2_000, QTE_FIXTURES));
+
+    expect(observation.screen).toBe('chest-qte');
+    expect(observation.atMs).toBe(2_000);
+  });
+
+  it('keeps parse as the default: the option does not change an ordinary parse', async () => {
+    const image = await jpegImage('panel-00.jpg');
+    const defaulted = await new ChestPerceiver().observe(frameOf(image, 1));
+    const explicit = await new ChestPerceiver({ openerMode: 'parse' }).observe(frameOf(image, 2));
+
+    if (defaulted.screen !== 'chest-open' || explicit.screen !== 'chest-open') {
+      throw new Error('the panel fixture must parse in both');
+    }
+    expect(defaulted.opener.members).toHaveLength(6);
+    expect(explicit.opener).toEqual(defaulted.opener);
   });
 });
 

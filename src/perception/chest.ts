@@ -13,7 +13,9 @@
  * control) and never assume a width.
  *
  * **The opener panel lives in `opener.ts`**, which owns the fixed card grid, the per-slot read and
- * the click point; `ChestPerceiver` only orders the two screens, the panel before the bar.
+ * the click point; `ChestPerceiver` only orders the two screens, the panel before the bar. In fixed
+ * production mode the panel is only *recognised* here (by its gate), and the World taps the configured
+ * slot; the per-slot read is the parser's, kept for tests and diagnostics.
  *
  * The order is safe in one direction only: the panel gates on a **dark modal band with the title's
  * glyph ink and the cards' full-width bottom borders** at fixed rows, and the QTE bar lives in rows
@@ -41,7 +43,7 @@
  * device pixels, so a caller never does the offset arithmetic itself.
  */
 import type { Frame, Observation, Perceiver, PixelRect, Point, QteState, RgbaImage } from '../contracts.ts';
-import { createOcrBudget, parseOpenerDetailed, type OcrBudget, type OpenerTierSummary } from './opener.ts';
+import { createOcrBudget, isOpenerPanel, parseOpenerDetailed, type OcrBudget, type OpenerTierSummary } from './opener.ts';
 import type { NumeralsReader } from './readers/index.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -408,17 +410,30 @@ const REFUSED_PANEL_CONFIDENCE = 0.3;
  */
 export interface ChestPerceiverOptions {
   /**
+   * How the 由谁打开? panel is answered. **`'parse'` is the default** and keeps every existing
+   * behaviour: the panel's 陷阱 fields and hearts are read through `parseOpenerDetailed`. `'fixed'`
+   * is production (plan 2026-11-13): the panel is recognised by `isOpenerPanel` alone and answered
+   * as `chest-open` with **no members**, because the opener is the configured `worlds.wvd.openerSlot`
+   * and its card centre is a constant. The QTE bar is parsed in both modes, and a fixed panel is
+   * `chest-open` at confidence 1 — never `unknown`.
+   */
+  readonly openerMode?: 'parse' | 'fixed';
+  /**
    * The reader a template-refused 陷阱 field **escalates to** (the opener's own strategy stays
    * `template`, R4). `main.ts` passes the package's OCR tier, exactly as the default does (ruling
    * R9: the config never shapes the opener's escalation); the opener's R6 budget wraps it either way.
+   * Parse mode only: the fixed production path reads no field.
    */
   readonly trapReader?: NumeralsReader;
-  /** Called once per recognised opener panel with the tiers that answered its 陷阱 fields. */
+  /**
+   * Called once per recognised opener panel with the tiers that answered its 陷阱 fields. Parse mode
+   * only: production's fixed path never reads a field, so it never reports a tier mix.
+   */
   readonly onOpenerTiers?: (summary: OpenerTierSummary) => void;
   /**
    * How late after its first escalation a panel may start a second, ms (the opener's R6 allowance).
-   * Absent keeps the opener's own default; `main.ts` sets it to the operator's 4 s allowance for
-   * 由谁打开 — the template tier answers in milliseconds, so the window only bounds the fallback.
+   * Absent keeps the opener's own default. Parse mode only: `main.ts` no longer sets it, because the
+   * fixed production path reads no 由谁打开 panel at all.
    */
   readonly ocrWindowMs?: number;
 }
@@ -432,6 +447,13 @@ export interface ChestPerceiverOptions {
  * in rows 36–82 with its own warm/white/gap structure (see the module header). It is also the only
  * workable order — a chest with no trap goes from the panel straight to loot (chest §3a), so the loop
  * must act while the bar may never exist.
+ *
+ * **Two opener modes** (plan 2026-11-13). The default `'parse'` reads the panel's cards, and every
+ * test and diagnostic keeps that reading. `'fixed'` is production: the panel is recognised by its
+ * gate alone and answered as `chest-open` with no members, because the opener is the configured
+ * `worlds.wvd.openerSlot` and its card centre is a measured constant — no 陷阱 field, no heart and no
+ * OCR is read for the choice. A fixed panel is `chest-open` at confidence 1, never `unknown`; the
+ * QTE bar is still parsed in both modes.
  */
 export class ChestPerceiver implements Perceiver {
   readonly #options: ChestPerceiverOptions;
@@ -451,30 +473,37 @@ export class ChestPerceiver implements Perceiver {
 
 
   async observe(frame: Frame): Promise<Observation> {
-    const opener = await parseOpenerDetailed(frame, {
-      trapReader: this.#options.trapReader,
-      // One allowance for the panel, shared by every observation of it (R6, F1).
-      ocrBudget: (this.#budget ??= createOcrBudget({ windowMs: this.#options.ocrWindowMs })),
-      // At most one line per panel: the same undecided panel observed twice is still one panel.
-      onTiers: (summary) => {
-        if (this.#tiersReported) return;
-        this.#tiersReported = true;
-        this.#options.onOpenerTiers?.(summary);
-      },
-    });
-    if (!opener.ok && opener.reason === 'not-panel') {
-      // The screen is not (or is no longer) the panel: the next panel read gets its own allowance
-      // and its own line.
-      this.#budget = null;
-      this.#tiersReported = false;
-    }
-    if (opener.ok) {
-      return { screen: 'chest-open', atMs: frame.atMs, confidence: 1, opener: opener.panel };
-    }
-    if (opener.reason === 'unreadable') {
-      // A recognised panel whose 陷阱 numerals or card layout cannot be read: escalate, never fall
-      // through to the bar (an untrapped chest has none) and never click a roster it cannot rank.
-      return { screen: 'unknown', atMs: frame.atMs, confidence: REFUSED_PANEL_CONFIDENCE };
+    if (this.#options.openerMode === 'fixed') {
+      // Production (plan 2026-11-13): the gate names the panel and the configured slot is the whole
+      // opener policy, so no member value is read. Anything else is the bar's frame.
+      const fixed = await observeFixedPanel(frame);
+      if (fixed !== null) return fixed;
+    } else {
+      const opener = await parseOpenerDetailed(frame, {
+        trapReader: this.#options.trapReader,
+        // One allowance for the panel, shared by every observation of it (R6, F1).
+        ocrBudget: (this.#budget ??= createOcrBudget({ windowMs: this.#options.ocrWindowMs })),
+        // At most one line per panel: the same undecided panel observed twice is still one panel.
+        onTiers: (summary) => {
+          if (this.#tiersReported) return;
+          this.#tiersReported = true;
+          this.#options.onOpenerTiers?.(summary);
+        },
+      });
+      if (!opener.ok && opener.reason === 'not-panel') {
+        // The screen is not (or is no longer) the panel: the next panel read gets its own allowance
+        // and its own line.
+        this.#budget = null;
+        this.#tiersReported = false;
+      }
+      if (opener.ok) {
+        return { screen: 'chest-open', atMs: frame.atMs, confidence: 1, opener: opener.panel };
+      }
+      if (opener.reason === 'unreadable') {
+        // A recognised panel whose 陷阱 numerals or card layout cannot be read: escalate, never fall
+        // through to the bar (an untrapped chest has none) and never click a roster it cannot rank.
+        return { screen: 'unknown', atMs: frame.atMs, confidence: REFUSED_PANEL_CONFIDENCE };
+      }
     }
     const parsed = await parseQte(frame);
     if (!parsed.ok) return { screen: 'unknown', atMs: frame.atMs, confidence: 0 };
@@ -485,6 +514,29 @@ export class ChestPerceiver implements Perceiver {
       qte: parsed.qte,
     };
   }
+}
+
+/**
+ * The fixed production panel (plan 2026-11-13): decode the frame once and ask the opener's own gate.
+ *
+ * A panel answers `chest-open` with **no members**. The opener is the configured `worlds.wvd.openerSlot`,
+ * so the panel is tapped without reading a single value — no 陷阱 field, no heart, no OCR. The answer is
+ * never `unknown`: the gate saw the modal, so the screen is named even though nothing on it was read.
+ *
+ * `null` means "not the panel", and the caller continues to the QTE parse. A foreign frame size is not
+ * the panel either — the anchors are measured at 1920 x 1080 only, exactly as `parseOpenerDetailed`
+ * requires — and a frame that cannot decode is left to the QTE parse's own `decode-failed` refusal.
+ */
+async function observeFixedPanel(frame: Frame): Promise<Observation | null> {
+  if (frame.width !== REFERENCE_WIDTH || frame.height !== REFERENCE_HEIGHT) return null;
+  let image: RgbaImage;
+  try {
+    image = await frame.toRgba();
+  } catch {
+    return null;
+  }
+  if (!isOpenerPanel(image.data, image.width)) return null;
+  return { screen: 'chest-open', atMs: frame.atMs, confidence: 1, opener: { members: [] } };
 }
 
 // ---------------------------------------------------------------------------------------------

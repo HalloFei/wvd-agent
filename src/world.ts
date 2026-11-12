@@ -94,7 +94,7 @@ import { judgeSnapshot, losslessBlob, snapshotBlob, takeSnapshot, takeSnapshotLo
 import { Supervisor, type EscalationOutcome } from './escalation/supervisor.ts';
 import { tapOpenerCard } from './actions/opener.ts';
 import { bandSampler, REFERENCE_FRAME, type QteOutcome, type QteRefusal, type QteTimer } from './actions/qte.ts';
-import { openerCardCentre, openerSlot } from './perception/opener.ts';
+import { openerCardCentre, openerSlot, openerSlotIndex } from './perception/opener.ts';
 import { openerFor } from './actions/battle.ts';
 import { chooseOpener } from './policy/chest.ts';
 import { nextOrientStep, type OrientCommand } from './policy/orient.ts';
@@ -2709,9 +2709,11 @@ export class WvdWorld implements World {
    *   spent (`route.ts`), so translating it here is what keeps that state reachable.
    * - `open-map` is pressed anywhere **but** the map: G is the menu-then-map key in the 3D view, and
    *   on the map it is 移動至目的地.
-   * - `open-chest` clicks a **card of the opener panel**, and only while the panel is the screen: the
-   *   choice comes from `chooseOpener` over the parsed panel, and a panel with no qualifying member
-   *   is escalated instead — the loop never clicks a card it did not choose (chest §5).
+   * - `open-chest` clicks a **card of the opener panel**, and only while the panel is the screen. The
+   *   panel the fixed perceiver emits has no members: its card is the configured `worlds.wvd.openerSlot`,
+   *   a measured centre with no value read (plan 2026-11-13). A parsed panel — tests and diagnostics —
+   *   still chooses through `chooseOpener`, and a panel with no qualifying member escalates instead.
+   *   The loop never clicks a card it did not choose (chest §5).
    */
   /**
    * Between cycles the farm restarts from the same floor: the counters that describe "how far this
@@ -3143,7 +3145,8 @@ export class WvdWorld implements World {
       }
       case 'open-chest': {
         // The chest is two screens: the 打开 prompt, then the 由谁打开? panel. The prompt is a single
-        // tap at a fixed point; the panel is a choice among cards.
+        // tap at a fixed point; the panel is the configured card in production (no member read), or a
+        // choice among parsed cards when a test or diagnostic supplies them.
         if (fromScreen === 'chest-prompt') {
           await this.#press('open-chest', fromScreen, () => this.#commands.acceptChestPrompt());
           return;
@@ -3156,6 +3159,45 @@ export class WvdWorld implements World {
           return;
         }
         const session = this.#session;
+        if (panel.members.length === 0) {
+          // Production's panel (plan 2026-11-13): the perceiver names it without reading a card, so
+          // there is nothing to rank. The opener is the configured `worlds.wvd.openerSlot`, and its
+          // card centre is a measured constant — no parsed member, no heart, no policy fallback.
+          const index = openerSlotIndex(this.#cfg.openerSlot);
+          const slot = index === null ? null : openerSlot(index);
+          if (index === null || slot === null) {
+            // A slot id no card sits at. A blind tap would spend the chest on a card the operator did
+            // not name, so refuse and let the failed latch and the stall clock own the stop.
+            this.#markFailed('open-chest');
+            this.#host?.log.warn(
+              `wvd: not opening the chest: worlds.wvd.openerSlot "${this.#cfg.openerSlot}" is not a card slot `
+                + '(top-left … bottom-right)',
+            );
+            return;
+          }
+          if (session === null) {
+            this.#host?.log.warn(`wvd: the fixed ${slot.id} card has no session to tap`);
+            return;
+          }
+          this.#openerRefusal = null;
+          // The panel's first frame is a transition, so the tap waits for the panel to hold and for
+          // the pace, exactly as a parsed card click does (operator rule 2026-11-03).
+          const pressedAt = this.#now();
+          if (!this.#pacer.ready(pressedAt)) return;
+          this.#pacer.act(pressedAt);
+          this.#host?.log.info(
+            `wvd: opening the chest with the fixed ${slot.id} card at ${slot.centre.x},${slot.centre.y} `
+              + '(worlds.wvd.openerSlot)',
+          );
+          const pressedFixed = await this.#press(
+            'open-chest',
+            fromScreen,
+            () => tapOpenerCard(session.actuator, index),
+          );
+          // One successful press is one chest opened (operator rule 2026-11-10).
+          if (pressedFixed !== null && pressedFixed.ok) this.#stats.opened(this.#now());
+          return;
+        }
         const choice = chooseOpener(panel, this.#cfg.willpowerFloor);
         if (choice === null) {
           // Nobody may open it: do not click. Say why, and ask — the next card choice is the model's

@@ -4,8 +4,7 @@ Where the plan stands. The plan file is the specification of the work, not the r
 is the record, updated at each milestone, and `docs/plans/2026-10-24-wvd-world-v1.md` stays the
 authority on *what* each task requires.
 
-Last updated 2026-11-07, on `feat/readers` (the numerals-reader seam, Tasks 1–5; Task 6 is the live
-acceptance).
+Last updated 2026-11-13, on `feat/simple-chest-module` (the fixed opener slot, Tasks 1–2).
 
 ## Task table
 
@@ -2080,3 +2079,32 @@ Open decision (card `t-mwaq0flr`): the farm takes one map frame's "no chest" as 
 The switch now captures the frame; the fix candidate is a settle after `open-map` plus a wider chest
 search (the stair-door's refined sweep) or two agreeing reads before the exit is pressed.
 
+## The opener is a fixed slot in production (2026-11-13)
+
+The live 2026-11-13 opener panel needed eleven template fields and one OCR field, and refused itself
+when a single 陷阱 numeral went unread (`陷阱发现 85` on 薇薇安娜); the 2.5 s second-OCR window cannot
+survive the ~6.8 s call, so the panel stayed up and the chest was lost. The panel's geometry is fixed —
+a 2×3 grid of measured cards — so choosing an opener needs **one slot**, not a state read.
+
+**Config.** `worlds.wvd.openerSlot` (default `bottom-middle`): `top-left`, `top-middle`,
+`top-right`, `bottom-left`, `bottom-middle`, `bottom-right`. `WVD_OPENER_SLOT` is the harness
+override; an invalid id warns and keeps the default. The configured slot is the whole opener policy —
+no card-value eligibility, no heart read, no automatic main-character fallback (to use the main
+character, name its slot).
+
+**Production.** `src/main.ts` builds the chest perceiver as
+`new ChestPerceiver({ openerMode: 'fixed' })`. Fixed mode decodes the frame once and asks the panel's
+own gate (`isOpenerPanel`, now exported); a panel answers `chest-open` at confidence 1 with
+`opener: { members: [] }` — **no 陷阱 field, no heart and no OCR read** — and the panel is never
+`unknown`. The World's `#open-chest` resolves the configured slot with `openerSlotIndex` and taps that
+card's measured centre under the pacer, counting the chest on success; an invalid slot id warns and
+taps nothing. The QTE bar and the loot path are unchanged, and a bar frame is still parsed in fixed
+mode.
+
+**The parser is diagnostic/test-only.** `ChestPerceiver` keeps `openerMode: 'parse'` as its default,
+so `parseOpenerDetailed`, its reader seam and the per-panel tier log keep their tests and can diagnose a
+recorded panel; the production composition wires none of them, and the farm never reads a member value
+for the opener choice. Tests: `tests/opener.test.ts` (the exported gate, fixed mode's empty panel with
+no reader or tier call, the bar still parsed, parse still the default), `tests/world.test.ts` (the
+configured `top-right` card tapped with `chooseOpener` never called; an invalid slot warning without a
+tap) and `tests/readers-wiring.test.ts` (the production composition is `'fixed'`).
