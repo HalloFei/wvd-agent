@@ -160,11 +160,11 @@ describe('travel-adapter: dispatch order', () => {
     expect(purpose).toBe('entry');
   });
 
-  it('observes the screen, then refuses a world-map id the provisional catalogue does not know', async () => {
+  it('observes the screen, then refuses a world-map id the hand-authority catalogue does not know', async () => {
     const world = new FakeWorld({ screen: 'worldmap', navigation: 'session' });
-    const result = await travelTo('ffxi-gcn', asEnv(world));
+    const result = await travelTo('city-port', asEnv(world));
 
-    expect(result).toEqual({ ok: false, reason: 'unknown-location', detail: 'ffxi-gcn' });
+    expect(result).toEqual({ ok: false, reason: 'unknown-location', detail: 'city-port' });
     expect(world.captures).toBe(1);
     expect(runTravel).not.toHaveBeenCalled();
   });
@@ -183,7 +183,7 @@ describe('travel-adapter: dispatch order', () => {
   });
 
   it('accepts an entry-purpose dungeon target that is already past the world-map entry, before the catalogue lookup', async () => {
-    // ffxi-gcn is absent from the provisional catalogue; the screen rule must still answer first.
+    // The screen rule answers before the catalogue lookup; ffxi-gcn is now a hand-authority entry.
     const world = new FakeWorld({ screen: 'dungeon', navigation: 'session', purpose: 'entry' });
     const result = await travelTo('ffxi-gcn', asEnv(world));
 

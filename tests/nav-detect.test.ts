@@ -18,6 +18,7 @@ import {
 } from '../src/navigation/worldmap/detect.ts';
 import { MAP_STRIP, factorOf } from '../src/navigation/worldmap/geometry.ts';
 import { LABEL_ANCHORS, siteById } from '../src/perception/worldmap-atlas.ts';
+import { HAND_SITES, HAND_TO_LEVEL0, handToLevel0 } from '../src/navigation/worldmap/hand-sites.ts';
 
 const FRAME = { width: 1_920, height: 1_080 } as const;
 
@@ -177,50 +178,42 @@ function fixedFrame(): RgbaImage {
 }
 
 describe('the provisional catalogue bridge', () => {
-  it('returns exactly the sites with both an icon and a name source', () => {
+  it('returns the hand-atlas task targets with hand-frame positions', () => {
     const catalogue = buildCatalogue();
-    expect([...catalogue.keys()].sort()).toEqual(['city-port', 'city-royal', 'vnh']);
+    expect([...catalogue.keys()].sort()).toEqual(['city-royal', 'ffxi-gcn', 'vnh']);
 
-    for (const id of ['vnh', 'city-royal', 'city-port']) {
+    for (const id of ['city-royal', 'ffxi-gcn', 'vnh']) {
       const entry = catalogue.get(id);
       expect(entry).toBeDefined();
       if (entry === undefined) continue;
+      const hand = HAND_SITES.find((item) => item.id === id);
+      expect(hand).toBeDefined();
+      if (hand === undefined) continue;
       expect(entry.id).toBe(id);
       expect(entry.label.length).toBeGreaterThan(0);
-      expect(entry.entry).toBe('town');
+      expect(entry.entry).toBe(id === 'ffxi-gcn' ? 'dungeon-select' : 'town');
       expect(entry.tapLevel).toBe(1);
       expect(entry.icon.gray.length).toBe(entry.icon.width * entry.icon.height);
       expect(entry.name.gray.length).toBe(entry.name.width * entry.name.height);
       expect(entry.nameScaleMode).toBe('fixed');
       expect(entry.nameScaleAtLevel0).toBe(1);
+      expect(entry.pairOffsetMode).toBe('scales');
+      expect(entry.siteRadiusAtLevel0).toBeCloseTo(40.9375, 4);
       const site = siteById(id);
       expect(site).not.toBeNull();
       expect(entry.kind).toBe(site?.kind);
-      expect(entry.iconAtlas).toEqual({ x: site?.x, y: site?.y });
-      // Every one of the three has a committed label banner; the banner's centre is half its art
-      // below/right of its atlas top-left.
-      const anchor = LABEL_ANCHORS.find((item) => item.id === id);
-      expect(anchor).toBeDefined();
-      if (anchor !== undefined) {
-        expect(entry.nameAtlas).toEqual({
-          x: anchor.at.x + anchor.template.width / 2,
-          y: anchor.at.y + anchor.template.height / 2,
-        });
-        expect(entry.name.width).toBe(anchor.template.width);
-        expect(entry.name.height).toBe(anchor.template.height);
-      }
+      expect(entry.iconAtlas).toEqual(handToLevel0(hand.icon));
+      expect(entry.nameAtlas).toEqual(handToLevel0(hand.name));
     }
 
-    // The two legacy entries carry the 0.45 max-out icon scale; vnh's icon is its level-1 capture,
-    // which matches at 1.0 on that level and therefore at 1/1.52 of level 0.
-    expect(catalogue.get('vnh')?.iconScaleAtLevel0).toBeCloseTo(1 / 1.52, 10);
+    // The hand atlas is the authority: 2108x1988 hand px -> 0.625 level-0 units per hand px.
+    expect(HAND_TO_LEVEL0).toBe(0.625);
+    // ffxi-gcn and vnh use their level-2 captures; city-royal uses the legacy icon crop.
+    expect(catalogue.get('ffxi-gcn')?.iconScaleAtLevel0).toBeCloseTo(1 / 2.4, 10);
+    expect(catalogue.get('vnh')?.iconScaleAtLevel0).toBeCloseTo(1 / 2.4, 10);
     expect(catalogue.get('city-royal')?.iconScaleAtLevel0).toBe(0.45);
-    expect(catalogue.get('city-port')?.iconScaleAtLevel0).toBe(0.45);
-
-    // Data gap, not an oversight: ffxi-gcn's icon capture is committed, but its label is culled at
-    // max zoom-out and no committed name template exists, so the bridge cannot pair it. A title is
-    // required for a tap; the atlas-native build returns the site once its name is captured.
-    expect(catalogue.has('ffxi-gcn')).toBe(false);
+    // The old committed city-port is not in the hand-authority first slice.
+    expect(catalogue.has('city-port')).toBe(false);
   });
 });
 

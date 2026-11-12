@@ -128,6 +128,12 @@ export interface SiteTemplate {
   nameScaleMode: 'fixed' | 'scales';
   /** The scale at which `name` matches the game's level-0 rendering, under `nameScaleMode`. */
   nameScaleAtLevel0: number;
+  /**
+   * How the label-to-icon vector moves with zoom: `'fixed'` = screen-fixed rise (default, the legacy
+   * model), `'scales'` = both anchors are map-pinned, so the vector is `factor(L) * atlas delta`.
+   * The hand-atlas entries use `'scales'`; `nameScaleMode` keeps describing the name art's own size.
+   */
+  pairOffsetMode?: 'fixed' | 'scales';
   /** town or dungeon-select; the next travel step selects the floor row. */
   entry: 'town' | 'dungeon-select';
   /**

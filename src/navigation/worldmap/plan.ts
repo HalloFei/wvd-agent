@@ -18,15 +18,14 @@ import {
   MAP_STRIP, SCREEN_CENTRE, STRIP_CENTRE, clampQAtLevel, factorOf, parchmentRect, qFromOrigin,
   type MapContent, type ZoomLevel,
 } from './geometry.ts';
+import { HAND_CONTENT } from './hand-sites.ts';
 
 /**
- * The committed atlas's measured content bounds (A6, 1360x1496; the same pair as
- * `WORLD_MAP_SIZE` in `src/perception/worldmap-atlas.ts`, where the site table is generated).
- *
- * It is declared here rather than imported because the atlas module carries the label-template data
- * blob; a future atlas swap changes this one value or sets `SessionState.content`.
+ * The hand-made atlas's content bounds in planner units (operator ruling 2026-11-12: the hand atlas
+ * is the authority, not the committed 1360x1496 stitch). The hand frame is normalised by the
+ * localiser calibration in hand-sites.ts; a future atlas swap changes that module, not this value.
  */
-export const MAP_CONTENT: MapContent = { width: 1_360, height: 1_496 };
+export const MAP_CONTENT: MapContent = HAND_CONTENT;
 
 /** §9.2: the grid step is 0.75 of the view's axis, so neighbouring cells overlap. */
 const GRID_OVERLAP = 0.75;

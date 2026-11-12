@@ -12,7 +12,7 @@ import type {
   PairMatch, Pose, SessionState, SiteTemplate, WorldMapView,
 } from '../src/navigation/worldmap/contract.ts';
 import { createSessionState, next, type Step } from '../src/navigation/worldmap/machine.ts';
-import { MAP_CONTENT, boundaryAxes, coverageGrid, qWindow } from '../src/navigation/worldmap/plan.ts';
+import { MAP_CONTENT, boundaryAxes, cellKey, coverageGrid, qWindow } from '../src/navigation/worldmap/plan.ts';
 import {
   ZOOM_KEYS, factorOf, originFromQ, parchmentRect, projectionAtLevel, tapAreaRect,
   type ZoomLevel,
@@ -253,7 +253,7 @@ describe('nav-plan: SEEK and the coverage walk', () => {
   });
 
   it('reports not-found once every coverage cell is visited', () => {
-    const visited = coverageGrid(MAP_CONTENT).map((cell) => cell.x + ',' + cell.y);
+    const visited = coverageGrid(MAP_CONTENT).map(cellKey);
     const step = next(seekState({ level: 0, coverage: { visited, signature: null } }), viewOf(2_000, { level: 0 }));
     const outcome = failureOf(step);
     expect(outcome.reason).toBe('not-found');
@@ -263,33 +263,34 @@ describe('nav-plan: SEEK and the coverage walk', () => {
 
   it('does not treat a corner swallow moving away from the clamps as boundary progress', () => {
     // q sits on two clamps, but the planned drag moves east and north, away from both: the map
-    // not moving is a swallowed gesture, never evidence that (400, 0) was covered.
+    // not moving is a swallowed gesture, never evidence that the attempted corner was covered.
+    const corner = { x: 0, y: 162.5 };
     const step = next(
       seekState({
         phase: 'pan',
         level: 0,
-        q: { x: 0, y: 416 },
+        q: corner,
         lastEvidence: 'coverage',
-        coverage: { visited: ['0,416'], signature: 'sig:before' },
+        coverage: { visited: [cellKey(corner)], signature: 'sig:before' },
       }),
-      viewOf(1_500, { level: 0, pose: poseAt({ x: 0, y: 416 }, 0) }),
+      viewOf(1_500, { level: 0, pose: poseAt(corner, 0) }),
     );
     const outcome = failureOf(step);
     expect(outcome.reason).toBe('input-ignored');
     expect(outcome.detail).toContain('no measured boundary');
     expect(step.state.phase).toBe('failed');
-    expect(step.state.coverage.visited).toEqual(['0,416']);
+    expect(step.state.coverage.visited).toEqual([cellKey(corner)]);
   });
 
   it('marks only the clamp the attempted q delta pushes into', () => {
     const window = qWindow(MAP_CONTENT);
-    expect(window).toEqual({ min: { x: 0, y: 0 }, max: { x: 400, y: 416 } });
+    expect(window).toEqual({ min: { x: 0, y: 0 }, max: { x: 357.5, y: 162.5 } });
     // At the north-west corner, a drag further west/north is blocked by both clamps.
     expect(boundaryAxes({ x: 0, y: 0 }, window, { x: -400, y: -416 })).toEqual(['x-min', 'y-min']);
     // The same q with a drag away from the corner: the clamps explain nothing.
     expect(boundaryAxes({ x: 0, y: 0 }, window, { x: 400, y: 416 })).toEqual([]);
-    expect(boundaryAxes({ x: 0, y: 416 }, window, { x: 400, y: -416 })).toEqual([]);
-    expect(boundaryAxes({ x: 400, y: 416 }, window, { x: 10, y: 10 })).toEqual(['x-max', 'y-max']);
+    expect(boundaryAxes({ x: 0, y: 162.5 }, window, { x: 400, y: -416 })).toEqual([]);
+    expect(boundaryAxes({ x: 357.5, y: 162.5 }, window, { x: 10, y: 10 })).toEqual(['x-max', 'y-max']);
   });
 
   it('fails input-ignored when a drag moves nothing with no boundary evidence', () => {

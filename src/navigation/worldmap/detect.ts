@@ -66,7 +66,8 @@ export interface DetectOptions {
 export function pairOffset(target: SiteTemplate, level: ZoomLevel): Point {
   const dx = target.iconAtlas.x - target.nameAtlas.x;
   const dy = target.iconAtlas.y - target.nameAtlas.y;
-  if (target.nameScaleMode === 'fixed') return { x: dx, y: dy };
+  const mode = target.pairOffsetMode ?? target.nameScaleMode;
+  if (mode === 'fixed') return { x: dx, y: dy };
   const factor = factorOf(level);
   return { x: dx * factor, y: dy * factor };
 }
