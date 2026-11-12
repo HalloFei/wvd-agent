@@ -23,3 +23,21 @@ factor, or an atlas-anchored capture from the operator.
 
 mage-trial (法师的试炼) is not in WORLD_MAP_SITES; it is kept as an unnamed label
 sample until its atlas id is known.
+
+## FFXI zoom2 circle measurement (new shot, 2026-11-12)
+
+Source: ffxi-zoom2-circle.png (251x246), with the full atlas context
+atlas-around-a.png (crop of world-map.jpg around (980,482), 2x for viewing).
+
+- Label band 北穿幽冥城: x 56-213, y 190-223; centre (134.5, 206.5).
+- White circle (fit to the outer ring, cursor excluded): centre (134.5, 110.1),
+  radius 98.2 px.
+- Site circle relative to the label centre: (0, -96.4) px; radius 98.2 px.
+- At the zoom2 factor 2.4: (0, -40.2) atlas px; radius 40.9 atlas px.
+- Tap rule: tap anywhere inside the white circle; the centre is always safe.
+  The diamond is a marker, not the hit target. Tap offset from the circle
+  centre is 0; the pair region and the tap region are the same site circle.
+
+The white circle is assumed to be the site hit region and to scale with the
+map (the label art is fixed). L1/L0 values are predicted by the factor and
+still need one confirming shot each.
