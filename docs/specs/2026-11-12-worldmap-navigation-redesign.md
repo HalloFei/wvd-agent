@@ -1078,7 +1078,7 @@ it does not press anything it did not match.
 | SEEK | 45 s, <= 12 drags | drag op <= 400 px, 250-400 ms + settle 300 ms; observe after each |
 | SET_LEVEL | 6 s, <= 3 presses | key op 60 ms + settle 500 ms; level re-read after each |
 | CENTRE | 6 s, <= 2 drags | as SEEK |
-| CONFIRM + TAP | 20 s, <= 2 taps | tap op 60 ms + settle 300 ms; leave poll up to 6 s |
+| CONFIRM + TAP | 40 s, <= 2 taps | tap op 60 ms + settle 300 ms; leave poll up to 6 s; the ceiling covers the game's load after the tap (a Dungeon Select entry measured 20 s live) |
 | LEFT | 8 s | screen classification poll |
 | **Whole travel** | **90 s hard** | every op <= 800 ms of game time; poll time is phase budget |
 

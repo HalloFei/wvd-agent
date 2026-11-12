@@ -55,8 +55,11 @@ const PHASE_CEILINGS: Partial<Record<NavState, number>> = {
   'set-level': 6_000,
   pan: 45_000,
   confirm: 20_000,
-  tap: 20_000,
-  'tap-retry': 20_000,
+  // The tap is followed by a game load, not a settle: a Dungeon Select entry measured 20 s from the
+  // tap to the named page on 2026-11-13. The phase ceiling sits above that load; the 90 s global
+  // budget is still the bound on the whole travel.
+  tap: 40_000,
+  'tap-retry': 40_000,
   left: 8_000,
 };
 
