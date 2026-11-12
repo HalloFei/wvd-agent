@@ -21,6 +21,7 @@ import {
   OPENER_SLOTS,
   openerCardCentre,
   openerSlot,
+  openerSlotIndex,
   parseOpener,
   parseOpenerDetailed,
 } from '../src/perception/opener.ts';
@@ -350,6 +351,34 @@ describe('the fixed card slots', () => {
     expect(openerSlot(-1)).toBeNull();
     expect(openerSlot(6)).toBeNull();
     expect(openerSlot(1.5)).toBeNull();
+  });
+});
+
+describe('openerSlotIndex', () => {
+  it('maps every configured id to its row-major slot and the card centre it clicks', () => {
+    // The config names a card (worlds.wvd.openerSlot); the grid owns the index and the click point.
+    // The table is written out rather than derived from OPENER_SLOTS: the config ids are the
+    // contract, so a reordering of the grid must fail here, not silently follow the new order.
+    const expected: ReadonlyArray<readonly [string, number, Point]> = [
+      ['top-left', 0, { x: 786, y: 784 }],
+      ['top-middle', 1, { x: 963, y: 784 }],
+      ['top-right', 2, { x: 1139, y: 784 }],
+      ['bottom-left', 3, { x: 786, y: 908 }],
+      ['bottom-middle', 4, { x: 963, y: 908 }],
+      ['bottom-right', 5, { x: 1139, y: 908 }],
+    ];
+    for (const [id, index, centre] of expected) {
+      expect(openerSlotIndex(id)).toBe(index);
+      expect(openerCardCentre(index)).toEqual(centre);
+    }
+  });
+
+  it('returns null for an id no card sits at — it never falls back to a slot', () => {
+    // There is no automatic opener choice: an unknown id must refuse, because tapping a different
+    // card than the operator configured would spend the chest.
+    for (const id of ['middle', 'top_left', 'top-left ', 'TOP-LEFT', 'bottom', '', '0', '-1', 'top']) {
+      expect(openerSlotIndex(id)).toBeNull();
+    }
   });
 });
 

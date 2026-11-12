@@ -25,6 +25,7 @@
  * | WVD_REPORT_DIR | .tmp/runs/<stamp> | report and frames of one run |
  * | WVD_PAUSE_ON_STALL | off | stop at the first unnamed frame instead of waiting for the stop |
  * | WVD_STOP_ON_OPENER_MISS | off | stop at a battle whose opener was given up |
+ * | WVD_OPENER_SLOT | bottom-middle | the 由谁打开? card slot (top-left … bottom-right); an invalid id warns and keeps the default |
  *
  * The stop conditions an unattended run has to leave a record of: a **death** - the main character's
  * scene or a party member's revive QTE, which the World stops on with stopOnDeath; a **stall** - the
@@ -35,6 +36,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createWvdWorld } from '../src/main.ts';
 import { WVD_DEFAULTS } from '../src/config.ts';
+import { resolveOpenerSlot } from './world-run-config.ts';
 
 const TASK = process.env.WVD_TASK ?? 'tasks/ffxi-4f.json';
 const CYCLES = Math.max(1, Number(process.env.WVD_CYCLES ?? 1));
@@ -85,6 +87,12 @@ if (ocrWired) {
   process.env.WVD_OCR_TIMEOUT_MS ??= '3000';
 }
 
+/**
+ * The opener slot: the harness's one override of `worlds.wvd.openerSlot`. Only a valid card id is
+ * passed on — a refused value warns at start and keeps the default (see `world-run-config.ts`).
+ */
+const OPENER_SLOT = resolveOpenerSlot(process.env.WVD_OPENER_SLOT);
+
 const cfg = {
   ...WVD_DEFAULTS,
   enabled: true,
@@ -95,6 +103,7 @@ const cfg = {
   // A death is a stop, not a question: this harness runs unattended, and a question nobody answers
   // only holds the loop until it times out.
   stopOnDeath: true,
+  openerSlot: OPENER_SLOT.slot,
   escalateTimeoutMs: ESCALATE_TIMEOUT_MS,
   escalateSettleMs: SETTLE_MS,
   escalateMaxPerHour: ESCALATE_MAX,
@@ -112,6 +121,11 @@ console.log(process.env.WVD_ESCALATION_ENDPOINT
   ? 'escalation: model endpoint ' + process.env.WVD_ESCALATION_ENDPOINT
   : 'escalation: console only (no model endpoint) — an unnamed frame takes the fallback after '
     + Math.round(ESCALATE_TIMEOUT_MS / 1000) + ' s');
+// The opener choice's whole input: the card slot the 由谁打开? panel is tapped at. Said at start so the
+// live run's log names the slot it opened with; a refused override is a warning, not a silent default.
+if (OPENER_SLOT.warning !== null) console.warn(OPENER_SLOT.warning);
+console.log('opener slot: ' + OPENER_SLOT.slot
+  + (OPENER_SLOT.warning === null ? '' : ' (WVD_OPENER_SLOT refused, default kept)'));
 /** Local time of day: the morning reader's clock, not UTC. */
 const stamp = (): string => new Date().toLocaleTimeString('en-GB', { hour12: false, timeZone: 'Asia/Shanghai' });
 /**

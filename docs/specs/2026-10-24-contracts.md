@@ -602,6 +602,7 @@ object (§0 rule 3).
 | Key | Type | Default | Owner | Meaning |
 |---|---|---|---|---|
 | `openerPanelTimeoutMs` | integer | `10000` | chest | wait for the 由谁打开? panel after the 打开 click; measured 4.6–8 s |
+| `openerSlot` | string enum | `bottom-middle` | chest | the fixed 由谁打开? card slot the opener taps: `top-left`, `top-middle`, `top-right`, `bottom-left`, `bottom-middle`, `bottom-right`. The configured slot is the whole opener policy — no automatic card choice, heart reading or main-character fallback; to use the main character, name its slot |
 | `willpowerFloor` | integer | `60` | chest | never choose an opener below this |
 | `maxRerolls` | integer | `3` | chest | QTE rerolls per chest, floor chests only |
 | `rerollLeadRatio` | number 0–1 | `0.5` | chest | reroll when lead exceeds this fraction of the zone |

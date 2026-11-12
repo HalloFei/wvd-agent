@@ -41,6 +41,13 @@ export interface WvdConfigSection extends WorldSection {
   mapOpenTimeoutMs: number;
   /** How long the 由谁打开? panel may take to answer the 打开 click, milliseconds. */
   openerPanelTimeoutMs: number;
+  /**
+   * The fixed 由谁打开? card slot the opener uses: `top-left` … `bottom-right`.
+   *
+   * The configured slot is the whole opener policy (plan 2026-11-13): there is no automatic card
+   * choice and no main-character fallback — to use the main character, name its slot.
+   */
+  openerSlot: string;
   automoveArrivalTimeoutMs: number;
   automoveStillSeconds: number;
   hazardEscapeSteps: number;
@@ -102,6 +109,7 @@ export const WVD_DEFAULTS: WvdConfigSection = {
   escalationImageWidth: 1280,
   mapOpenTimeoutMs: 3000,
   openerPanelTimeoutMs: 10000,
+  openerSlot: 'bottom-middle',
   automoveArrivalTimeoutMs: 120000,
   automoveStillSeconds: 5,
   hazardEscapeSteps: 3,
@@ -209,6 +217,15 @@ export const WVD_CONFIG_GROUP: ConfigGroup = {
       },
       'worlds.wvd.openerPanelTimeoutMs': {
         type: 'integer', title: '开箱面板超时', description: '点击「打开」后等待「由谁打开?」面板，毫秒；实测 5–8 秒。',
+      },
+      'worlds.wvd.openerSlot': {
+        // The choice is one configured slot (plan 2026-11-13): the six ids are the fixed grid's
+        // positions, row-major. There is no automatic card choice and no main-character fallback.
+        type: 'string', title: '开箱卡位',
+        description: '由谁打开? 面板上固定点击的卡位：top-left 左上、top-middle 中上、top-right 右上、'
+          + 'bottom-left 左下、bottom-middle 中下、bottom-right 右下。不会自动选人或回退到主角，'
+          + '要使用主角就把它所在的卡位写在这里。',
+        enum: ['top-left', 'top-middle', 'top-right', 'bottom-left', 'bottom-middle', 'bottom-right'],
       },
       'worlds.wvd.automoveArrivalTimeoutMs': {
         type: 'integer', title: '自动移动超时', description: '一直没到达就放弃，毫秒。',

@@ -163,6 +163,19 @@ export function openerCardCentre(index: number): Point | null {
   return openerSlot(index)?.centre ?? null;
 }
 
+/**
+ * The row-major index of the card named `slot`, or null for an id no card sits at.
+ *
+ * The opener's choice is **one configured slot** (`worlds.wvd.openerSlot`, plan 2026-11-13): the
+ * config names the card and this maps the name onto the fixed grid. There is deliberately no
+ * fallback index — an unknown id must refuse, because tapping a different card than the operator
+ * named would spend the chest. The configured slot is the whole opener policy: no card-value
+ * eligibility, no heart reading, and no automatic main-character fallback.
+ */
+export function openerSlotIndex(slot: string): number | null {
+  return OPENER_SLOTS.find((candidate) => candidate.id === slot)?.index ?? null;
+}
+
 const CARD_BORDER_INSET = 2;
 const CARD_BORDER_LUMA = 65;
 const CARD_BORDER_MIN_COLUMNS = 120;

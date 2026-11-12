@@ -9,6 +9,7 @@ import { WVD_CONFIG_GROUP, WVD_DEFAULTS } from '../src/config.ts';
 import type { Actuator, Frame, FrameSource, ScreenId } from '../src/contracts.ts';
 import { WVD_DEFINITION } from '../src/definition.ts';
 import { MAX_CAPTURE_WIDTH, MIN_CAPTURE_WIDTH } from '../src/engine/protocol.ts';
+import { OPENER_SLOTS } from '../src/perception/opener.ts';
 import WVD_DEFAULT from '../src/index.ts';
 import { WVD_TOOL_DECLS, WvdWorld } from '../src/world.ts';
 
@@ -98,7 +99,7 @@ describe('WVD World definition', () => {
     expect(host.events).toEqual([]);
   });
 
-  it('declares all forty-three contracts §8 keys with defaults the console can render', () => {
+  it('declares all forty-four contracts §8 keys with defaults the console can render', () => {
     const properties = WVD_CONFIG_GROUP.schema.properties;
     const prefix = 'worlds.wvd.';
     // The section is flat again (review F2/R12: the numerals-reader strategy is a constructor
@@ -110,8 +111,8 @@ describe('WVD World definition', () => {
           : [`${at}${key}`]
       ));
     const defaults = defaultPaths(WVD_DEFAULTS as unknown as Record<string, unknown>);
-    expect(Object.keys(properties)).toHaveLength(43);
-    expect(defaults).toHaveLength(43);
+    expect(Object.keys(properties)).toHaveLength(44);
+    expect(defaults).toHaveLength(44);
     for (const path of Object.keys(properties)) {
       expect(path.startsWith(prefix)).toBe(true);
       expect(defaults).toContain(path.slice(prefix.length));
@@ -142,10 +143,21 @@ describe('WVD World definition', () => {
     expect(properties['worlds.wvd.escalateSettleMs']).toMatchObject({ type: 'integer', minimum: 0 });
     expect(properties['worlds.wvd.escalationImageWidth'])
       .toMatchObject({ type: 'integer', minimum: MIN_CAPTURE_WIDTH, maximum: MAX_CAPTURE_WIDTH });
+    // The opener choice is one configured slot (plan 2026-11-13): the schema is the six fixed card
+    // positions in row-major order, the same ids the opener grid addresses, and the default is one
+    // of them. A value outside the enum is refused where it is written, not clicked blind.
+    const openerSlot = properties['worlds.wvd.openerSlot']!;
+    expect(openerSlot).toMatchObject({
+      type: 'string',
+      enum: ['top-left', 'top-middle', 'top-right', 'bottom-left', 'bottom-middle', 'bottom-right'],
+    });
+    expect(openerSlot.enum).toEqual(OPENER_SLOTS.map((slot) => slot.id));
+    expect(openerSlot.enum).toContain(WVD_DEFAULTS.openerSlot);
+    expect(WVD_DEFAULTS.openerSlot).toBe('bottom-middle');
     expect(WVD_DEFAULTS).toMatchObject({
       enabled: false, dryRun: false, tickMs: 100, sessionMaxMinutes: 120, stallStopSeconds: 120,
       gameWindowTitle: 'WizardryVariantsDaphne', jpegQuality: 75, engineTimeoutMs: 5000, pressHoldMs: 60, escalationImageWidth: 1280,
-      mapOpenTimeoutMs: 3000, openerPanelTimeoutMs: 10000,
+      mapOpenTimeoutMs: 3000, openerPanelTimeoutMs: 10000, openerSlot: 'bottom-middle',
       willpowerFloor: 60, maxRerolls: 5, rerollLeadRatio: 0.5,
       qteLatencyMs: 64, qtePriorCarryTauS: 0.05,
       qteAttemptsFallback: 2, qteSubLoopMs: 4000,
