@@ -12,24 +12,26 @@ Plan: docs/plans/2026-11-12-worldmap-navigation-redesign.md.
 - Task 4+5 (session/executor + opt-in dispatcher): complete, reviewed; capture retry added (8c1b1ec).
 - Final critical fix wave: 4a5648e (measure level + landmarks; C1/C2), b297832 (WVD_NAV escape; C3). Scoped re-review: all three ADDRESSED, no new Critical/Important (2 new Minors).
 - 2026-11-12 post-review fixes: 3cde27b — I1 stable-map hold after open, I2 past-entry before the catalogue, I3 town target on a dungeon screen is unexpected-arrival, I5 open failures keep their typed reason. 7de8a4a — live label crops/templates from the operator's three zoom-level shots.
-- Full suite after the post-review fixes: 1161 passed / 1173 total, exit 0, 273 s; focused nav/travel 150/150 + travel-adapter 21/21; tsc --noEmit clean.
+- 2026-11-12 HAND-ATLAS AUTHORITY (operator ruling): the hand-made 2108x1988 full map is the navigation authority. The committed 1360x1496 site table is no longer read for positions. `hand-sites.ts` carries the measured hand-frame positions for the live task's three targets (city-royal, ffxi-gcn, vnh), converted by 0.625 = localiser factor 1.5 / game factor 2.4; `MAP_CONTENT` is 1317.5x1242.5; pair offsets are `scales`; the white hit circle is the pair window and tap region. city-port and the remaining sites are absent until annotated in the hand frame.
+- Full suite after the hand switch: see the latest run; focused nav/travel 93/93 before the full run; tsc clean.
 - Task 6 (delete the old navigators, flip the default, remove the World whole-travel retry) is deferred until after live validation.
 
 ## Not yet ready for the full live acceptance
 
 The final whole-branch review (9c3d219..8c1b1ec, before the C1/C2/C3 fix) said the session path was not live-ready. C1/C2/C3 are fixed, and the 2026-11-12 post-review fixes close I1/I2/I3/I5. These Important items remain:
 - I6: progress is not supplied by the bindings; the World's whole-travel retry is still on (Task 6).
-- I7: ffxi-gcn is absent from the catalogue; the spec's live matrix is ffxi-gcn-based.
 - I8: low-ink drag start, liveness probe, and gain fitting are live load-bearing but deferred.
+- Hand catalogue scope: only city-royal/ffxi-gcn/vnh are annotated; city-port and the other sites are absent. The hand positions are grid-measured (±5 hand px); refine them when the live frames arrive. The localiser pose is not yet the session's pose; the pair/landmark pose uses the hand positions and the 0.625 calibration.
 - C1 caveat: the literal pair.level == tapLevel gate was not added; the effective gate uses the same-frame measured level. Safe against the stale-hint route, but make it literal before full acceptance.
 
 ## Narrow live smoke test only (not the 25-travel acceptance)
 
 If the operator chooses to run:
-- Start in a town near vnh / city-royal / city-port; use one of those three targets only.
-- The map is now held stable after opening before the first zoom press; still wait for the visual fade before issuing the travel command.
+- The live task's three targets are city-royal, ffxi-gcn and vnh; they are the hand-authority catalogue.
+- Start in town, target one of those three. city-port and every other site are not in the hand-authority catalogue yet.
+- The map is held stable after opening before the first zoom press; still wait for the visual fade before issuing the travel command.
 - Keep WVD_NAV=legacy ready as the escape; the task runner honours it.
-- Do not travel to ffxi-gcn yet: its live label crop is saved (see below), but its catalogue nameAtlas/iconAtlas bridge is not wired.
+- The positions are measured from the hand atlas grid; treat the first run as frame validation and capture the console log/any miss.
 - Capture the console log and every tap; a nav event must carry the pair evidence for each target tap.
 - The machine needs one measurable catalogue icon at max-in; a map opened away from all three sites fails typed 'view.level is unmeasured'. This is a known Phase 0 data limitation, not a safe pass.
 
