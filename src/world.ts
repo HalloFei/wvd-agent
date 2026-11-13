@@ -973,6 +973,13 @@ export class WvdWorld implements World {
   }
   /** The leave asked for the loop and was refused: one line per leave episode. */
   #leaveRefused = false;
+  /**
+   * This cycle's leave has been claimed: the party is on its way out of the dungeon. Kept after the
+   * exit is released (its own bound, or a detour the route finished) because the leave is still
+   * owed — the world map and the Dungeon Select list are only a stage's to drive, and the route says
+   * wait on them.
+   */
+  #leaveStarted = false;
   /** Said once per debt: the exit asked for the loop and the heal's debt held it (P1, 2026-11-10). */
   #leaveHealRefused = false;
   /** A scripted stage asked for the loop and was refused: one line per stage episode. */
@@ -1367,6 +1374,7 @@ export class WvdWorld implements World {
       this.#stages.release('orient');
       this.#staging = null;
       this.#leaveRefused = false;
+      this.#leaveStarted = false;
       this.#orientRefused = false;
       this.#stageRefused = false;
       this.#leaveTravelFailures = 0;
@@ -1677,6 +1685,24 @@ export class WvdWorld implements World {
     // The cycle's rest (operator rule 2026-11-06): while the gate is armed the tick still dispatches
     // the inn and message plug-ins — the gate is what counts the cycle once the party is back in town.
     if (await this.#advanceRestGate(observation, now)) return;
+
+    // A leave that was released is still owed out of the dungeon. The world map and the Dungeon
+    // Select list have no route branch — the route says wait, because a stage travels them — so once
+    // the exit's own bound has released it, a party the game has put back on them would sit there
+    // until the stall clock. Live 2026-11-14 00:52: the exit was released on the harken page, the
+    // route's climb branch backed the party out with 归还, and the run stopped on the Dungeon Select
+    // list ("nothing changed for 180 s") with nothing left to travel it. The leave goal has no
+    // cursor, so re-claiming it on this frame is the same episode resuming, not a second one.
+    if (!waiting && this.#leaveStarted && !this.#leaving && this.#stages.owner === null
+      && (observation.screen === 'worldmap' || observation.screen === 'dungeon-select')) {
+      const reclaimed = this.#stages.claim('exit', now);
+      if (reclaimed.ok) {
+        this.#leaveRefused = false;
+        this.#host?.log.info('wvd: the exit is still owed out of the dungeon; taking the travel again');
+        await this.#pumpLeave({ session, frame, observation, now });
+        return;
+      }
+    }
 
     // The heal is an **owned episode** (policy/heal-session.ts, operator's design 2026-11-09): card,
     // sparkle, 恢复 and close are four steps, each gated by its own fact — the page, the 一键恢复
@@ -2775,6 +2801,7 @@ export class WvdWorld implements World {
     this.#stages.release('stage');
     this.#staging = null;
     this.#leaveRefused = false;
+    this.#leaveStarted = false;
     this.#stageRefused = false;
     this.#leaveTravelFailures = 0;
     this.#pacer.reset();
@@ -3567,6 +3594,7 @@ export class WvdWorld implements World {
             return;
           }
           this.#leaveRefused = false;
+          this.#leaveStarted = true;
           if (context === undefined) return;
           await this.#pumpLeave(context);
           return;

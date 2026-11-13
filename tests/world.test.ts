@@ -3952,6 +3952,34 @@ describe('the exit goal', () => {
       expect(loop.actuator.calls.at(-1)).toBe(BACK_ROW);
     }
   });
+
+  it('re-arms a released exit on the Dungeon Select list instead of sitting on it', async () => {
+    // Live 2026-11-14 00:52: the exit was released at its own bound on the harken page, the route's
+    // climb branch then backed the party out with 归还, and the run stopped on the Dungeon Select list
+    // ("nothing changed for 180 s"): the route says wait there — a stage travels that screen — and the
+    // released exit left no owner to do it. The leave is still owed, so the list must go back to it.
+    const loop = makeExitWorld({ cfg: { escalateTimeoutMs: 25 } });
+    await started(loop.world, loop.host);
+    await loop.world.tick();                        // the E check: the exit owns the loop
+    expect(loop.actuator.calls).toEqual([`key ${CHEST_SCAN} 60`]);
+
+    // Every frame is a load that never ends: the exit has nothing to send and is released at its bound.
+    loop.perceiver.observation = { screen: 'loading', atMs: 100, confidence: 0.9 };
+    const released = (): boolean => loop.host.logRecords.some((line) => line.message.includes('held the loop'));
+    for (let index = 0; index < 30 && !released(); index += 1) {
+      loop.clock.advance(5_000);
+      await loop.world.tick();
+    }
+    expect(released()).toBe(true);
+    expect(loop.world.isRunning()).toBe(true);
+
+    // The game put the party back on the world map, with no owner: the owed leave travels it.
+    loop.perceiver.observation = { screen: 'dungeon-select', atMs: 100, confidence: 0.78 };
+    loop.clock.advance(1_000);
+    await loop.world.tick();
+    expect(loop.travelCalls).toEqual(['vnh']);
+    expect(loop.host.logRecords.some((line) => line.message.includes('still owed out of the dungeon'))).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
