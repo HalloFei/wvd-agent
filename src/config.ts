@@ -20,6 +20,12 @@ export interface WvdConfigSection extends WorldSection {
   /** The room the party takes at an inn; a room the dialog does not offer falls back to 标准房. */
   innRoom: string;
   /**
+   * The simplified rest (operator, 2026-11-13): after the confirmation's 确定, tap the frame centre
+   * every 1.5 s until the initial inn page returns. No rest-scene recogniser and no game-state set:
+   * the rest scene, the after-rest message and the item card are all one blind loop. Default true.
+   */
+  simplifiedRest: boolean;
+  /**
    * The cycle heal's frequency: heal after every Nth completed battle. `0` never heals on battle,
    * `1` is every battle, `N` is every Nth (the operator's matrix, 2026-11-09).
    */
@@ -94,6 +100,7 @@ export const WVD_DEFAULTS: WvdConfigSection = {
   cycles: 1,
   stopOnDeath: false,
   innRoom: '标准房',
+  simplifiedRest: true,
   // The operator's matrix (2026-11-09): every battle and every chest, no entry/rest heal — today's
   // behaviour as a config value, so a run can be turned down to `0,0` or up to every Nth without code.
   healAfterBattles: 1,
@@ -169,6 +176,10 @@ export const WVD_CONFIG_GROUP: ConfigGroup = {
         type: 'string', title: '旅店房间',
         description: '在旅店休息时选择的房间；旅店没有这个房间时用默认的标准房。',
       },
+      'worlds.wvd.simplifiedRest': {
+        type: 'boolean', title: '简化旅店休息',
+        description: '确定投宿后不再识别休息画面：每 1.5 秒点击画面中心，直到回到旅店页面；默认开启。',
+      },
       'worlds.wvd.healAfterBattles': {
         type: 'integer', title: '战后恢复频率',
         description: '每完成几场战斗恢复一次：0 表示不恢复，1 表示每场，N 表示每 N 场。',
@@ -176,8 +187,8 @@ export const WVD_CONFIG_GROUP: ConfigGroup = {
       },
       'worlds.wvd.healAfterChests': {
         type: 'integer', title: '开箱后恢复频率',
-        description: '每完成几个宝箱恢复一次：0 表示不恢复，1 表示每个，N 表示每 N 个。',
-        minimum: 0, maximum: 50,
+        description: '每完成几个宝箱恢复一次：0 表示不恢复，1 表示每个，N 表示每 N 个；99 近似“从不”。',
+        minimum: 0, maximum: 100,
       },
       'worlds.wvd.healOnEntry': {
         type: 'boolean', title: '进入副本时恢复',

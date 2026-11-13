@@ -99,7 +99,7 @@ describe('WVD World definition', () => {
     expect(host.events).toEqual([]);
   });
 
-  it('declares all forty-four contracts §8 keys with defaults the console can render', () => {
+  it('declares all forty-five contracts §8 keys with defaults the console can render', () => {
     const properties = WVD_CONFIG_GROUP.schema.properties;
     const prefix = 'worlds.wvd.';
     // The section is flat again (review F2/R12: the numerals-reader strategy is a constructor
@@ -111,8 +111,8 @@ describe('WVD World definition', () => {
           : [`${at}${key}`]
       ));
     const defaults = defaultPaths(WVD_DEFAULTS as unknown as Record<string, unknown>);
-    expect(Object.keys(properties)).toHaveLength(44);
-    expect(defaults).toHaveLength(44);
+    expect(Object.keys(properties)).toHaveLength(45);
+    expect(defaults).toHaveLength(45);
     for (const path of Object.keys(properties)) {
       expect(path.startsWith(prefix)).toBe(true);
       expect(defaults).toContain(path.slice(prefix.length));
@@ -158,6 +158,7 @@ describe('WVD World definition', () => {
       enabled: false, dryRun: false, tickMs: 100, sessionMaxMinutes: 120, stallStopSeconds: 120,
       gameWindowTitle: 'WizardryVariantsDaphne', jpegQuality: 75, engineTimeoutMs: 5000, pressHoldMs: 60, escalationImageWidth: 1280,
       mapOpenTimeoutMs: 3000, openerPanelTimeoutMs: 10000, openerSlot: 'bottom-middle',
+      simplifiedRest: true,
       willpowerFloor: 60, maxRerolls: 5, rerollLeadRatio: 0.5,
       qteLatencyMs: 64, qtePriorCarryTauS: 0.05,
       qteAttemptsFallback: 2, qteSubLoopMs: 4000,

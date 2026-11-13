@@ -4195,9 +4195,7 @@ describe("the cycle's rest", () => {
     return { task, definition };
   }
 
-  it('taps the town\'s inn control and waits for the visit before counting the cycle', async () => {
-    // The exit script only brings the party back to the town; the cycle ends asleep at the inn
-    // (operator rule 2026-11-06: the rest module reads the inn, the town is one measured tap away).
+  it('taps the inn, then blind-taps the centre until the inn page returns', async () => {
     const { task, definition } = restTask(90_000);
     const { world, host, actuator, perceiver, clock } = makeWorld({
       observation: farmMap,
@@ -4212,34 +4210,38 @@ describe("the cycle's rest", () => {
     expect(world.isRunning()).toBe(true);
     expect(host.logRecords.some((line) => line.message.includes('the cycle ends with a rest at the inn'))).toBe(true);
 
-    // The inn dialog: the plug-in's, and the visit the gate waits for. The cycle must not count here.
     perceiver.observation = {
-      screen: 'inn',
-      atMs: 200,
-      confidence: 0.9,
+      screen: 'inn', atMs: 200, confidence: 0.9,
       rows: [{ at: { x: 1114, y: 606 }, label: '标准房' }],
     };
-    // The plug-in is paced: two frames on the same screen, then one tap per pace.
     clock.advance(100);
     await world.tick();
-    expect(actuator.calls.at(-1)).toBe(`tap ${INN_AT.x},${INN_AT.y}`);
     clock.advance(100);
     await world.tick();
-    expect(world.isRunning()).toBe(true);
     expect(actuator.calls.at(-1)).toBe('tap 1114,606');
 
-    // Back on the town's own screen: the rest is over, and this is where the cycle ends.
-    perceiver.observation = village;
+    // The rest is not classified. The first centre tap is due 1.5 s after the confirmation.
+    perceiver.observation = { screen: 'inn-rest', atMs: 300, confidence: 0.75, at: { x: 794, y: 672 } };
+    clock.advance(100);
+    await world.tick();
+    clock.advance(1_500);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 960,540');
+    expect(host.logRecords.some((line) => line.message.includes('the simplified rest: tapped the frame centre'))).toBe(true);
+    expect(world.isRunning()).toBe(true);
+
+    // The initial inn page is the only stop marker.
+    perceiver.observation = {
+      screen: 'inn', atMs: 400, confidence: 0.9,
+      rows: [{ at: { x: 1114, y: 488 }, label: '住宿' }],
+    };
     clock.advance(100);
     await world.tick();
     expect(world.isRunning()).toBe(false);
-    expect(host.logRecords.some((line) => line.message.includes('the rest is over; the cycle ends here'))).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('the simplified rest is over; the cycle ends here'))).toBe(true);
   });
 
-  it('counts the rest scene as the visit and advances it with its own mark', async () => {
-    // Live 2026-11-07 00:44: the rest scene came up ~10 s after the inn tap and the gate never saw it —
-    // the loop named it chest-opening 0.60, waited its full 90 s, called the cycle unrested, and the
-    // scene then blocked the next cycle's orientation for 45 s.
+  it('blind-taps the centre after the confirmation and stops at the inn page', async () => {
     const { task, definition } = restTask(90_000);
     const { world, host, actuator, perceiver, clock } = makeWorld({
       observation: farmMap,
@@ -4248,32 +4250,30 @@ describe("the cycle's rest", () => {
       cfg: { cycles: 1 },
     });
     await started(world, host);
-
     await world.tick();
     expect(actuator.calls.at(-1)).toBe(`tap ${INN_AT.x},${INN_AT.y}`);
 
-    // The rest scene is the visit itself: one tap on its own continue mark advances it. The scene's
-    // first frame is a transition to the pacer; the second may tap.
-    perceiver.observation = { screen: 'inn-rest', atMs: 200, confidence: 0.75, at: { x: 794, y: 672 } };
-    clock.advance(800);
+    perceiver.observation = { screen: 'inn', atMs: 200, confidence: 0.9, rows: [{ at: { x: 1114, y: 606 }, label: '标准房' }] };
+    clock.advance(100);
     await world.tick();
     clock.advance(100);
     await world.tick();
-    expect(actuator.calls.at(-1)).toBe('tap 794,672');
-    expect(host.logRecords.some((line) => line.message.includes('the inn rest scene: advancing it'))).toBe(true);
-    expect(world.isRunning()).toBe(true);
+    expect(actuator.calls.at(-1)).toBe('tap 1114,606');
 
-    // The town again: the rest is over and the cycle ends there, not 90 s later.
-    perceiver.observation = village;
-    clock.advance(800);
+    perceiver.observation = { screen: 'inn-rest', atMs: 300, confidence: 0.75, at: { x: 794, y: 672 } };
+    clock.advance(100);
+    await world.tick();
+    clock.advance(1_500);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 960,540');
+
+    perceiver.observation = { screen: 'inn', atMs: 400, confidence: 0.9, rows: [{ at: { x: 1114, y: 488 }, label: '住宿' }] };
+    clock.advance(100);
     await world.tick();
     expect(world.isRunning()).toBe(false);
-    expect(host.logRecords.some((line) => line.message.includes('the rest is over; the cycle ends here'))).toBe(true);
-    expect(host.logRecords.some((line) => line.message.includes('did not take the party'))).toBe(false);
   });
 
-  it('ends the cycle unrested, with a warning, when the inn never takes the party', async () => {
-    // One missed tap must not wedge an unattended run: the gate gives up after the task's own bound.
+  it('ends the cycle unrested when the simplified rest never returns to the inn', async () => {
     const { task, definition } = restTask(5_000);
     const { world, host, actuator, perceiver, clock } = makeWorld({
       observation: farmMap,
@@ -4282,21 +4282,24 @@ describe("the cycle's rest", () => {
       cfg: { cycles: 1 },
     });
     await started(world, host);
-
     await world.tick();
     expect(actuator.calls.at(-1)).toBe(`tap ${INN_AT.x},${INN_AT.y}`);
 
-    // The tap missed: the town stays town, and nothing else is sent while the gate holds the tick.
-    perceiver.observation = village;
-    clock.advance(1_000);
+    perceiver.observation = { screen: 'inn', atMs: 200, confidence: 0.9, rows: [{ at: { x: 1114, y: 606 }, label: '标准房' }] };
+    clock.advance(100);
     await world.tick();
-    expect(world.isRunning()).toBe(true);
-    expect(actuator.calls).toEqual([`tap ${INN_AT.x},${INN_AT.y}`]);
+    clock.advance(100);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 1114,606');
 
+    perceiver.observation = { screen: 'inn-rest', atMs: 300, confidence: 0.75, at: { x: 794, y: 672 } };
+    clock.advance(100);
+    await world.tick();
     clock.advance(5_000);
     await world.tick();
     expect(world.isRunning()).toBe(false);
     expect(host.logRecords.some((line) => line.message.includes('the cycle ends unrested'))).toBe(true);
+    expect(actuator.calls.includes('tap 960,540')).toBe(true);
   });
 });
 

@@ -809,7 +809,15 @@ export class WvdWorld implements World {
    * counts once the party is back on the town's own screen — or when the visit has been given up on
    * (`TaskRest.timeoutMs`), so one missed tap cannot wedge an unattended run.
    */
-  #restGate: { readonly sinceMs: number; readonly timeoutMs: number; seenInn: boolean } | null = null;
+  #restGate: {
+    readonly sinceMs: number;
+    readonly timeoutMs: number;
+    seenInn: boolean;
+    /** `inn`: the service page/confirmation is still the route's; `rest`: the blind centre-tap loop. */
+    phase: 'inn' | 'rest';
+    /** When the last simplified-rest centre tap was sent (view clock). */
+    restTapAtMs: number;
+  } | null = null;
   /** Consecutive frames of the revive QTE: the modal has to stay up, not flicker. */
   #reviveFrames = 0;
   /** The revive QTE has been sent to Coo for this death (one question, not one per tick). */
@@ -2814,6 +2822,7 @@ export class WvdWorld implements World {
     if (gate === null) return false;
     // A rest under way is a known pause, not a stall: the visit itself is progress.
     this.#lastProgressAtMs = now;
+    if (this.#cfg.simplifiedRest) return this.#advanceSimplifiedRestGate(observation, now);
     // The inn's own screens are the plug-in's, and they are the visit: the gate only watches for it.
     if (observation.screen === 'inn' || observation.screen === 'inn-rest' || observation.screen === 'message') {
       gate.seenInn = true;
@@ -2835,6 +2844,54 @@ export class WvdWorld implements World {
     }
     // Between the tap and the visit the gate owns the tick: the route must not aim at the town.
     return true;
+  }
+
+  /**
+   * The simplified rest (operator, 2026-11-13): once the confirmation's 确定 has been taken, nothing
+   * on the rest path is worth recognising. The rest scene, its message and the item card all take a
+   * tap at the frame centre; the loop ends when the initial inn page comes back. `true` owns the tick.
+   */
+  async #advanceSimplifiedRestGate(observation: Observation, now: number): Promise<boolean> {
+    const gate = this.#restGate;
+    if (gate === null) return false;
+    if (gate.phase === 'inn') {
+      // The inn route owns the service page and the confirmation. The first non-inn frame after them
+      // is the rest itself.
+      if (observation.screen === 'inn') {
+        gate.seenInn = true;
+        return false;
+      }
+      if (!gate.seenInn) return true;
+      gate.phase = 'rest';
+      gate.restTapAtMs = now;
+      return true;
+    }
+    if (observation.screen === 'inn') {
+      this.#restGate = null;
+      this.#host?.log.info('wvd: the simplified rest is over; the cycle ends here');
+      await this.#finishCycle(true);
+      return true;
+    }
+    if (now - gate.restTapAtMs >= 1_500) {
+      gate.restTapAtMs = now;
+      await this.#tapRestCentre();
+    }
+    if (now - gate.sinceMs >= gate.timeoutMs) {
+      this.#restGate = null;
+      this.#host?.log.warn(
+        `wvd: the simplified rest did not return to the inn within ${Math.round(gate.timeoutMs / 1000)} s; the cycle ends unrested`,
+      );
+      await this.#finishCycle(false);
+      return true;
+    }
+    return true;
+  }
+
+  /** One blind centre tap of the simplified rest. */
+  async #tapRestCentre(): Promise<void> {
+    const tapped = await this.#commands.tapPoint({ x: 960, y: 540 });
+    if (tapped.ok) this.#host?.log.info('wvd: the simplified rest: tapped the frame centre');
+    else this.#host?.log.warn(`wvd: the simplified rest centre was refused (${tapped.reason})`);
   }
 
   /**
@@ -3893,7 +3950,13 @@ export class WvdWorld implements World {
       await this.#finishCycle();
       return;
     }
-    this.#restGate = { sinceMs: this.#now(), timeoutMs: rest.timeoutMs, seenInn: false };
+    this.#restGate = {
+      sinceMs: this.#now(),
+      timeoutMs: rest.timeoutMs,
+      seenInn: false,
+      phase: 'inn',
+      restTapAtMs: 0,
+    };
     this.#host?.log.info(`wvd: the cycle ends with a rest at the inn: tapping the town inn control at ${rest.at.x},${rest.at.y}`);
     const opened = await this.#commands.tapPoint(rest.at);
     if (!opened.ok) {

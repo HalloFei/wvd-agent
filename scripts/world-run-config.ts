@@ -29,3 +29,33 @@ export function resolveOpenerSlot(raw: string | undefined): { slot: string; warn
       + '); keeping ' + WVD_DEFAULTS.openerSlot,
   };
 }
+/**
+ * The simplified rest for one run: `WVD_SIMPLIFIED_REST` when it names a boolean, otherwise the
+ * shipped default (true). A typo warns and keeps the default; the rest path must not silently change.
+ */
+export function resolveSimplifiedRest(raw: string | undefined): { enabled: boolean; warning: string | null } {
+  if (raw === undefined) return { enabled: WVD_DEFAULTS.simplifiedRest, warning: null };
+  if (raw === '1' || raw === 'true') return { enabled: true, warning: null };
+  if (raw === '0' || raw === 'false') return { enabled: false, warning: null };
+  return {
+    enabled: WVD_DEFAULTS.simplifiedRest,
+    warning: 'WVD_SIMPLIFIED_REST=' + JSON.stringify(raw) + ' is not 0|1|true|false; keeping '
+      + String(WVD_DEFAULTS.simplifiedRest),
+  };
+}
+
+/**
+ * The chest-heal frequency for one run: `WVD_HEAL_AFTER_CHESTS` in 0..100, otherwise the default.
+ * `99` is the operator's "never in practice"; the schema max is 100 so the value is legal.
+ */
+export function resolveHealAfterChests(raw: string | undefined): { count: number; warning: string | null } {
+  if (raw === undefined) return { count: WVD_DEFAULTS.healAfterChests, warning: null };
+  if (raw.trim() === '') return { count: WVD_DEFAULTS.healAfterChests, warning: 'WVD_HEAL_AFTER_CHESTS is empty; keeping ' + String(WVD_DEFAULTS.healAfterChests) };
+  const count = Number(raw);
+  if (Number.isInteger(count) && count >= 0 && count <= 100) return { count, warning: null };
+  return {
+    count: WVD_DEFAULTS.healAfterChests,
+    warning: 'WVD_HEAL_AFTER_CHESTS=' + JSON.stringify(raw) + ' is not an integer 0..100; keeping '
+      + String(WVD_DEFAULTS.healAfterChests),
+  };
+}

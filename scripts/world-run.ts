@@ -36,7 +36,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createWvdWorld } from '../src/main.ts';
 import { WVD_DEFAULTS } from '../src/config.ts';
-import { resolveOpenerSlot } from './world-run-config.ts';
+import { resolveHealAfterChests, resolveOpenerSlot, resolveSimplifiedRest } from './world-run-config.ts';
 
 const TASK = process.env.WVD_TASK ?? 'tasks/ffxi-4f.json';
 const CYCLES = Math.max(1, Number(process.env.WVD_CYCLES ?? 1));
@@ -97,6 +97,9 @@ if (ocrWired) {
  * passed on — a refused value warns at start and keeps the default (see `world-run-config.ts`).
  */
 const OPENER_SLOT = resolveOpenerSlot(process.env.WVD_OPENER_SLOT);
+/** The simplified rest (default true) and the chest-heal frequency (99 = never in practice). */
+const SIMPLIFIED_REST = resolveSimplifiedRest(process.env.WVD_SIMPLIFIED_REST);
+const HEAL_AFTER_CHESTS = resolveHealAfterChests(process.env.WVD_HEAL_AFTER_CHESTS);
 
 const cfg = {
   ...WVD_DEFAULTS,
@@ -109,6 +112,8 @@ const cfg = {
   // only holds the loop until it times out.
   stopOnDeath: true,
   openerSlot: OPENER_SLOT.slot,
+  simplifiedRest: SIMPLIFIED_REST.enabled,
+  healAfterChests: HEAL_AFTER_CHESTS.count,
   escalateTimeoutMs: ESCALATE_TIMEOUT_MS,
   escalateSettleMs: SETTLE_MS,
   escalateMaxPerHour: ESCALATE_MAX,
@@ -129,6 +134,9 @@ console.log(process.env.WVD_ESCALATION_ENDPOINT
 // The opener choice's whole input: the card slot the 由谁打开? panel is tapped at. Said at start so the
 // live run's log names the slot it opened with; a refused override is a warning, not a silent default.
 if (OPENER_SLOT.warning !== null) console.warn(OPENER_SLOT.warning);
+if (SIMPLIFIED_REST.warning !== null) console.warn(SIMPLIFIED_REST.warning);
+if (HEAL_AFTER_CHESTS.warning !== null) console.warn(HEAL_AFTER_CHESTS.warning);
+console.log('simplified rest: ' + String(SIMPLIFIED_REST.enabled) + '; heal after chests: ' + String(HEAL_AFTER_CHESTS.count));
 console.log('opener slot: ' + OPENER_SLOT.slot
   + (OPENER_SLOT.warning === null ? '' : ' (WVD_OPENER_SLOT refused, default kept)'));
 /** Local time of day: the morning reader's clock, not UTC. */
