@@ -2088,14 +2088,28 @@ export class WvdWorld implements World {
     // walked onto the stair floor after the orientation had retired on arrival, and the task's floor gate
     // stopped the session where the only sensible next order was 'go to the farm floor'.
     const orientTask = this.#task?.orient;
-    if (!this.#orienting && orientTask !== undefined && observation.screen === 'dungeonmap'
-      && !isExpectedFloor(orientTask.floor, observation.map.titleKey)) {
+    const offFloor = orientTask !== undefined && observation.screen === 'dungeonmap'
+      && !isExpectedFloor(orientTask.floor, observation.map.titleKey);
+    // A town with no owner, before this cycle's leave has started, is the **entry's**: the orientation
+    // travels from it. Without this the route's own `town -> exit` intent claims a leave that has not
+    // begun, and that leave's `arrived` would rest the party and count a cycle the run never farmed —
+    // the phantom a released entry bound can create (the start-of-run rest alone can eat 60 s of it).
+    const townEntry = orientTask !== undefined && observation.screen === 'town' && !this.#leaveStarted;
+    if (!this.#orienting && (offFloor || townEntry)) {
       // A second chance at the re-arm above: this site runs only when no earlier branch spent the
       // tick, so a map frame that reached here with no owner claims the orientation now. The claim is
       // still the arbiter's — a refused one logs once and acts not at all.
       const claimed = this.#stages.claim('orient', now);
-      if (claimed.ok) this.#host?.log.info('wvd: not on the farm floor; the orientation takes over again');
-      else this.#logOrientRefused(claimed.heldBy);
+      if (claimed.ok) {
+        this.#host?.log.info('wvd: not on the farm floor; the orientation takes over again');
+        // The claim **is** this frame's answer: the pump point above already ran, so the orientation
+        // is driven from the next tick — and the task's floor gate must not stop a session the
+        // orientation has just taken back. Live 2026-11-14 01:18:03: the entry's 180 s bound released
+        // the orientation on the very tick the route was asked, and "the map is not the task floor"
+        // stopped the run one line after the re-arm that was about to climb off that map.
+        return;
+      }
+      this.#logOrientRefused(claimed.heldBy);
     }
 
     // The orientation's own command is the pump point's (`#pumpOrient`): one owner, one pump, one

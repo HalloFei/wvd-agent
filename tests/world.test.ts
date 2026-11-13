@@ -3710,6 +3710,62 @@ describe('the orientation', () => {
     expect(calls).not.toContain('enter');
     expect(travelCalls).toEqual(['ffxi-gcn']);
   });
+
+  it('keeps the session when the orientation is re-claimed on an off-floor map', async () => {
+    // Live 2026-11-14 01:18:03: the entry's own 180 s bound expired on the tick the route was asked,
+    // the frame was the entry floor's map, and the task's floor gate stopped the run ("the map is not
+    // the task floor") one line after the orientation had re-armed to climb off it. A re-claimed
+    // orientation is that frame's answer; the gate must not outrun the climb.
+    const definition = goalDefinition();
+    const { task, calls } = goalTask(definition);
+    const { world, host, perceiver, clock } = makeWorld({
+      observation: townView,
+      task,
+      policy: createTaskPolicy(() => definition, routePolicy),
+    });
+    await started(world, host);
+    // The entry leg: the orientation travels from the town, one command per tick, so it keeps the
+    // stall clock alive while its own episode bound runs out.
+    for (let index = 0; index < 9; index += 1) {
+      await world.tick();
+      clock.advance(21_000);
+    }
+    expect(world.isRunning()).toBe(true);
+
+    // The entry floor's map, 189 s into the episode and 21 s after the last command: the bound
+    // releases the orientation at the pump point, and the re-arm below it must be the frame's last
+    // word (not the floor gate's stop).
+    perceiver.observation = mapWith(CLIMB);
+    await world.tick();
+    expect(world.isRunning()).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('not on the farm floor; the orientation takes over again'))).toBe(true);
+    // The climb is the next tick's: the pump point already ran when the re-arm happened.
+    expect(calls).not.toContain('climb');
+  });
+
+  it('re-claims the orientation in town instead of starting a leave the run never began', async () => {
+    // The entry's bound can expire while the party is still in town (the start-of-run rest alone eats
+    // 60 s of it). The route's town frame says exit; claimed there, that leave's own arrived would rest
+    // the party and count a cycle the run never farmed. The town is the entry's until a leave starts.
+    const definition = goalDefinition();
+    const { task, calls } = goalTask(definition);
+    const { world, host, clock } = makeWorld({
+      observation: townView,
+      task,
+      policy: createTaskPolicy(() => definition, routePolicy),
+    });
+    await started(world, host);
+    for (let index = 0; index < 9; index += 1) {
+      await world.tick();
+      clock.advance(21_000);
+    }
+    // A town tick 189 s into the episode: the entry's bound releases the orientation here.
+    await world.tick();
+    expect(world.isRunning()).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('not on the farm floor; the orientation takes over again'))).toBe(true);
+    expect(calls).not.toContain('exit');
+    expect(host.logRecords.some((line) => line.message.includes('cycle 1 stats'))).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
