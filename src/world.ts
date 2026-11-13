@@ -451,19 +451,18 @@ const CHEST_PROBE_WALK_MS = 20_000;
  * ships. The live failure is exactly that misreading — run 7 sat on the harken page until the stall
  * clock and the log's last word was a stop, which hid a missing caller behind a "stop condition".
  * 110 s is the shipped two-minute stop minus a ten-second margin — and it is a **hang's bound, not a
- * budget**: live run 10's exit took **146 s** from its claim to the town (the world-map panning to
- * vnh dominates it: four pans of ~7 s plus taps). The bound is checked only on a tick that reaches the
- * pump point, and the travel is one blocking call, so it fired at 146 s - as the travel returned - not
- * at the constant; harmless there by timing, not by design. The number and the mechanism (a
- * measured bound, or a silence-based one) are card `t-mw8k2hjp-3bh4ld`; until that is answered the
- * constant keeps its value.
+ * budget**. Since 2026-11-14 it is measured from the leave's **own last command**, not from its
+ * claim: live run 10's exit took **146 s** from claim to town (world-map panning dominates), and the
+ * live 3-cycle acceptance had every cycle's exit released mid-leg because the leave yields to the
+ * route's chest flow and the loot card. A working exit is not a hang; a silent one is, and silence is
+ * what this bound measures (the stall stop remains the session-level backstop). Its number is
+ * card `t-mw8k2hjp-3bh4ld`.
  *
- * **What a release can achieve.** It hands the loop back to the route, and the route (or a World
- * branch) re-claims the work only from a screen it acts on: `dungeon` (open the map), `dungeonmap`
- * and `town` (the exit starts again) and `harken-menu` (the World's own harken branch). On
- * `worldmap`, `dungeon-select` and `loading` the route only waits, so nothing re-claims the episode
- * and the stall clock still ends the session — the release is a second chance, not a guarantee, and
- * `tests/world.test.ts` pins exactly that sequence (release, then the shipped stop).
+ * **What a release can achieve.** It hands the loop back to the route. The route re-claims from
+ * `dungeon` (open the map), `dungeonmap` and `town`; `harken-menu` is the World's own branch; and
+ * since `b7e156e` the World re-claims an owed exit on `worldmap` and `dungeon-select` too (the leave
+ * has no cursor, so the same episode resumes and travels). On `loading`/an unnamed frame only the
+ * stall clock remains — the release is a second chance, not a guarantee.
  *
  * An operator who lowers `stallStopSeconds` below this deadline gets the stop instead of the
  * release — that is the documented trade, not a second number to keep in sync.
@@ -980,6 +979,12 @@ export class WvdWorld implements World {
    * wait on them.
    */
   #leaveStarted = false;
+  /**
+   * When the leave last **sent** a command (or was claimed). The exit's bound is measured from this,
+   * not from the claim: the leave yields to the route's own screens (a chest flow, the loot card, a
+   * fight), and its episode can outlive the bound while it keeps working (live 2026-11-14 02:48:53).
+   */
+  #leaveActedAtMs = 0;
   /** Said once per debt: the exit asked for the loop and the heal's debt held it (P1, 2026-11-10). */
   #leaveHealRefused = false;
   /** A scripted stage asked for the loop and was refused: one line per stage episode. */
@@ -1698,6 +1703,7 @@ export class WvdWorld implements World {
       const reclaimed = this.#stages.claim('exit', now);
       if (reclaimed.ok) {
         this.#leaveRefused = false;
+        this.#leaveActedAtMs = now;
         this.#host?.log.info('wvd: the exit is still owed out of the dungeon; taking the travel again');
         await this.#pumpLeave({ session, frame, observation, now });
         return;
@@ -3617,6 +3623,7 @@ export class WvdWorld implements World {
           }
           this.#leaveRefused = false;
           this.#leaveStarted = true;
+          this.#leaveActedAtMs = now;
           if (context === undefined) return;
           await this.#pumpLeave(context);
           return;
@@ -3791,6 +3798,13 @@ export class WvdWorld implements World {
    * Release an owner that has held the loop past its own bound, and say so once (the bound is each
    * stage's own: see the constants). This is what keeps a stuck stage a release instead of a session
    * stop — the exit's bound sits below the shipped 120 s stall clock on purpose.
+   *
+   * The **orient** and the **scripted stage** are measured from their claim: the former's bound is a
+   * backstop above the stall stop for an episode that keeps commanding, the latter's is behind its
+   * cursor. The **exit** is measured from its own last command instead, because the leave's episode
+   * deliberately spans screens the route owns — a chest flow, the loot card, a fight — and an episode
+   * clock interrupts a working exit every cycle (live 2026-11-14 02:48:53: released mid-leg after
+   * yielding to a chest flow, then 5 s of re-claim and an 80 s travel it had to do anyway).
    */
   #releaseOverdueStage(now: number): void {
     const owner = this.#stages.owner;
@@ -3798,7 +3812,10 @@ export class WvdWorld implements World {
     const deadlineMs = owner.name === 'exit'
       ? LEAVE_DEADLINE_MS
       : owner.name === 'stage' ? SCRIPT_DEADLINE_MS : ORIENT_DEADLINE_MS;
-    if (!this.#stages.overdue(now, deadlineMs)) return;
+    const overdue = owner.name === 'exit'
+      ? now - this.#leaveActedAtMs >= deadlineMs
+      : this.#stages.overdue(now, deadlineMs);
+    if (!overdue) return;
     if (!this.#stages.release(owner.name)) return;
     if (owner.name === 'stage') this.#staging = null;
     // A released owner's refusal is a new episode's to say again.
@@ -3967,6 +3984,7 @@ export class WvdWorld implements World {
           return;
         }
         this.#lastProgressAtMs = now;
+        this.#leaveActedAtMs = now;
         this.#host?.log.info(command.kind === 'open-map'
           ? 'wvd: leaving: opening the map to read this floor'
           : 'wvd: leaving: walking to this floor exit with F');
@@ -3980,6 +3998,7 @@ export class WvdWorld implements World {
         if (!this.#pacer.ready(now)) return;
         this.#pacer.act(now);
         this.#lastProgressAtMs = now;
+        this.#leaveActedAtMs = now;
         const tapped = await this.#commands.tapPoint(command.at);
         if (tapped.ok) {
           this.#host?.log.info(`wvd: leaving: tapped the matched ${command.label} row at ${command.at.x},${command.at.y}`);
@@ -3992,6 +4011,7 @@ export class WvdWorld implements World {
         if (!this.#pacer.ready(now)) return;
         this.#pacer.act(now);
         this.#lastProgressAtMs = now;
+        this.#leaveActedAtMs = now;
         this.#host?.log.warn('wvd: leaving: backing out of the harken page (this floor may not take 归还)');
         await this.#commands.escape();
         return;
@@ -4003,12 +4023,14 @@ export class WvdWorld implements World {
         }
         // The exit already owns the loop; travelling is one of its commands, not a second claim.
         this.#orientAbort ??= new AbortController();
+        this.#leaveActedAtMs = this.#now();
         this.#host?.log.info(`wvd: leaving: travelling to ${command.to}`);
         const result = await this.#commands.travel(command.to, this.#orientAbort.signal);
         if (!this.#running) return;
         if (result.ok) {
           this.#leaveTravelFailures = 0;
           this.#lastProgressAtMs = this.#now();
+          this.#leaveActedAtMs = this.#now();
           this.#settleUntilMs = this.#now() + ORIENT_SETTLE_MS;
           this.#settleFrom = this.#lastScreen;
           return;

@@ -3992,6 +3992,25 @@ describe('the exit goal', () => {
     expect(stopped[0]!.event.text).toContain(`nothing changed for ${WVD_DEFAULTS.stallStopSeconds} s`);
   });
 
+  it('does not release an exit that is still working, however long the episode', async () => {
+    // Live 2026-11-14 02:48:53: the exit was released at its bound while it was mid-leg — it had
+    // yielded to a chest flow and the loot card, so its episode clock had run out even though it kept
+    // commanding; 5 s of re-claim and an 80 s travel later the cycle rested. The bound is for a
+    // **silent** exit (it must beat the stall stop), not an episode clock over a working one.
+    const loop = makeExitWorld();
+    await started(loop.world, loop.host);
+    await exitTheMap(loop);
+    await landOnHarken(loop);
+
+    // The page stays up: the leave taps its matched row every tick, so it keeps acting for 150 s.
+    for (let index = 0; index < 15; index += 1) {
+      loop.clock.advance(10_000);
+      await loop.world.tick();
+    }
+    expect(loop.host.logRecords.filter((line) => line.message.includes('held the loop'))).toEqual([]);
+    expect(loop.world.isRunning()).toBe(true);
+  });
+
   it('pumps the owner every tick it owns: one matched tap per tick on the harken page', async () => {
     // One pump point: while an owner holds the loop it is driven once per tick, and it sends at most
     // one command. The page stays up here (a fake), so every tick is a fresh judgement of it.
