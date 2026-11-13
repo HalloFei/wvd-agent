@@ -98,7 +98,7 @@ import { openerCardCentre, openerSlot, openerSlotIndex } from './perception/open
 import { openerFor } from './actions/battle.ts';
 import { chooseOpener } from './policy/chest.ts';
 import { nextOrientStep, type OrientCommand } from './policy/orient.ts';
-import { leaveWaitsForHeal, nextLeaveStep, type LeaveCommand } from './policy/leave.ts';
+import { leaveWaitsForHeal, nextLeaveStep, type LeaveCommand, type LeaveDecision } from './policy/leave.ts';
 import { StageRegistry, type StageName } from './policy/stage-registry.ts';
 import { recoverStep } from './policy/recover.ts';
 import { chooseInnRest } from './policy/inn.ts';
@@ -317,6 +317,17 @@ const ROUTE_OWNED_SCREENS: ReadonlySet<ScreenId> = new Set<ScreenId>([
   'chest-prompt', 'chest-open', 'chest-qte', 'chest-opening', 'drop-item-claim',
   'combat', 'skill-panel', 'inn', 'inn-rest', 'message', 'harken-menu', 'revive-qte',
   'quick-heal', 'worldmap', 'dungeon-select',
+]);
+
+/**
+ * The frames a leave still owed by this cycle can act from (policy/leave.ts): the town it ends in,
+ * the two travel screens, the 3-D view (open the map), the map (F, or a walk to the stairs) and the
+ * harken page (归还). With no owner left on one of these, the route is the one that restarts the
+ * leave — asking the model about the frame instead is what stranded the 2026-11-14 04:10 soak in the
+ * town until the stall stop, with the cycle's rest one arrival away.
+ */
+const LEAVE_FRAMES: ReadonlySet<ScreenId> = new Set<ScreenId>([
+  'town', 'worldmap', 'dungeon-select', 'dungeon', 'dungeonmap', 'harken-menu',
 ]);
 
 /**
@@ -2052,7 +2063,7 @@ export class WvdWorld implements World {
     // The screens the loop's own branches own pre-empt this point above; a battle, a chest, the loot
     // card and a page are the route's, not an owner's, so they are excluded exactly as they were for
     // the scripted stage. A pump that yields hands the tick back to the route below.
-    this.#releaseOverdueStage(now);
+    this.#releaseOverdueStage(now, observation);
     const owner = this.#stages.owner;
     if (verdict === 'ok' && !waiting && owner !== null && !WORLD_SCREENS.has(observation.screen)) {
       if (await this.#pumpOwner({ session, frame, observation, now })) return;
@@ -2083,9 +2094,30 @@ export class WvdWorld implements World {
       case 'stop':
         await this.#endSession(this.#stopReason(observation, spent), { report: true });
         return;
-      case 'escalate':
+      case 'escalate': {
+        // An exit with its own action on this frame (an arrival, or a command it may send) is not
+        // what the question is for. The promotion sits above the pump on purpose — a *waiting* owner
+        // must not mask a stall — but asking here starves an actionable leave until the stop: live
+        // 2026-11-14 04:10, the leave's travel overran its bound, the party stood in the town (the
+        // leave's own `arrived`) and every following tick asked instead of resting, until "nothing
+        // changed for 180 s". The pump is asked first; a yield (a chest, a fight, the loot card) falls
+        // through to the question exactly as before.
+        const owner = this.#stages.owner;
+        if (owner !== null && owner.name === 'exit' && !WORLD_SCREENS.has(observation.screen)) {
+          const decision = this.#leaveDecision(observation);
+          if (decision.kind === 'arrived' || decision.kind === 'command') {
+            if (await this.#pumpOwner({ session, frame, observation, now })) return;
+          }
+        }
+        // No owner: the route is the only actor. A named frame whose route intent acts is not a
+        // condition to ask about — the question has nothing to offer but its fallback, and asking
+        // starves the action (live 2026-11-14 04:10: a released leave left the party in the town and
+        // every tick asked instead of claiming the exit; the run stopped "nothing changed for 180 s").
+        // A waiting route still asks, exactly as before.
+        if (owner === null && this.#leaveStarted && LEAVE_FRAMES.has(observation.screen)) break;
         await this.#escalate(session, frame, observation, now);
         return;
+      }
       case 'ok':
         break;
     }
@@ -3806,14 +3838,18 @@ export class WvdWorld implements World {
    * clock interrupts a working exit every cycle (live 2026-11-14 02:48:53: released mid-leg after
    * yielding to a chest flow, then 5 s of re-claim and an 80 s travel it had to do anyway).
    */
-  #releaseOverdueStage(now: number): void {
+  #releaseOverdueStage(now: number, observation: Observation): void {
     const owner = this.#stages.owner;
     if (owner === null) return;
     const deadlineMs = owner.name === 'exit'
       ? LEAVE_DEADLINE_MS
       : owner.name === 'stage' ? SCRIPT_DEADLINE_MS : ORIENT_DEADLINE_MS;
+    // An exit that can act on this frame is not stuck, and its action is this tick's: releasing it
+    // would only make the route re-claim it (or, on a stalled frame, leave nobody to act at all).
+    const decision = owner.name === 'exit' ? this.#leaveDecision(observation) : null;
+    const actionable = decision !== null && (decision.kind === 'arrived' || decision.kind === 'command');
     const overdue = owner.name === 'exit'
-      ? now - this.#leaveActedAtMs >= deadlineMs
+      ? !actionable && now - this.#leaveActedAtMs >= deadlineMs
       : this.#stages.overdue(now, deadlineMs);
     if (!overdue) return;
     if (!this.#stages.release(owner.name)) return;
@@ -3937,12 +3973,7 @@ export class WvdWorld implements World {
       }
       return true;
     }
-    const decision = nextLeaveStep(observation, {
-      to: route.to,
-      farmFloor: route.farmFloor,
-      knownFloors: route.knownFloors,
-      floor: this.#lastMapRead?.floor ?? null,
-    });
+    const decision = this.#leaveDecision(observation);
     switch (decision.kind) {
       case 'arrived':
         // The exit is over: the claim goes with the episode, and the rest gate owns the cycle's end.
@@ -3969,6 +4000,21 @@ export class WvdWorld implements World {
       default:
         return assertNever(decision);
     }
+  }
+
+  /**
+   * The leave's decision for this frame (policy/leave.ts) — the same judgement `#leaveStep` acts on,
+   * asked from the tick's other checkpoints too (the release and the escalation).
+   */
+  #leaveDecision(observation: Observation): LeaveDecision {
+    const route = this.#task?.leave;
+    if (route === undefined) return { kind: 'wait', reason: 'unnamed' };
+    return nextLeaveStep(observation, {
+      to: route.to,
+      farmFloor: route.farmFloor,
+      knownFloors: route.knownFloors,
+      floor: this.#lastMapRead?.floor ?? null,
+    });
   }
 
   /** Send the one command the leave's frame allowed. */

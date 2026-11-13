@@ -4011,6 +4011,48 @@ describe('the exit goal', () => {
     expect(loop.world.isRunning()).toBe(true);
   });
 
+  it('does not release a silent exit on a frame it can act on, and rests from it', async () => {
+    // Live 2026-11-14 04:10: the travel overran the leave's bound and the party stood in the town —
+    // the leave's own `arrived` — but its episode clock had run out, the release dropped it, and the
+    // stalled tick asked instead of resting. A frame the leave can act on is not a release.
+    const loop = makeExitWorld({ cfg: { stallStopSeconds: 300, escalateTimeoutMs: 25 } });
+    await started(loop.world, loop.host);
+    await loop.world.tick();                       // the E check, t+0: the exit owns the loop
+    loop.perceiver.observation = { screen: 'loading', atMs: 100, confidence: 0.9 };
+    for (let index = 0; index < 21; index += 1) {  // 105 s of silence: still under the bound
+      loop.clock.advance(5_000);
+      await loop.world.tick();
+    }
+    // The party lands in the town past the bound: the arrival is this frame's action, not a release.
+    loop.perceiver.observation = { screen: 'town', atMs: 100, confidence: 0.9 };
+    loop.clock.advance(6_000);
+    await loop.world.tick();
+    expect(loop.host.logRecords.filter((line) => line.message.includes('held the loop'))).toEqual([]);
+    expect(loop.host.logRecords.some((line) => line.message.includes('the leave arrived in the town'))).toBe(true);
+    // The task carries no rest block: the arrival completes the only cycle.
+    expect(loop.world.isRunning()).toBe(false);
+  });
+
+  it('lets the route act on a named stalled frame that no stage owns', async () => {
+    // The other half of the 04:10 deadlock: the release had already fired on the load, so the town
+    // frame had no owner — and the stall question pre-empted the route, which is the only actor
+    // left. A named frame whose route intent acts must act; a waiting route still asks.
+    const loop = makeExitWorld({ cfg: { stallStopSeconds: 300, escalateTimeoutMs: 25 } });
+    await started(loop.world, loop.host);
+    await loop.world.tick();                       // the E check
+    loop.perceiver.observation = { screen: 'loading', atMs: 100, confidence: 0.9 };
+    for (let index = 0; index < 23; index += 1) {  // 115 s: the release fires on the silent load
+      loop.clock.advance(5_000);
+      await loop.world.tick();
+    }
+    expect(loop.host.logRecords.some((line) => line.message.includes('held the loop'))).toBe(true);
+    loop.perceiver.observation = { screen: 'town', atMs: 100, confidence: 0.9 };
+    loop.clock.advance(5_000);
+    await loop.world.tick();
+    expect(loop.host.logRecords.some((line) => line.message.includes('the leave arrived in the town'))).toBe(true);
+    expect(loop.world.isRunning()).toBe(false);
+  });
+
   it('pumps the owner every tick it owns: one matched tap per tick on the harken page', async () => {
     // One pump point: while an owner holds the loop it is driven once per tick, and it sends at most
     // one command. The page stays up here (a fake), so every tick is a fresh judgement of it.
