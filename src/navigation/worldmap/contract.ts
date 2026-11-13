@@ -176,6 +176,11 @@ export interface SessionState {
    * the goal. The spec's §7.2 declarations are otherwise unchanged.
    */
   plan?: { level: ZoomLevel | null; from: ZoomLevel | null; presses: number };
+  /**
+   * Consecutive non-worldmap observations seen before any target tap. A transition or a transient
+   * classifier miss is re-read rather than being an arrival; after a small bound it is the failure.
+   */
+  screenWaits?: number;
 }
 
 /** What the reducer returns: one op, or a terminal outcome, and never both. */

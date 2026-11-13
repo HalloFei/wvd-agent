@@ -334,9 +334,30 @@ describe('nav-plan: TAP, the leave poll and LEFT', () => {
     expect(step.state.phase).toBe('left');
   });
 
-  it('fails unexpected-arrival when the screen changes before any target tap', () => {
+  it('re-reads a transient non-world screen before any target tap', () => {
     const step = next(seekState({ attempts: { taps: 0, drags: 0, zoomPresses: 0 } }), viewOf(1_000, { screen: 'town' }));
+    const envelope = opOf(step);
+    expect(envelope.op.kind).toBe('wait');
+    expect(step.state.phase).toBe('seek');
+    expect(step.state.screenWaits).toBe(1);
+    expect(step.state.attempts.taps).toBe(0);
+
+    // The next frame is the map again: the travel continues, not fails.
+    const after = next(step.state, viewOf(2_000, { level: 2, pose: poseAt({ x: 228, y: 0 }, 2) }));
+    expect(after.decision.kind).not.toBe('failed');
+    expect(after.state.screenWaits).toBe(0);
+  });
+
+  it('fails unexpected-arrival after the bounded number of pre-tap screen waits', () => {
+    let state = seekState({ attempts: { taps: 0, drags: 0, zoomPresses: 0 } });
+    for (let i = 0; i < 3; i += 1) {
+      const step = next(state, viewOf(1_000 + i * 500, { screen: 'town' }));
+      expect(opOf(step).op.kind).toBe('wait');
+      state = step.state;
+    }
+    const step = next(state, viewOf(3_000, { screen: 'town' }));
     expect(failureOf(step).reason).toBe('unexpected-arrival');
+    expect(step.state.screenWaits).toBe(4);
     expect(step.state.attempts.taps).toBe(0);
   });
 

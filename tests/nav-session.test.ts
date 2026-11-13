@@ -7,8 +7,10 @@
  * capture→gate→detect→geometry pipeline would answer (a pair at the icon's projected point, a pose
  * from that icon). The real reducer (Task 3) is driven unchanged, one op per view.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ActionResult, Actuator, Frame, Observation, Point, RgbaImage, ScreenId } from '../src/contracts.ts';
+import { decodePng } from '../src/perception/ledger.ts';
 import type { PairMatch, Pose, SiteTemplate, WorldMapView } from '../src/navigation/worldmap/contract.ts';
 import {
   MAP_STRIP, factorOf, originFromQ, screenOf, tapAreaRect, type ZoomLevel,
@@ -492,4 +494,28 @@ describe('nav-session: the executor', () => {
     expect(result).toEqual({ ok: true });
     expect(sleeps).toEqual([6_000]);
   });
+});
+describe('nav-session: world-map site evidence', () => {
+  it('recovers a map frame the classifier named inn-rest', async () => {
+    const bytes = readFileSync(new URL('../testdata/screens/2026-11-13-worldmap-ffxi/worldmap-ffxi-1920.png', import.meta.url));
+    const image = decodePng(bytes);
+    const frame: Frame = { atMs: 0, width: image.width, height: image.height, toRgba: async () => image };
+    const actuator: Actuator = {
+      tap: async () => ({ ok: true }),
+      doubleTap: async () => ({ ok: true }),
+      holdKey: async () => ({ ok: true }),
+      drag: async () => ({ ok: true }),
+    };
+    const target: SiteTemplate = { ...TARGET, id: 'ffxi-gcn', label: '北穿幽冥城', entry: 'town' };
+    const env: TravelEnv = {
+      actuator,
+      capture: async () => frame,
+      observe: async () => ({ screen: 'inn-rest', atMs: 0, confidence: 0.75, at: { x: 1, y: 1 } }),
+      sleep: async () => {},
+      now: () => 0,
+    };
+    const view = await createTravelSession(target, 'entry', env).observeNext();
+    expect(view.screen).toBe('worldmap');
+    expect(view.image.width).toBe(1_920);
+  }, 60_000);
 });
