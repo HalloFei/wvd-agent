@@ -164,12 +164,13 @@ screen behind it is the next tick's business.
 The same screen covers a **story cutscene** (operator, 2026-11-14): the full-screen narration has no
 panel — the speaker's caption sits on the bottom line and the same yellow continue mark is drawn under
 it, so the caption and the mark are the screen and the tap point is the mark's own centroid. Measured
-on `testdata/screens/2026-11-14-story-narration/` (the live frame that stalled the 01:37 run, unnamed
-0.20 for 180 s while 爱丽丝 waited on the mark): caption 0.030–0.041 of its band, mark 0.0029–0.0036,
-centroid (1192,1005) at 1920×1080. The floors sit above the loot card's caption (0.018) and below
-both scenes' mark; the **inn-rest** scene carries the same caption and mark, so it is a known
-collision and the composite's order (`src/perception/reader-set.ts` lists the rest first) is what keeps
-that frame `inn-rest`.
+on `testdata/screens/2026-11-14-story-narration/` (the live frames that stalled the 01:37 and 01:49
+runs, unnamed 0.20 for 180 s while 爱丽丝 waited on the mark): caption 0.022–0.041 of its band — the
+short line is the floor's own measurement — mark 0.0029–0.0036, centroid (1192,1005) at 1920×1080.
+The caption floor (0.018) sits above the loot card's 0.0140 and below the shortest measured line; the
+mark floor sits below both scenes' 0.0029. The **inn-rest** scene and the **loot card** both carry the
+same mark at the same point, so the caption is the separator there and the composite's order
+(`src/perception/reader-set.ts` lists the rest and the loot reader first) keeps those frames their own.
 
 `ui-menu` is **any page of the UI knowledge base** (operator, 2026-11-06: *locate a button with its name
 → tap → locate sub-page buttons → locate exit back to the parent*). The knowledge base

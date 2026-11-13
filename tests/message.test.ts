@@ -56,16 +56,20 @@ describe("the game's one-off message box", () => {
     // Live 2026-11-14 01:37: the three-cycle run's town return played 爱丽丝's story scene, nothing
     // named it (0.20 for 180 s), and the run stopped with the mark waiting to be tapped.
     const perceiver = new MessagePerceiver();
-    const answer = await perceiver.observe(await frameAt(STORY, 'narration-1920.jpg'));
-    expect(answer.screen).toBe('message');
-    if (answer.screen !== 'message') throw new Error('unreachable');
-    // The mark's own centroid, as the game draws it — not a constant.
-    expect(answer.at?.x).toBeGreaterThan(0.6 * 1920);
-    expect(answer.at?.y).toBeGreaterThan(0.88 * 1080);
-    expect(answer.confidence).toBeGreaterThanOrEqual(0.5);
-    const facts = narrationFacts(await imageAt(STORY, 'narration-1920.jpg'));
-    expect(facts.caption).toBeGreaterThanOrEqual(NARRATION_CAPTION_MIN);
-    expect(facts.mark).toBeGreaterThanOrEqual(NARRATION_MARK_MIN);
+    // Two lines of the same scene: the long one (caption 0.041) and the short one that stalled the
+    // 01:49 run (0.0223) — the floor is measured against the short line, not the long.
+    for (const name of ['narration-1920.jpg', 'narration-short-1920.jpg']) {
+      const answer = await perceiver.observe(await frameAt(STORY, name));
+      expect(answer.screen, name).toBe('message');
+      if (answer.screen !== 'message') throw new Error('unreachable');
+      // The mark's own centroid, as the game draws it — not a constant.
+      expect(answer.at?.x, name).toBeGreaterThan(0.6 * 1920);
+      expect(answer.at?.y, name).toBeGreaterThan(0.88 * 1080);
+      expect(answer.confidence, name).toBeGreaterThanOrEqual(0.5);
+      const facts = narrationFacts(await imageAt(STORY, name));
+      expect(facts.caption, name).toBeGreaterThanOrEqual(NARRATION_CAPTION_MIN);
+      expect(facts.mark, name).toBeGreaterThanOrEqual(NARRATION_MARK_MIN);
+    }
   });
 
   it('does not fire on the screens around it', async () => {

@@ -23,11 +23,13 @@
  * without the panel — a full-screen scene, the speaker's caption on the bottom-left line, the AUTO
  * bar, and the same yellow continue mark at the bottom. `testdata/screens/2026-11-14-story-narration/`
  * is the live frame that stalled the 01:37 three-cycle run (unnamed, 0.20, for 180 s while 爱丽丝
- * waited on the mark): caption share 0.030-0.041, mark share 0.0029-0.0036, mark centroid (1192,1005).
- * The boxes and thresholds are the inn-rest scene's own measurements (perception/inn-rest.ts): the
- * rest scene carries caption 0.034 and mark 0.0030 too, so **that** layout is a known collision and
- * the composite's order is what keeps it `inn-rest` (reader-set.ts lists the rest before this one).
- * Between them: the loot card (caption 0.018, below the floor) and the 3-D view (no mark) stay unnamed.
+ * waited on the mark): caption share 0.022-0.041 (a sentence, so a short line is the floor's own
+ * measurement), mark share 0.0029-0.0036, mark centroid (1192,1005).
+ * The boxes are the inn-rest scene's own (perception/inn-rest.ts): the rest scene carries caption
+ * 0.034 and mark 0.0030 too, so **that** layout is a known collision and the composite's order is
+ * what keeps it `inn-rest` (reader-set.ts lists the rest before this one). The loot card draws the
+ * same mark at the same point (0.621,0.933), so the caption is the separator there (0.0140); the
+ * 3-D view and the town carry a bright caption band but no mark at all.
  */
 import type { Frame, Observation, Perceiver, Point, RgbaImage } from '../contracts.ts';
 
@@ -52,11 +54,12 @@ export const MESSAGE_TAP = { x: 0.5, y: 0.529 } as const;
 
 /**
  * The narration layout: the caption line and the continue mark, in the bands the inn-rest scene was
- * measured on (perception/inn-rest.ts). The word floor sits above the loot card's 0.018 (the nearest
- * recorded caption) and below the narration's 0.030; the mark floor below both scenes' 0.0029.
+ * measured on (perception/inn-rest.ts). The word floor sits above the loot card's 0.0140 (the nearest
+ * recorded caption) and below the narration's shortest measured line (0.0223); the mark floor below
+ * both scenes' 0.0029.
  */
 const NARRATION_CAPTION = { x0: 0.30, x1: 0.70, y0: 0.78, y1: 0.86 } as const;
-export const NARRATION_CAPTION_MIN = 0.025;
+export const NARRATION_CAPTION_MIN = 0.018;
 const NARRATION_MARK = { x0: 0.55, x1: 0.70, y0: 0.90, y1: 0.97 } as const;
 export const NARRATION_MARK_MIN = 0.002;
 
