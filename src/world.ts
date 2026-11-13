@@ -1900,6 +1900,10 @@ export class WvdWorld implements World {
     if (!waiting && observation.screen === 'message') {
       if (!this.#pacer.ready(now)) return;
       this.#pacer.act(now);
+      // A box the loop advances is progress, however long the story is (live 2026-11-14 02:04: a
+      // story scene took 13 taps at the harken page's OCR cost per frame — ~9.5 s each — and ended a
+      // run the taps were moving forward, because no tap marked the clock).
+      this.#lastProgressAtMs = now;
       const tapped = await this.#commands.tapPoint(observation.at);
       if (tapped.ok) this.#host?.log.info('wvd: advanced the message box');
       else this.#host?.log.warn(`wvd: the message box tap was refused (${tapped.reason})`);

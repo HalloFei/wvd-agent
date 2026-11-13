@@ -4491,6 +4491,22 @@ describe("the game's one-off message box", () => {
     expect(actuator.calls).toEqual(['tap 960,570', 'tap 960,570']);
     expect(world.isRunning()).toBe(true);
   });
+
+  it('keeps the stall clock alive while it advances a long story', async () => {
+    // Live 2026-11-14 02:04: a story scene was advanced 13 times and the run still ended on the stall
+    // clock — the taps were moving the story forward, but none of them marked progress. The 9.5 s
+    // tick is the measured cost the OCR tier added to each message frame before the reader moved
+    // ahead of it, kept here as the worst case the clock must tolerate.
+    const { world, host, actuator, clock } = makeWorld({ observation: box });
+    await started(world, host);
+    for (let index = 0; index < 15; index += 1) {
+      clock.advance(9_500);
+      await world.tick();
+      expect(world.isRunning(), `tick ${index}`).toBe(true);
+    }
+    expect(actuator.calls).toHaveLength(15);
+    expect(host.logRecords.some((line) => line.message.includes('nothing changed for'))).toBe(false);
+  });
 });
 
 describe('the knowledge base pages', () => {

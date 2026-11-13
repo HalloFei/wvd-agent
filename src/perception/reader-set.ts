@@ -127,6 +127,12 @@ export function screenRecognisers(readers: {
     // The character page is a full-screen menu: its X 关闭 tile is the evidence, and it must be named
     // before the HUD can mistake the scene under it for the 3-D view (2026-11-03).
     { perceiver: new CharacterPagePerceiver(), floor },
+    // The game's one-off message box and story narration (2026-11-06, 2026-11-14): named before the
+    // HarkenPagePerceiver, whose OCR is a process per frame. A message frame matches nothing above
+    // this line, so the OCR used to spend ~9.5 s on every one of them (live 2026-11-14 02:04: a story
+    // scene advanced one line per 9.5 s). The harken's own pages carry a bright caption band but no
+    // continue mark (0.0000 on both recorded frames), so the message rule cannot claim them.
+    { perceiver: new MessagePerceiver(), floor },
     // The harken's pages by their **words** (operator rule 2026-11-11): the two views' strips do not
     // read live, and the OCR does. Asked before the strip reader so the words win; it only spends a
     // process on a frame no cheap screen already stands on.
@@ -135,9 +141,6 @@ export function screenRecognisers(readers: {
     // The rest town's inn dialog (2026-11-06): its own rows are the evidence, and it must be named
     // before the HUD or the town, or the room rows are walked around instead of pressed.
     { perceiver: new InnPerceiver(), floor },
-    // The game's one-off message box (2026-11-06): named before the HUD/town so the panel is answered
-    // instead of the screen behind it being steered.
-    { perceiver: new MessagePerceiver(), floor },
     // The knowledge base's other pages (2026-11-06): a page whose title the reader knows, named before
     // the HUD so the loop closes it instead of steering the scene behind it. Its own perceiver answers
     // with the catalog's exit, so the World's branch for it is one tap.
