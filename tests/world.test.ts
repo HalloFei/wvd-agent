@@ -4500,7 +4500,7 @@ describe("the inn's rest", () => {
     await started(world, host);
 
     await world.tick();
-    // 标准房 is the configured default: the rest is committed here.
+    // 标准房 is the configured default: the room tap opens the confirmation.
     expect(actuator.calls).toEqual(['tap 1114,606']);
 
     perceiver.observation = {
@@ -4515,9 +4515,26 @@ describe("the inn's rest", () => {
     clock.advance(1_200);
     await world.tick();
 
-    // The confirmation belongs to the rest already committed, so it is answered, not cancelled.
+    // The confirmation belongs to the rest the room opened, so it is answered, not cancelled.
     expect(actuator.calls).toEqual(['tap 1114,606', 'tap 1062,675']);
     expect(host.logRecords.some((line) => line.message.includes('the inn: confirm at 确定'))).toBe(true);
+  });
+
+  it('re-takes the room while its confirmation is arriving, instead of backing out of the list', async () => {
+    // Live 2026-11-14 01:12:07-01:12:16: the 标准房 tap opened the confirmation, the next frame still
+    // read the room list, and the baked-in "rested" flag turned that frame into a 返回 tap — one row
+    // away from cancelling the rest the room had just opened. A visit is rested when the confirmation
+    // is answered, not when a room is tapped, so the stale list re-takes the room.
+    const { world, host, actuator, clock } = makeWorld({ observation: innView });
+    await started(world, host);
+
+    await world.tick();
+    expect(actuator.calls).toEqual(['tap 1114,606']);
+
+    clock.advance(1_200);
+    await world.tick();
+    expect(actuator.calls).toEqual(['tap 1114,606', 'tap 1114,606']);
+    expect(actuator.calls).not.toContain('tap 1114,660');
   });
 
   it('backs out of a room list with no room it can take, and warns once', async () => {

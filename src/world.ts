@@ -1863,9 +1863,13 @@ export class WvdWorld implements World {
       this.#pacer.act(now);
       const tapped = await this.#commands.restAtInn(choice.at);
       if (tapped.ok) {
-        // The room tap, or its confirmation, is the rest's commitment: the visit's rest is spent, and
-        // the dialogs that follow (the after-rest box, the menu again) are backed out of.
-        if (choice.kind === 'rest' || choice.kind === 'confirm') this.#innRested = true;
+        // The **confirmation** is the rest's commitment, not the room tap: between them the game
+        // animates, and a frame that still reads the room list must not be turned into a 返回 tap
+        // while the confirmation is arriving (live 2026-11-14 01:12: 返回 was tapped on exactly that
+        // frame, one row away from cancelling the rest). Once the confirmation is answered the
+        // visit's rest is spent, and the dialogs that follow (the after-rest box, the menu again) are
+        // backed out of.
+        if (choice.kind === 'confirm') this.#innRested = true;
         // A start-of-run visit (the game is already on the inn page) has no cycle rest gate. The
         // simplified loop owns it too, but it only returns to the orientation; it must not count a
         // cycle. A cycle's own rest gate was armed by #finishCycle and is left alone.
