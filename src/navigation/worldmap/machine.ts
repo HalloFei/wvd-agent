@@ -47,6 +47,8 @@ const MAP_WAIT_MS = 500;
 const LOADING_WAIT_MS = 500;
 const NO_MOVE_PX = 2;
 const CENTRE_CEILING_MS = 6_000;
+/** Pre-tap non-worldmap observations re-read before the reducer calls it an unexpected arrival. */
+const MAX_SCREEN_WAITS = 3;
 
 /** §9.7's phase ceilings. They are ceilings inside the one 90 s global budget, not reservations. */
 const PHASE_CEILINGS: Partial<Record<NavState, number>> = {
@@ -89,6 +91,7 @@ export function createSessionState(
     content: MAP_CONTENT,
     phaseAtMs: now,
     plan: { level: null, from: null, presses: 0 },
+    screenWaits: 0,
   };
 }
 
@@ -111,13 +114,32 @@ export function next(state: SessionState, view: WorldMapView): Step {
     }
   }
 
+  // A map frame that comes back after a mismatch ends the mismatch episode.
+  if (view.screen === 'worldmap' && state.screenWaits !== undefined) {
+    state = { ...state, screenWaits: 0 };
+  }
+
   // §8.8: the world map must be the frame's screen. Before any tap, a different screen is a wait
   // only while ENSURE_MAP; otherwise the map left without a target tap (unexpected-arrival). After
-  // a target tap it is the arrival to classify (LEFT).
+  // a target tap it is the arrival to classify (LEFT). A single transient misread before any tap is
+  // re-read a small, bounded number of times instead of killing the travel: the map can be misnamed
+  // during its opening fade, and a pan/key cannot itself leave the world map.
   if (view.screen !== 'worldmap') {
     if (state.attempts.taps > 0 || state.phase === 'left') return arrival(state, view);
     if (state.phase === 'ensure-map') return waitForMap(state, view);
-    return failStep(state, view, 'unexpected-arrival', 'screen changed to ' + view.screen + ' before any target tap');
+    const waits = (state.screenWaits ?? 0) + 1;
+    if (waits > MAX_SCREEN_WAITS) {
+      return failStep(
+        { ...state, screenWaits: waits },
+        view,
+        'unexpected-arrival',
+        'screen stayed ' + view.screen + ' for ' + waits + ' observations before any target tap',
+      );
+    }
+    return opStep(
+      enter({ ...state, screenWaits: waits }, state.phase, view, 'screen-wait'),
+      waitEnvelope(LOADING_WAIT_MS, 'waiting for the world map before a tap', { kind: 'screen', oneOf: ['worldmap'] }),
+    );
   }
 
   if (state.phase === 'ensure-map') {

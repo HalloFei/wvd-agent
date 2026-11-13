@@ -22,6 +22,8 @@ import type {
   Landmark, NavFailure, NavOutcome, PairMatch, Pose, SessionState, SiteTemplate, WorldMapView,
 } from './contract.ts';
 import { localiseView, worldMapAtlasFull } from '../../perception/map-localiser.ts';
+import { findSitesById, ICON_FLOOR } from '../../perception/site-finder.ts';
+import { WORLD_MAP_SITES } from '../../perception/worldmap-atlas.ts';
 import { buildCatalogue } from './catalogue.ts';
 import { detectLandmarks, detectTarget, measureFrameLevel } from './detect.ts';
 import { MAP_STRIP, factorOf, levelForScale, tapAreaRect, type ZoomLevel } from './geometry.ts';
@@ -112,11 +114,17 @@ class Session implements TravelSession {
     const frame = captured.frame;
     const image = captured.image;
     const screen = captured.observation.screen;
-    if (this.#env.perceive !== undefined) return this.#env.perceive(frame, screen);
-    if (screen !== 'worldmap') {
+    // A site icon/name on the frame is the world map, even when the screen classifier missed it (a
+    // map-opening fade once read as inn-rest). This is the map's own high-recall evidence; it runs
+    // only when the screen is not already the map.
+    const effectiveScreen = screen === 'worldmap' || siteEvidence(image, this.#state.target)
+      ? 'worldmap'
+      : screen;
+    if (this.#env.perceive !== undefined) return this.#env.perceive(frame, effectiveScreen);
+    if (effectiveScreen !== 'worldmap') {
       return {
         atMs: frame.atMs,
-        screen,
+        screen: effectiveScreen,
         image,
         // A frame that is not the map measures no level; the last state's belief is not evidence.
         level: null,
@@ -160,7 +168,7 @@ class Session implements TravelSession {
 
     return {
       atMs: frame.atMs,
-      screen,
+      screen: effectiveScreen,
       image,
       level,
       pose,
@@ -243,6 +251,30 @@ function sitesFor(target: SiteTemplate): SiteTemplate[] {
     if (site.id !== target.id) sites.push(site);
   }
   return sites;
+}
+
+/**
+ * Does the frame carry any catalogued site icon? A site's own icon is map-space art and is the
+ * strongest map evidence available: it survives a fade that defeats the black-pillar structural gate
+ * and it cannot appear on an inn-rest screen. The caller's target is searched first, then every
+ * template-backed catalogue site; the wide scale bank covers all three zoom levels because the
+ * screen classifier has not told us the level (that is what this check is rescuing).
+ */
+const SITE_EVIDENCE_SCALES = [0.6, 0.67, 0.75, 0.83, 0.9, 0.98, 1.08, 1.21, 1.3] as const;
+
+function siteEvidence(image: RgbaImage, target: SiteTemplate): boolean {
+  if (image.width !== 1_920 || image.height !== 1_080) return false;
+  const ids: string[] = [target.id];
+  for (const site of WORLD_MAP_SITES) {
+    if (site.templateId !== undefined) ids.push(site.templateId);
+  }
+  const found = findSitesById(image, [...new Set(ids)], {
+    strip: MAP_STRIP,
+    iconScales: SITE_EVIDENCE_SCALES,
+    wantTitle: false,
+    minIconScore: ICON_FLOOR,
+  });
+  return found.length > 0;
 }
 
 /**
