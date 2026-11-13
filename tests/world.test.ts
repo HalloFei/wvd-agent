@@ -4301,6 +4301,87 @@ describe("the cycle's rest", () => {
     expect(host.logRecords.some((line) => line.message.includes('the cycle ends unrested'))).toBe(true);
     expect(actuator.calls.includes('tap 960,540')).toBe(true);
   });
+
+  it('arms the simplified loop when the run starts on the inn page, without finishing a cycle', async () => {
+    const { task, definition } = restTask(90_000);
+    const inn: Observation = {
+      screen: 'inn', atMs: 100, confidence: 0.9,
+      rows: [{ at: { x: 1114, y: 606 }, label: '标准房' }],
+    };
+    const { world, host, actuator, perceiver, clock } = makeWorld({
+      observation: inn,
+      task,
+      policy: createTaskPolicy(() => definition, routePolicy),
+      cfg: { cycles: 1 },
+    });
+    await started(world, host);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 1114,606');
+
+    // The confirmation is the moment the blind loop starts: the 確定 tap goes out first, one per
+    // pace behind the room tap above.
+    perceiver.observation = {
+      screen: 'inn', atMs: 150, confidence: 0.9,
+      rows: [{ at: { x: 1062, y: 675 }, label: '确定' }],
+    };
+    clock.advance(800);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 1062,675');
+    expect(host.logRecords.some((line) => line.message.includes('start-of-run inn rest'))).toBe(true);
+
+    // The dialog closes on the inn page itself: that frame is not the visit's end, and the route must
+    // not answer the page again while the rest is still starting.
+    clock.advance(100);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 1062,675');
+    expect(host.logRecords.some((line) => line.message.includes('back to the town'))).toBe(false);
+
+    perceiver.observation = { screen: 'inn-rest', atMs: 200, confidence: 0.75, at: { x: 794, y: 672 } };
+    clock.advance(100);
+    await world.tick();
+    clock.advance(1_500);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 960,540');
+
+    perceiver.observation = inn;
+    clock.advance(100);
+    await world.tick();
+    expect(world.isRunning()).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('back to the town'))).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('cycle 1 done'))).toBe(false);
+  });
+
+  it('gives up on a start-of-run rest without counting a cycle', async () => {
+    const { task, definition } = restTask(5_000);
+    const inn: Observation = {
+      screen: 'inn', atMs: 100, confidence: 0.9,
+      rows: [{ at: { x: 1114, y: 606 }, label: '标准房' }],
+    };
+    const { world, host, actuator, perceiver, clock } = makeWorld({
+      observation: inn,
+      task,
+      policy: createTaskPolicy(() => definition, routePolicy),
+      cfg: { cycles: 1 },
+    });
+    await started(world, host);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 1114,606');
+
+    perceiver.observation = {
+      screen: 'inn', atMs: 150, confidence: 0.9,
+      rows: [{ at: { x: 1062, y: 675 }, label: '确定' }],
+    };
+    clock.advance(800);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 1062,675');
+
+    perceiver.observation = { screen: 'inn-rest', atMs: 200, confidence: 0.75, at: { x: 794, y: 672 } };
+    clock.advance(5_100);
+    await world.tick();
+    expect(host.logRecords.some((line) => line.message.includes('the start-of-run rest did not return to the inn'))).toBe(true);
+    expect(world.isRunning()).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('cycle 1 done'))).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------

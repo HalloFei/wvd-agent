@@ -817,6 +817,14 @@ export class WvdWorld implements World {
     phase: 'inn' | 'rest';
     /** When the last simplified-rest centre tap was sent (view clock). */
     restTapAtMs: number;
+    /**
+     * The simplified rest has left the inn page (the rest scene, its message or the item card has
+     * been seen). Only then is an inn page the visit's end: the frames right after the confirmation
+     * are the dialog closing on the inn page itself, and ending there would stop before the rest.
+     */
+    leftInn: boolean;
+    /** True for the cycle's rest; false for a start-of-run visit, which must not finish a cycle. */
+    finishCycle: boolean;
   } | null = null;
   /** Consecutive frames of the revive QTE: the modal has to stay up, not flicker. */
   #reviveFrames = 0;
@@ -1832,6 +1840,23 @@ export class WvdWorld implements World {
         // The room tap, or its confirmation, is the rest's commitment: the visit's rest is spent, and
         // the dialogs that follow (the after-rest box, the menu again) are backed out of.
         if (choice.kind === 'rest' || choice.kind === 'confirm') this.#innRested = true;
+        // A start-of-run visit (the game is already on the inn page) has no cycle rest gate. The
+        // simplified loop owns it too, but it only returns to the orientation; it must not count a
+        // cycle. A cycle's own rest gate was armed by #finishCycle and is left alone.
+        if (this.#cfg.simplifiedRest
+          && this.#restGate === null
+          && choice.kind === 'confirm') {
+          this.#restGate = {
+            sinceMs: now,
+            timeoutMs: this.#task?.rest?.timeoutMs ?? 90_000,
+            seenInn: true,
+            phase: 'rest',
+            restTapAtMs: now,
+            leftInn: false,
+            finishCycle: false,
+          };
+          this.#host?.log.info('wvd: the start-of-run inn rest: entering the simplified centre-tap loop');
+        }
         this.#host?.log.info(`wvd: the inn: ${choice.kind} at ${choice.label} (${choice.at.x},${choice.at.y})`);
       } else {
         this.#host?.log.warn(`wvd: the inn row was refused (${tapped.reason})`);
@@ -2867,21 +2892,37 @@ export class WvdWorld implements World {
       return true;
     }
     if (observation.screen === 'inn') {
+      // The inn page right after the confirmation is that same page with its dialog closing — the
+      // party has not left it yet. Only an inn page **after** the rest's own frames is the visit's
+      // end (operator 2026-11-13: the initial inn page is the stop marker).
+      if (!gate.leftInn) return true;
       this.#restGate = null;
-      this.#host?.log.info('wvd: the simplified rest is over; the cycle ends here');
-      await this.#finishCycle(true);
+      if (gate.finishCycle) {
+        this.#host?.log.info('wvd: the simplified rest is over; the cycle ends here');
+        await this.#finishCycle(true);
+      } else {
+        this.#host?.log.info('wvd: the simplified rest is over; back to the town');
+      }
       return true;
     }
+    gate.leftInn = true;
     if (now - gate.restTapAtMs >= 1_500) {
       gate.restTapAtMs = now;
       await this.#tapRestCentre();
     }
     if (now - gate.sinceMs >= gate.timeoutMs) {
       this.#restGate = null;
-      this.#host?.log.warn(
-        `wvd: the simplified rest did not return to the inn within ${Math.round(gate.timeoutMs / 1000)} s; the cycle ends unrested`,
-      );
-      await this.#finishCycle(false);
+      if (gate.finishCycle) {
+        this.#host?.log.warn(
+          `wvd: the simplified rest did not return to the inn within ${Math.round(gate.timeoutMs / 1000)} s; the cycle ends unrested`,
+        );
+        await this.#finishCycle(false);
+      } else {
+        // A start-of-run visit is not a cycle: giving up on it must not count one.
+        this.#host?.log.warn(
+          `wvd: the start-of-run rest did not return to the inn within ${Math.round(gate.timeoutMs / 1000)} s; the run continues`,
+        );
+      }
       return true;
     }
     return true;
@@ -3956,6 +3997,8 @@ export class WvdWorld implements World {
       seenInn: false,
       phase: 'inn',
       restTapAtMs: 0,
+      leftInn: false,
+      finishCycle: true,
     };
     this.#host?.log.info(`wvd: the cycle ends with a rest at the inn: tapping the town inn control at ${rest.at.x},${rest.at.y}`);
     const opened = await this.#commands.tapPoint(rest.at);
