@@ -53,15 +53,29 @@ const ARROW_MIN_FRACTION = 0.002;
 export const MESSAGE_TAP = { x: 0.5, y: 0.529 } as const;
 
 /**
- * The narration layout: the caption line and the continue mark, in the bands the inn-rest scene was
- * measured on (perception/inn-rest.ts). The word floor sits above the loot card's 0.0140 (the nearest
- * recorded caption) and below the narration's shortest measured line (0.0223); the mark floor below
- * both scenes' 0.0029.
+ * The narration layout: one short caption line, and **one small warm glyph** in the bottom strip.
+ *
+ * The caption floor (0.018) sits above the loot card's 0.0140 and below the shortest measured line
+ * (0.0223). The glyph is the separator the earlier draft missed: a *share* of a fixed box also fires
+ * on a bright parchment map, where the warm pixels are not a glyph but the whole background (live
+ * 2026-11-14 02:24: the world map read 0.0543 and the loop tapped its 关闭 button in a reopen loop).
+ * The mark is therefore a **cluster**: its own bounding box (width ≤ 0.02, height ≤ 0.03) and its
+ * centre (0.60-0.65, 0.90-0.96). Measured on the corpus: the narration 72 px / 0.007 x 0.013 /
+ * centre (0.621, 0.933); the loot card 28 px at the same centre (its caption stays below the floor);
+ * the world map 2290 px over 0.265 x 0.156, the battle 1127 over 0.294 x 0.110, the town 468 over
+ * 0.314 x 0.056, Dungeon Select 416 over 0.207 x 0.024, the inn-rest bar 29 over 0.201 x 0.013.
  */
 const NARRATION_CAPTION = { x0: 0.30, x1: 0.70, y0: 0.78, y1: 0.86 } as const;
 export const NARRATION_CAPTION_MIN = 0.018;
-const NARRATION_MARK = { x0: 0.55, x1: 0.70, y0: 0.90, y1: 0.97 } as const;
-export const NARRATION_MARK_MIN = 0.002;
+/** The bottom strip the glyph lives in: everything below the caption. */
+const NARRATION_STRIP_TOP = 0.83;
+/** The glyph's own box, as fractions of the frame: small enough to be one UI mark, not a bar. */
+export const NARRATION_WARM_WIDTH_MAX = 0.02;
+export const NARRATION_WARM_HEIGHT_MAX = 0.03;
+/** Its centre must sit in the continue mark's place. */
+const NARRATION_TAP = { x0: 0.60, x1: 0.65, y0: 0.90, y1: 0.96 } as const;
+/** The arrow's core is 28 px at 1280 and 72 at 1920; a stray warm pixel is not the mark. */
+export const NARRATION_WARM_MIN = 12;
 
 const lumaOf = (r: number, g: number, b: number): number => (r * 299 + g * 587 + b * 114) / 1_000;
 
@@ -122,12 +136,21 @@ export function messageFacts(image: RgbaImage): MessageFacts {
   };
 }
 
-/** The narration layout's two facts, and the mark's own centroid as the tap point. */
+/** The narration layout's facts: the caption's ink, and the bottom strip's warm pixels as a cluster. */
 export interface NarrationFacts {
   readonly caption: number;
-  readonly mark: number;
+  /** How many warm pixels the bottom strip carries. */
+  readonly warm: number;
+  /** Their bounding box, as fractions of the frame's width and height. */
+  readonly warmWidth: number;
+  readonly warmHeight: number;
+  /** Their centre — the tap point when the cluster is the continue mark. */
   readonly markAt: Point | null;
 }
+
+/** The warm continue mark's predicate: the bright yellow the game draws the arrow in. */
+const isWarmMark = (r: number, g: number, b: number): boolean =>
+  r > 150 && g > 110 && b < 90 && r - b > 80;
 
 export function narrationFacts(image: RgbaImage): NarrationFacts {
   const { data, width, height } = image;
@@ -143,26 +166,42 @@ export function narrationFacts(image: RgbaImage): NarrationFacts {
   let count = 0;
   let sumX = 0;
   let sumY = 0;
-  let markArea = 0;
-  for (let y = Math.round(height * NARRATION_MARK.y0); y < Math.round(height * NARRATION_MARK.y1); y += 1) {
-    for (let x = Math.round(width * NARRATION_MARK.x0); x < Math.round(width * NARRATION_MARK.x1); x += 1) {
+  let minX = width;
+  let maxX = -1;
+  let minY = height;
+  let maxY = -1;
+  for (let y = Math.round(height * NARRATION_STRIP_TOP); y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
       const offset = (y * width + x) * 4;
-      markArea += 1;
-      const r = data[offset]!;
-      const g = data[offset + 1]!;
-      const b = data[offset + 2]!;
-      if (r > 150 && g > 110 && b < 90 && r - b > 80) {
-        count += 1;
-        sumX += x;
-        sumY += y;
-      }
+      if (!isWarmMark(data[offset]!, data[offset + 1]!, data[offset + 2]!)) continue;
+      count += 1;
+      sumX += x;
+      sumY += y;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
     }
   }
   return {
     caption: area === 0 ? 0 : ink / area,
-    mark: markArea === 0 ? 0 : count / markArea,
+    warm: count,
+    warmWidth: count === 0 ? 0 : (maxX - minX + 1) / width,
+    warmHeight: count === 0 ? 0 : (maxY - minY + 1) / height,
     markAt: count === 0 ? null : { x: Math.round(sumX / count), y: Math.round(sumY / count) },
   };
+}
+
+/** The narration layout's rule: a caption line, and one small warm glyph at the mark's own place. */
+export function isNarration(facts: NarrationFacts, width: number, height: number): Point | null {
+  if (facts.caption < NARRATION_CAPTION_MIN) return null;
+  if (facts.warm < NARRATION_WARM_MIN) return null;
+  if (facts.warmWidth > NARRATION_WARM_WIDTH_MAX || facts.warmHeight > NARRATION_WARM_HEIGHT_MAX) return null;
+  const at = facts.markAt;
+  if (at === null) return null;
+  if (at.x < width * NARRATION_TAP.x0 || at.x > width * NARRATION_TAP.x1) return null;
+  if (at.y < height * NARRATION_TAP.y0 || at.y > height * NARRATION_TAP.y1) return null;
+  return at;
 }
 
 /** Names the game's one-off message box and the story narration; unknown when neither layout is there. */
@@ -187,10 +226,8 @@ export class MessagePerceiver implements Perceiver {
       };
     }
     // The narration layout: the same one-tap moment without the panel (see the header).
-    const narration = narrationFacts(image);
-    if (narration.caption >= NARRATION_CAPTION_MIN && narration.mark >= NARRATION_MARK_MIN && narration.markAt !== null) {
-      return { screen: 'message', atMs: frame.atMs, confidence: 0.7, at: narration.markAt };
-    }
+    const mark = isNarration(narrationFacts(image), image.width, image.height);
+    if (mark !== null) return { screen: 'message', atMs: frame.atMs, confidence: 0.7, at: mark };
     return unknown;
   }
 }

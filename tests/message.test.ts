@@ -7,10 +7,14 @@ import {
   MESSAGE_TAP,
   MessagePerceiver,
   NARRATION_CAPTION_MIN,
-  NARRATION_MARK_MIN,
+  NARRATION_WARM_HEIGHT_MAX,
+  NARRATION_WARM_MIN,
+  NARRATION_WARM_WIDTH_MAX,
+  isNarration,
   messageFacts,
   narrationFacts,
 } from '../src/perception/message.ts';
+import { decodePng } from '../src/perception/ledger.ts';
 
 const MESSAGE = new URL('../testdata/screens/2026-11-06-message/', import.meta.url);
 const INN = new URL('../testdata/screens/2026-11-06-inn/', import.meta.url);
@@ -23,6 +27,7 @@ const LIST = new URL('../testdata/screens/2026-10-24-ffxi/', import.meta.url);
 const PAGE = new URL('../testdata/screens/2026-11-03-character-page/', import.meta.url);
 const STORY = new URL('../testdata/screens/2026-11-14-story-narration/', import.meta.url);
 const TOWN = new URL('../testdata/screens/2026-11-07-town-live/', import.meta.url);
+const WORLDMAP = new URL('../testdata/screens/2026-11-13-worldmap-ffxi/', import.meta.url);
 
 async function imageAt(dir: URL, name: string): Promise<RgbaImage> {
   const decoded = jpeg.decode(await readFile(new URL(name, dir)), { useTArray: true });
@@ -31,6 +36,11 @@ async function imageAt(dir: URL, name: string): Promise<RgbaImage> {
 
 async function frameAt(dir: URL, name: string): Promise<Frame> {
   const image = await imageAt(dir, name);
+  return { atMs: 0, width: image.width, height: image.height, toRgba: async () => image };
+}
+
+async function frameFromPng(dir: URL, name: string): Promise<Frame> {
+  const image = decodePng(await readFile(new URL(name, dir)));
   return { atMs: 0, width: image.width, height: image.height, toRgba: async () => image };
 }
 
@@ -66,9 +76,13 @@ describe("the game's one-off message box", () => {
       expect(answer.at?.x, name).toBeGreaterThan(0.6 * 1920);
       expect(answer.at?.y, name).toBeGreaterThan(0.88 * 1080);
       expect(answer.confidence, name).toBeGreaterThanOrEqual(0.5);
-      const facts = narrationFacts(await imageAt(STORY, name));
+      const image = await imageAt(STORY, name);
+      const facts = narrationFacts(image);
       expect(facts.caption, name).toBeGreaterThanOrEqual(NARRATION_CAPTION_MIN);
-      expect(facts.mark, name).toBeGreaterThanOrEqual(NARRATION_MARK_MIN);
+      expect(facts.warm, name).toBeGreaterThanOrEqual(NARRATION_WARM_MIN);
+      expect(facts.warmWidth, name).toBeLessThanOrEqual(NARRATION_WARM_WIDTH_MAX);
+      expect(facts.warmHeight, name).toBeLessThanOrEqual(NARRATION_WARM_HEIGHT_MAX);
+      expect(isNarration(facts, image.width, image.height), name).not.toBeNull();
     }
   });
 
@@ -88,8 +102,13 @@ describe("the game's one-off message box", () => {
       // The narration layout's nearest false positive: the town's caption band is 0.067 bright ink —
       // brighter than a cutscene's — and only the continue mark (0.0000 here) refuses it.
       [TOWN, 'town-1920.jpg'],
+      // The one that got through the first draft (live 2026-11-14 02:24): the world map's parchment is
+      // a warm field (2290 warm px over 0.265 x 0.156), and the loop tapped its 关闭 button in a reopen
+      // loop. The mark must be one small glyph, not a background.
+      [WORLDMAP, 'worldmap-ffxi-1920.png'],
     ] as const) {
-      const answer = await perceiver.observe(await frameAt(dir, name));
+      const frame = name.endsWith('.png') ? await frameFromPng(dir, name) : await frameAt(dir, name);
+      const answer = await perceiver.observe(frame);
       expect(answer.screen, name).toBe('unknown');
     }
   });

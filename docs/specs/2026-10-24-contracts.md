@@ -166,11 +166,18 @@ panel — the speaker's caption sits on the bottom line and the same yellow cont
 it, so the caption and the mark are the screen and the tap point is the mark's own centroid. Measured
 on `testdata/screens/2026-11-14-story-narration/` (the live frames that stalled the 01:37 and 01:49
 runs, unnamed 0.20 for 180 s while 爱丽丝 waited on the mark): caption 0.022–0.041 of its band — the
-short line is the floor's own measurement — mark 0.0029–0.0036, centroid (1192,1005) at 1920×1080.
-The caption floor (0.018) sits above the loot card's 0.0140 and below the shortest measured line; the
-mark floor sits below both scenes' 0.0029. The **inn-rest** scene and the **loot card** both carry the
-same mark at the same point, so the caption is the separator there and the composite's order
-(`src/perception/reader-set.ts` lists the rest and the loot reader first) keeps those frames their own.
+short line is the floor's own measurement — and a **cluster** of 72 warm px whose box is 0.007 × 0.013
+with its centre at (0.621, 0.933) at 1920×1080.
+
+The mark is a cluster, not a share of a fixed box: the first draft's 0.002 share also fired on the
+**world map** (live 2026-11-14 02:24 — 0.054 of its parchment, the loop tapped the map's 关闭 button
+in a reopen loop). The rule is therefore the caption floor (0.018, above the loot card's 0.0140 and
+below the shortest measured line) plus one small warm glyph: box width ≤ 0.02, height ≤ 0.03, centre
+inside (0.60–0.65, 0.90–0.96). The corpus separates: the narration 72 px / 0.007 × 0.013; the loot
+card 28 px at the same centre (its caption stays below the floor); the world map 2290 px over
+0.265 × 0.156; the battle 1127 / 0.294 × 0.110; the town 468 / 0.314 × 0.056; Dungeon Select 416 /
+0.207 × 0.024; the inn-rest bar 29 / 0.201 × 0.013. The inn-rest and loot frames are also named by
+their own readers first (`src/perception/reader-set.ts`).
 
 `ui-menu` is **any page of the UI knowledge base** (operator, 2026-11-06: *locate a button with its name
 → tap → locate sub-page buttons → locate exit back to the parent*). The knowledge base
