@@ -161,6 +161,16 @@ continue mark 0.0031–0.0040 of its band against **0.0000 on every other record
 observation carries the tap point (0.5, 0.529); the World advances the box one tap per pace, and the
 screen behind it is the next tick's business.
 
+The same screen covers a **story cutscene** (operator, 2026-11-14): the full-screen narration has no
+panel — the speaker's caption sits on the bottom line and the same yellow continue mark is drawn under
+it, so the caption and the mark are the screen and the tap point is the mark's own centroid. Measured
+on `testdata/screens/2026-11-14-story-narration/` (the live frame that stalled the 01:37 run, unnamed
+0.20 for 180 s while 爱丽丝 waited on the mark): caption 0.030–0.041 of its band, mark 0.0029–0.0036,
+centroid (1192,1005) at 1920×1080. The floors sit above the loot card's caption (0.018) and below
+both scenes' mark; the **inn-rest** scene carries the same caption and mark, so it is a known
+collision and the composite's order (`src/perception/reader-set.ts` lists the rest first) is what keeps
+that frame `inn-rest`.
+
 `ui-menu` is **any page of the UI knowledge base** (operator, 2026-11-06: *locate a button with its name
 → tap → locate sub-page buttons → locate exit back to the parent*). The knowledge base
 (`src/ui/pages.ts`) records pages as a directed graph: a page's buttons are `enter`, `exit` or `other`,

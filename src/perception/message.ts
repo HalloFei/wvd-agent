@@ -18,6 +18,16 @@
  *
  * The four facts together are the screen: a panel alone is any dialog, an arrow alone is any list's
  * cursor. The name exists so the box is answered once and the loop moves on.
+ *
+ * **The narration layout** (operator, 2026-11-14): the game's story cutscenes are the same moment
+ * without the panel — a full-screen scene, the speaker's caption on the bottom-left line, the AUTO
+ * bar, and the same yellow continue mark at the bottom. `testdata/screens/2026-11-14-story-narration/`
+ * is the live frame that stalled the 01:37 three-cycle run (unnamed, 0.20, for 180 s while 爱丽丝
+ * waited on the mark): caption share 0.030-0.041, mark share 0.0029-0.0036, mark centroid (1192,1005).
+ * The boxes and thresholds are the inn-rest scene's own measurements (perception/inn-rest.ts): the
+ * rest scene carries caption 0.034 and mark 0.0030 too, so **that** layout is a known collision and
+ * the composite's order is what keeps it `inn-rest` (reader-set.ts lists the rest before this one).
+ * Between them: the loot card (caption 0.018, below the floor) and the 3-D view (no mark) stay unnamed.
  */
 import type { Frame, Observation, Perceiver, Point, RgbaImage } from '../contracts.ts';
 
@@ -39,6 +49,16 @@ const ARROW_BAND = { x0: 0.6, x1: 0.68, y0: 0.58, y1: 0.68 } as const;
 const ARROW_MIN_FRACTION = 0.002;
 /** The tap point: the panel's centre, fractions of the frame. */
 export const MESSAGE_TAP = { x: 0.5, y: 0.529 } as const;
+
+/**
+ * The narration layout: the caption line and the continue mark, in the bands the inn-rest scene was
+ * measured on (perception/inn-rest.ts). The word floor sits above the loot card's 0.018 (the nearest
+ * recorded caption) and below the narration's 0.030; the mark floor below both scenes' 0.0029.
+ */
+const NARRATION_CAPTION = { x0: 0.30, x1: 0.70, y0: 0.78, y1: 0.86 } as const;
+export const NARRATION_CAPTION_MIN = 0.025;
+const NARRATION_MARK = { x0: 0.55, x1: 0.70, y0: 0.90, y1: 0.97 } as const;
+export const NARRATION_MARK_MIN = 0.002;
 
 const lumaOf = (r: number, g: number, b: number): number => (r * 299 + g * 587 + b * 114) / 1_000;
 
@@ -99,7 +119,50 @@ export function messageFacts(image: RgbaImage): MessageFacts {
   };
 }
 
-/** Names the game's one-off message box; unknown when the panel, its caption or its arrow is absent. */
+/** The narration layout's two facts, and the mark's own centroid as the tap point. */
+export interface NarrationFacts {
+  readonly caption: number;
+  readonly mark: number;
+  readonly markAt: Point | null;
+}
+
+export function narrationFacts(image: RgbaImage): NarrationFacts {
+  const { data, width, height } = image;
+  let ink = 0;
+  let area = 0;
+  for (let y = Math.round(height * NARRATION_CAPTION.y0); y < Math.round(height * NARRATION_CAPTION.y1); y += 1) {
+    for (let x = Math.round(width * NARRATION_CAPTION.x0); x < Math.round(width * NARRATION_CAPTION.x1); x += 1) {
+      const offset = (y * width + x) * 4;
+      area += 1;
+      if (data[offset]! > 120 && data[offset + 1]! > 120 && data[offset + 2]! > 120) ink += 1;
+    }
+  }
+  let count = 0;
+  let sumX = 0;
+  let sumY = 0;
+  let markArea = 0;
+  for (let y = Math.round(height * NARRATION_MARK.y0); y < Math.round(height * NARRATION_MARK.y1); y += 1) {
+    for (let x = Math.round(width * NARRATION_MARK.x0); x < Math.round(width * NARRATION_MARK.x1); x += 1) {
+      const offset = (y * width + x) * 4;
+      markArea += 1;
+      const r = data[offset]!;
+      const g = data[offset + 1]!;
+      const b = data[offset + 2]!;
+      if (r > 150 && g > 110 && b < 90 && r - b > 80) {
+        count += 1;
+        sumX += x;
+        sumY += y;
+      }
+    }
+  }
+  return {
+    caption: area === 0 ? 0 : ink / area,
+    mark: markArea === 0 ? 0 : count / markArea,
+    markAt: count === 0 ? null : { x: Math.round(sumX / count), y: Math.round(sumY / count) },
+  };
+}
+
+/** Names the game's one-off message box and the story narration; unknown when neither layout is there. */
 export class MessagePerceiver implements Perceiver {
   async observe(frame: Frame): Promise<Observation> {
     const unknown: Observation = { screen: 'unknown', atMs: frame.atMs, confidence: 0 };
@@ -111,13 +174,20 @@ export class MessagePerceiver implements Perceiver {
     }
     if (image.width < 64 || image.height < 64) return unknown;
     const facts = messageFacts(image);
-    if (facts.topBorder < BORDER_MIN_RUN || facts.bottomBorder < BORDER_MIN_RUN) return unknown;
-    if (facts.captionInk < CAPTION_MIN_INK || facts.arrow < ARROW_MIN_FRACTION) return unknown;
-    return {
-      screen: 'message',
-      atMs: frame.atMs,
-      confidence: 0.85,
-      at: { x: Math.round(image.width * MESSAGE_TAP.x), y: Math.round(image.height * MESSAGE_TAP.y) },
-    };
+    if (facts.topBorder >= BORDER_MIN_RUN && facts.bottomBorder >= BORDER_MIN_RUN
+      && facts.captionInk >= CAPTION_MIN_INK && facts.arrow >= ARROW_MIN_FRACTION) {
+      return {
+        screen: 'message',
+        atMs: frame.atMs,
+        confidence: 0.85,
+        at: { x: Math.round(image.width * MESSAGE_TAP.x), y: Math.round(image.height * MESSAGE_TAP.y) },
+      };
+    }
+    // The narration layout: the same one-tap moment without the panel (see the header).
+    const narration = narrationFacts(image);
+    if (narration.caption >= NARRATION_CAPTION_MIN && narration.mark >= NARRATION_MARK_MIN && narration.markAt !== null) {
+      return { screen: 'message', atMs: frame.atMs, confidence: 0.7, at: narration.markAt };
+    }
+    return unknown;
   }
 }

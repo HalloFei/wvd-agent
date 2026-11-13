@@ -3,7 +3,14 @@ import jpeg from 'jpeg-js';
 import { describe, expect, it } from 'vitest';
 import type { Frame, RgbaImage } from '../src/contracts.ts';
 import { CompositePerceiver } from '../src/perception/composite.ts';
-import { MESSAGE_TAP, MessagePerceiver, messageFacts } from '../src/perception/message.ts';
+import {
+  MESSAGE_TAP,
+  MessagePerceiver,
+  NARRATION_CAPTION_MIN,
+  NARRATION_MARK_MIN,
+  messageFacts,
+  narrationFacts,
+} from '../src/perception/message.ts';
 
 const MESSAGE = new URL('../testdata/screens/2026-11-06-message/', import.meta.url);
 const INN = new URL('../testdata/screens/2026-11-06-inn/', import.meta.url);
@@ -14,6 +21,8 @@ const HARKEN = new URL('../testdata/screens/2026-11-03-harken-menu/', import.met
 const LOOT = new URL('../testdata/chest/2026-10-31-loot/', import.meta.url);
 const LIST = new URL('../testdata/screens/2026-10-24-ffxi/', import.meta.url);
 const PAGE = new URL('../testdata/screens/2026-11-03-character-page/', import.meta.url);
+const STORY = new URL('../testdata/screens/2026-11-14-story-narration/', import.meta.url);
+const TOWN = new URL('../testdata/screens/2026-11-07-town-live/', import.meta.url);
 
 async function imageAt(dir: URL, name: string): Promise<RgbaImage> {
   const decoded = jpeg.decode(await readFile(new URL(name, dir)), { useTArray: true });
@@ -43,6 +52,22 @@ describe("the game's one-off message box", () => {
     }
   });
 
+  it('names a story cutscene by its caption and continue mark, and taps the mark', async () => {
+    // Live 2026-11-14 01:37: the three-cycle run's town return played 爱丽丝's story scene, nothing
+    // named it (0.20 for 180 s), and the run stopped with the mark waiting to be tapped.
+    const perceiver = new MessagePerceiver();
+    const answer = await perceiver.observe(await frameAt(STORY, 'narration-1920.jpg'));
+    expect(answer.screen).toBe('message');
+    if (answer.screen !== 'message') throw new Error('unreachable');
+    // The mark's own centroid, as the game draws it — not a constant.
+    expect(answer.at?.x).toBeGreaterThan(0.6 * 1920);
+    expect(answer.at?.y).toBeGreaterThan(0.88 * 1080);
+    expect(answer.confidence).toBeGreaterThanOrEqual(0.5);
+    const facts = narrationFacts(await imageAt(STORY, 'narration-1920.jpg'));
+    expect(facts.caption).toBeGreaterThanOrEqual(NARRATION_CAPTION_MIN);
+    expect(facts.mark).toBeGreaterThanOrEqual(NARRATION_MARK_MIN);
+  });
+
   it('does not fire on the screens around it', async () => {
     const perceiver = new MessagePerceiver();
     for (const [dir, name] of [
@@ -56,6 +81,9 @@ describe("the game's one-off message box", () => {
       [LOOT, 'loot-00.jpg'],
       [LIST, 'dungeon-select.jpg'],
       [PAGE, 'benjamin-page.jpeg'],
+      // The narration layout's nearest false positive: the town's caption band is 0.067 bright ink —
+      // brighter than a cutscene's — and only the continue mark (0.0000 here) refuses it.
+      [TOWN, 'town-1920.jpg'],
     ] as const) {
       const answer = await perceiver.observe(await frameAt(dir, name));
       expect(answer.screen, name).toBe('unknown');
