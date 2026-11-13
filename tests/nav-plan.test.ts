@@ -372,6 +372,20 @@ describe('nav-plan: TAP, the leave poll and LEFT', () => {
     return next(state, viewOf(2_000, { screen, level: 2 }));
   };
 
+  it('does not let the tap phase ceiling erase a late arrival', () => {
+    const state: SessionState = {
+      ...createSessionState(TARGET, 'entry', 0),
+      phase: 'tap',
+      level: 2,
+      lastEvidence: 'tap-issued',
+      attempts: { taps: 1, drags: 0, zoomPresses: 0 },
+      phaseAtMs: 0,
+    };
+    const step = next(state, viewOf(60_000, { screen: 'dungeon-select', level: 2 }));
+    if (step.decision.kind !== 'done') throw new Error('expected the late arrival to be accepted');
+    expect(step.decision.outcome.ok && step.decision.outcome.entered).toBe('dungeon-select');
+  });
+
   it('expects only the target entry screen after a leave tap', () => {
     const pair = pairFor(TARGET, { x: 228, y: 0 }, 2);
     const step = next(

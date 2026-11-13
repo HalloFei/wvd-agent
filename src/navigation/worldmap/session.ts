@@ -117,7 +117,8 @@ class Session implements TravelSession {
     // A site icon/name on the frame is the world map, even when the screen classifier missed it (a
     // map-opening fade once read as inn-rest). This is the map's own high-recall evidence; it runs
     // only when the screen is not already the map.
-    const effectiveScreen = screen === 'worldmap' || siteEvidence(image, this.#state.target)
+    const effectiveScreen = screen === 'worldmap'
+      || (this.#state.attempts.taps === 0 && siteEvidence(image, this.#state.target))
       ? 'worldmap'
       : screen;
     if (this.#env.perceive !== undefined) return this.#env.perceive(frame, effectiveScreen);
