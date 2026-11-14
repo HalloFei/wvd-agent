@@ -1912,6 +1912,12 @@ export class WvdWorld implements World {
         }
         return;
       }
+      // Once the confirmation is answered the visit belongs to the gate: tapping 返回/离开 on the frames
+      // that follow is what cancelled a committed rest (2026-11-06), and run I tapped 返回 twice one
+      // second after 确定 (19:42:22) — the rest scene never came and the visit ran to its bound. The
+      // gate ends the visit on the inn page that follows the rest (operator 2026-11-13); once the gate
+      // is gone, this branch leaves the inn as before.
+      if (this.#innRested && this.#restGate !== null) return;
       // The **confirmation** answers from its own row (2026-11-14). Run H's cycle 3 sat on this dialog
       // for its whole 90 s bound with neither of the branch's silent gates saying why: the pacer's
       // two-stable-frames rule and "a command is still in flight". A dialog whose 确定 row the reader

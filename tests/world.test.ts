@@ -4846,6 +4846,48 @@ describe("the cycle's rest", () => {
     expect(world.isRunning()).toBe(false);
   });
 
+  it('does not back out of the inn once the confirmation is answered', async () => {
+    // Live 2026-11-14 19:42 (run I): 确定 at 19:42:22, then 返回 at :22 and :23 — the branch backed out
+    // of the rest it had just committed (the 2026-11-06 cancelling pattern) and the rest scene never
+    // came. With the gate armed, the inn page after the confirmation is the gate's, not the branch's.
+    const { task, definition } = restTask(5_000);
+    const { world, host, actuator, perceiver, clock } = makeWorld({
+      observation: farmMap,
+      task,
+      policy: createTaskPolicy(() => definition, routePolicy),
+      cfg: { cycles: 1 },
+    });
+    await started(world, host);
+    await world.tick();                                  // the gate arms: the inn control tap
+
+    const room: Observation = { screen: 'inn', atMs: 200, confidence: 0.9, rows: [{ at: { x: 1114, y: 606 }, label: '标准房' }] };
+    perceiver.observation = room;
+    clock.advance(100);
+    await world.tick();                                  // the pacer: the first inn frame is not stable yet
+    clock.advance(100);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 1114,606');
+
+    const confirm: Observation = {
+      screen: 'inn', atMs: 200, confidence: 0.9,
+      rows: [{ at: { x: 854, y: 675 }, label: '取消' }, { at: { x: 1062, y: 675 }, label: '确定' }],
+    };
+    perceiver.observation = confirm;
+    clock.advance(800);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe('tap 1062,675');
+
+    // The page still offers only 返回 (the dialog closing): once the confirmation is committed this
+    // branch must not tap it.
+    const closing: Observation = { screen: 'inn', atMs: 200, confidence: 0.9, rows: [{ at: { x: 1114, y: 660 }, label: '返回' }] };
+    perceiver.observation = closing;
+    clock.advance(800);
+    await world.tick();
+    expect(actuator.calls.includes('tap 1114,660')).toBe(false);
+    expect(host.logRecords.some((line) => line.message.includes('the inn: leave'))).toBe(false);
+    expect(world.isRunning()).toBe(true);
+  });
+
   it('bounds a rest page that goes back to being named the inn and stays there', async () => {
     // Live 2026-11-14 19:02 (run G): after 住宿 and 标准房 the screen flicked unknown -> inn, the gate
     // moved to its rest phase, and the "dialog is still closing" return sat above the bound: the visit
