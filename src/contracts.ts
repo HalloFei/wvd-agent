@@ -494,13 +494,15 @@ export interface TaskClimb {
 }
 
 /**
- * The cycle's rest (operator rule 2026-11-06): a cycle ends where it began — asleep at the inn.
+ * The cycle's rest (operator rule 2026-11-06): a **rest cycle** ends where it began — asleep at the
+ * inn — and every other cycle ends at the Dungeon Select page (2026-11-14, `every` below).
  *
  * `at` is the rest town's **inn control** on the town view, measured 2026-11-06 at 1920×1080: one
  * tap opens the innkeeper's dialog, and from there the inn plug-in rests the party (its rows are
  * the dialogue's own evidence). `timeoutMs` bounds the visit: the whole thing — the three dialogs,
  * the rest scene, the after-rest box and the way out — measured 23 s, and a visit that has not
- * taken the party by then is given up on so an unattended run cannot wedge on one missed tap.
+ * taken the party by then is given up on so an unattended run cannot wedge on one missed tap. A
+ * cycle whose rest is not due never taps `at`.
  *
  * `every` is the cadence (operator, 2026-11-14): one rest every this many cycles. Absent means 1 —
  * every cycle, the rule as first written. The rest is due **after** a finished cycle whose count is

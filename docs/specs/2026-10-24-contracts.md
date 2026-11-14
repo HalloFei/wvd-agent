@@ -821,12 +821,15 @@ export interface TaskClimb {
 }
 
 /**
- * The cycle's rest (operator rule 2026-11-06): a cycle ends where it began — asleep at the inn.
+ * The cycle's rest (operator rule 2026-11-06): a **rest cycle** ends where it began — asleep at the
+ * inn — and every other cycle ends at the Dungeon Select page (2026-11-14, `every` below).
  *
  * `at` is the rest town's **inn control** on the town view (measured 2026-11-06 at 1920×1080: the
  * 旅店 entry, one tap), and `timeoutMs` bounds the visit — three dialogs, the rest scene, the
- * after-rest box and the way out measured 23 s. The World taps `at` after the exit script and counts
- * the cycle once the party is back on the town's own screen; the dialogs are the inn plug-in's.
+ * after-rest box and the way out measured 23 s. The World taps `at` on a cycle whose rest is due (the
+ * leave's arrival in town, or a scripted exit's end) and counts that cycle once the party is back on
+ * the town's own screen; the dialogs are the inn plug-in's. A cycle whose rest is not due is counted on
+ * the Dungeon Select page and never taps `at`.
  * A visit that has not taken the party by `timeoutMs` is given up on with a warning, so one missed
  * tap cannot wedge an unattended run.
  *

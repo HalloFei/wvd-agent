@@ -986,8 +986,8 @@ rest is due. `rest.every` decides — default 1 (every cycle, the 2026-11-06 rul
 sets 3 — and the cycle now ending is `#cyclesDone + 1`, so with `every: 3` the rests fall on cycles
 3, 6 and 9.
 
-Three exits, named: **exit-to-harken** is the shared leg (the E check 移動至宝箱, F 移動至出口, the walk,
-the matched 归还 row); **exit-to-floor-select** ends a non-rest cycle on the select page, whose count
+Three exits, named: **exit-to-harken** is the shared leg (the E check 移動至宝箱, F 移動至出口, the walk, the map
+re-read, F again on the entry floor, the matched 归还 row); **exit-to-floor-select** ends a non-rest cycle on the select page, whose count
 is taken there and whose re-entry is the orientation travelling the zone row back in — no town walk,
 no inn; **exit-to-town** is the rest cycle's, whose leave continues to the town site and taps
 `rest.at`. A task with no `rest` block has no cadence and ends as it always has.

@@ -87,7 +87,7 @@ cycles 3, 6 and 9) -> the current town + inn gate; not due -> `#finishCycle(fals
 the orientation, which already travels from `dungeon-select` to the zone (`policy/orient.ts:90-92`).
 The cycle counts when the select page is reached, exactly once per cycle.
 **Tests**: schema (every accepted/rejected/defaulted); `tests/leave.test.ts` (arrived at the select when the
-destination says so; travel when it says town); `tests/world.test.ts` (a two-cycle run with `every: 3`:
+destination says so; travel when it says town); `tests/world.test.ts` (a three-cycle run with `every: 3`:
 cycle 1 ends at the select with no inn visit, the third cycle visits the inn; the orientation re-enters the
 floor from the select each non-rest cycle).
 
