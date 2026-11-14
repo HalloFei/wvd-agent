@@ -126,6 +126,15 @@ The World's inn plug-in reads these rows and rests, one tap per pace. The task f
 the 旅店 control the World taps when the exit script brings the party back, and `rest.timeoutMs`
 (90 s) bounds the visit.
 
+The cycle's end is the cadence's (2026-11-14). A cycle finishes at the **Dungeon Select** page (§4.3)
+— `rest.at` is not tapped — unless a rest is due, and the task file's `rest.every` decides: default 1
+(every cycle), `ffxi-4f` sets 3, so cycles 3, 6 and 9 rest. The shared leg is **exit-to-harken**: the E
+check, F, the walk, and 归还 on the harken page. From there **exit-to-floor-select** ends a non-rest
+cycle on the select page, and the orientation travels the zone row back in; **exit-to-town** is the
+rest cycle's, whose leave continues to the town site and taps `rest.at`. A task with no `rest` has no
+cadence and ends as it always has. A scripted `exit` honours the cadence too, but it cannot stop at
+the select page, so a not-due cycle ends in the town without the inn.
+
 ### 4.2 Open the world map (from town)
 
 - The parchment-with-pin button at the bottom right, about **(1185, 1023)**, opens the world map.

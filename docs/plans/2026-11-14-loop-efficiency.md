@@ -82,7 +82,8 @@ Everything else is unchanged. Document the three exits in the module comment.
 **World** (`src/world.ts`): build the leave context with the cycle's destination — a rest cycle (as decided
 by the counter) keeps `to`/town, a non-rest cycle ends at the select. At the leave's arrival, the cycle-end
 path (today `#beginRestGate`) decides: rest task absent -> finish the cycle as today; rest due
-(`cyclesDone % every === 0`) -> the current town + inn gate; not due -> `#finishCycle(false)` and re-arm
+(`(#cyclesDone + 1) % every === 0` — the cycle now ending is `#cyclesDone + 1`, so `every: 3` rests on
+cycles 3, 6 and 9) -> the current town + inn gate; not due -> `#finishCycle(false)` and re-arm
 the orientation, which already travels from `dungeon-select` to the zone (`policy/orient.ts:90-92`).
 The cycle counts when the select page is reached, exactly once per cycle.
 **Tests**: schema (every accepted/rejected/defaulted); `tests/leave.test.ts` (arrived at the select when the

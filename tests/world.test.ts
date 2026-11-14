@@ -4289,7 +4289,7 @@ describe('the cycle boundary', () => {
     // The operator's cadence (2026-11-14): one rest every three cycles. Cycles 1 and 2 end at the
     // Dungeon Select page — exit-to-floor-select — and the orientation re-enters the zone from it;
     // the third walks out to the town and the inn (exit-to-town). exit-to-harken is the leg both
-    // kinds share: F on the farm floor, the walk, F again on the entry floor, the harken page.
+    // kinds share: the E check (移動至宝箱), one F (移動至出口), the walk, and 归还 on the harken page.
     const loop = makeBoundaryWorld();
     await started(loop.world, loop.host);
     const said = (text: string): boolean => loop.host.logRecords.some((line) => line.message.includes(text));
@@ -4574,14 +4574,17 @@ describe("the cycle's rest", () => {
     map: { floorTitle: 'B1F', titleKey: FARM, player: { x: 19, y: 21 }, origin: { x: 960, y: 540 }, icons: [] },
   };
 
-  function restTask(timeoutMs: number): { task: SessionTask; definition: TaskDefinition } {
+  function restTask(
+    timeoutMs: number,
+    every?: number,
+  ): { task: SessionTask; definition: TaskDefinition } {
     const definition: TaskDefinition = {
       id: 'ffxi-4f',
       label: '[Chest] FFXI 4F',
       floor: { titleKey: FARM },
       goal: { site: 'ffxi-gcn', zone: 'ffxi-zone3' },
       exit: { timeoutMs: 1_000, steps: [{ op: 'tap' as const, at: [1, 2] as const }] },
-      rest: { at: INN_AT, timeoutMs },
+      rest: { at: INN_AT, timeoutMs, ...(every === undefined ? {} : { every }) },
     };
     const task: SessionTask = {
       enter: async () => ({ ok: true, steps: 0, ms: 0 }),
@@ -4779,6 +4782,41 @@ describe("the cycle's rest", () => {
     expect(host.logRecords.some((line) => line.message.includes('the start-of-run rest did not return to the inn'))).toBe(true);
     expect(world.isRunning()).toBe(true);
     expect(host.logRecords.some((line) => line.message.includes('cycle 1 done'))).toBe(false);
+  });
+
+  it('rests a scripted exit only on the cycle the cadence earns', async () => {
+    // Whole-branch review (2026-11-14), item 1: a scripted exit called `#beginRestGate()` directly, so
+    // `rest.every` was ignored on that form and every cycle rested. It makes the same cycle-end
+    // decision the leave does now: the scripted form cannot stop at the Dungeon Select page — its steps
+    // end where they were written — so a cycle whose rest is not due ends in the town without the inn,
+    // and only the due one takes today's gate.
+    const { task, definition } = restTask(90_000, 3);
+    const { world, host, actuator, clock } = makeWorld({
+      observation: farmMap,
+      task,
+      policy: createTaskPolicy(() => definition, routePolicy),
+      cfg: { cycles: 3 },
+    });
+    await started(world, host);
+    const innTap = `tap ${INN_AT.x},${INN_AT.y}`;
+    const finished = (cycle: number): boolean =>
+      host.logRecords.some((line) => line.message.includes(`cycle ${cycle} done; orienting back to the farm`));
+
+    // Cycles 1 and 2 (1 and 2 of every 3): the exit script completes and the cycle finishes unrested.
+    for (const cycle of [1, 2]) {
+      clock.advance(800);
+      await world.tick();
+      expect(finished(cycle), `cycle ${cycle} finishes`).toBe(true);
+      expect(host.logRecords.some((line) => line.message.includes(`cycle ${cycle} is not a rest cycle`))).toBe(true);
+      expect(actuator.calls, `cycle ${cycle} taps no inn`).not.toContain(innTap);
+    }
+
+    // Cycle 3 (3 of every 3): the rest is due and takes today's gate.
+    clock.advance(800);
+    await world.tick();
+    expect(actuator.calls.at(-1)).toBe(innTap);
+    expect(host.logRecords.some((line) => line.message.includes('the cycle ends with a rest at the inn'))).toBe(true);
+    expect(world.isRunning()).toBe(true);
   });
 });
 

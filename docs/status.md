@@ -978,7 +978,27 @@ cannot wedge the 99-cycle run.
 unrested timeout; `tests/task-schema.test.ts` the rest block and its refusals. A task whose floor
 cycle has no inn simply carries no `rest` and behaves as before.
 
+## A cycle ends at the Dungeon Select page unless a rest is due (2026-11-14)
 
+The rule above is now the every-cycle case of a cadence (operator, 2026-11-14). A cycle finishes at
+the **Dungeon Select** page the harken's 归还 opened, and walks out to the town to rest only when a
+rest is due. `rest.every` decides — default 1 (every cycle, the 2026-11-06 rule), `tasks/ffxi-4f.json`
+sets 3 — and the cycle now ending is `#cyclesDone + 1`, so with `every: 3` the rests fall on cycles
+3, 6 and 9.
+
+Three exits, named: **exit-to-harken** is the shared leg (the E check 移動至宝箱, F 移動至出口, the walk,
+the matched 归还 row); **exit-to-floor-select** ends a non-rest cycle on the select page, whose count
+is taken there and whose re-entry is the orientation travelling the zone row back in — no town walk,
+no inn; **exit-to-town** is the rest cycle's, whose leave continues to the town site and taps
+`rest.at`. A task with no `rest` block has no cadence and ends as it always has.
+
+The scripted `exit` form makes the same decision, but its steps end where they were written, so it
+cannot stop at the select page: a cycle whose rest is not due ends in the town without the inn, never
+a rest the cycle did not earn.
+
+`tests/world.test.ts` pins the three-cycle boundary (`every: 3`: cycles 1 and 2 end at the select and
+re-enter, the third travels to `vnh` and taps the inn) and the scripted form's cadence;
+`tests/leave.test.ts` the policy's `arrivedAt`; `tests/task-schema.test.ts` the `every` field.
 
 
 ## The battle read: the frame colour, and the first frame is too early (2026-11-03)

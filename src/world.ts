@@ -3782,9 +3782,12 @@ export class WvdWorld implements World {
     this.#stages.release('stage');
     this.#staging = null;
     if (name !== 'exit') return true;
-    // The cycle ends where it began: asleep at the inn (operator rule 2026-11-06). The same gate
-    // closes a scripted exit and a leave goal, so the two cannot drift.
-    await this.#beginRestGate();
+    // The cycle's end is the cadence's on this form too (contracts §10, 2026-11-14): the same decision
+    // the leave's arrival makes, so a scripted exit cannot rest a cycle that did not earn it. The
+    // scripted form cannot stop at the Dungeon Select page — its steps end where they were written —
+    // so a cycle whose rest is not due ends in the town without the inn, and only a due rest takes
+    // today's gate.
+    await this.#endCycleArrived(false);
     return true;
   }
 
@@ -4163,13 +4166,18 @@ export class WvdWorld implements World {
       return;
     }
     if (atSelect) {
-      this.#host?.log.info(
-        `wvd: cycle ${this.#cyclesDone + 1} ends at the dungeon select; no rest is due (one rest every ${this.#restEvery()} cycles)`,
-      );
+      // The select is this cycle's end only when the rest is not due (see `#leaveArrival`). The message
+      // asks the policy rather than repeating it, so it cannot claim "no rest is due" if the arrival
+      // is ever relaxed.
+      const cadence = `one rest every ${this.#restEvery()} cycles`;
+      this.#host?.log.info(this.#restDue()
+        ? `wvd: cycle ${this.#cyclesDone + 1} ends at the dungeon select with a rest still due (${cadence})`
+        : `wvd: cycle ${this.#cyclesDone + 1} ends at the dungeon select; no rest is due (${cadence})`);
     } else if (this.#task?.rest !== undefined) {
       // The party stands in the town on a cycle the cadence did not spend an inn visit on: the walk
-      // out happened for some other reason (an interrupted leave, a frame the game chose). The
-      // cadence wins, and the cycle ends here rather than resting a cycle that did not earn it.
+      // out happened without a due rest (an interrupted leave, a frame the game chose, or a scripted
+      // exit, which cannot stop at the select page). The cadence wins, and the cycle ends here rather
+      // than resting a cycle that did not earn it.
       this.#host?.log.info(
         `wvd: cycle ${this.#cyclesDone + 1} is not a rest cycle (one rest every ${this.#restEvery()} cycles); the cycle ends without the inn`,
       );
