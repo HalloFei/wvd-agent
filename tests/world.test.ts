@@ -3962,6 +3962,47 @@ describe('the exit goal', () => {
     expect(loop.host.logRecords.some((line) => line.message.includes('the heal starts'))).toBe(false);
   });
 
+  it('walks to the 楼梯-门 when the exit key changes nothing: the mouse fallback', async () => {
+    // Live 2026-11-14 17:11: the map legend binds 移動至出口 to Shift+F, so the plain F the action sends
+    // was inert; the leave then refused to re-press and sat until the stall stop. The 楼梯-门 icon is
+    // the same exit as a clickable cell — the orientation already walks to it that way — so one failed
+    // exit gets one mouse walk before it is called failed.
+    const base = farmMap();
+    if (base.screen !== 'dungeonmap') throw new Error('the fixture must be the farm map');
+    const withStairDoor: Observation = {
+      ...base,
+      map: { ...base.map, icons: [{ kind: 'stair-door', at: { x: 16, y: 26 } }] },
+    };
+    const { task } = leaveTask();
+    // This harness has no frame source for the walk's popup, so the walk itself is scripted to succeed;
+    // what is under test is that the failed key is answered by a walk at all.
+    const loop = makeWorld({
+      observation: withStairDoor,
+      task,
+      policy: createTaskPolicy(() => definition, routePolicy),
+      moveResult: { ok: true },
+      // The hard bound, not the stillness watch: the harness's frame clock makes the stillness one
+      // nondeterministic across these ticks, and the fallback is the same on either path.
+      cfg: { automoveArrivalTimeoutMs: 200 },
+    });
+    await started(loop.world, loop.host);
+
+    // The E check, the probe's answer, then F — which changes nothing.
+    await loop.world.tick();
+    loop.clock.advance(5_100);
+    await loop.world.tick();
+    loop.clock.advance(100);
+    await loop.world.tick();
+    expect(loop.actuator.calls).toEqual([`key ${CHEST_SCAN} 60`, `key ${SCAN.F} 60`]);
+
+    // The scene stands still with the map up: the fallback walks to the icon instead of latching.
+    loop.clock.advance(300);
+    await loop.world.tick();
+    expect(loop.host.logRecords.some((line) => line.message.includes('walking to the 楼梯-门'))).toBe(true);
+    expect(loop.host.logRecords.some((line) => line.message.includes('exit changed nothing; not sending it again'))).toBe(false);
+    expect(loop.world.isRunning()).toBe(true);
+  });
+
   it('taps the matched 归还 on the harken page instead of owning the loop with no driver', async () => {
     // Live run 7: 06:00:02 "leaving: walking to this floor exit with F", 06:00:20 STATE running |
     // harken-menu, 06:02:50 STATE stopped | harken-menu | nothing changed for 150 s. The leave owned

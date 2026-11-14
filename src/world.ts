@@ -713,7 +713,7 @@ interface InFlight {
   /** When this attempt was sent; a fallback restarts it, because that is a new attempt. */
   sinceMs: number;
   /** The minimap fallback was already asked for (operator rule, 2026-11-14). */
-  triedMinimap: boolean;
+  triedFallback: boolean;
   /** The last instant the arrival evidence moved; stillness is measured from here. */
   evidenceAtMs: number;
   /** The scene signature of the last frame measured, or null before the first measurement. */
@@ -1481,7 +1481,7 @@ export class WvdWorld implements World {
       kind: 'move',
       fromScreen: 'dungeon',
       sinceMs: now,
-      triedMinimap: false,
+      triedFallback: false,
       evidenceAtMs: now,
       signature: null,
       walking: true,
@@ -2570,6 +2570,7 @@ export class WvdWorld implements World {
         return false;
       }
       if (await this.#minimapFallback(inFlight, now)) return true;
+      if (await this.#exitIconFallback(inFlight, observation, now)) return true;
       this.#inFlight = null;
       this.#gaveUp(inFlight, { stillMs, waitedMs });
       return false;
@@ -2579,6 +2580,7 @@ export class WvdWorld implements World {
     const timeoutMs = isWalk ? this.#cfg.automoveArrivalTimeoutMs : this.#cfg.mapOpenTimeoutMs;
     if (waitedMs >= Math.max(1, timeoutMs)) {
       if (await this.#minimapFallback(inFlight, now)) return true;
+      if (await this.#exitIconFallback(inFlight, observation, now)) return true;
       this.#inFlight = null;
       this.#gaveUp(inFlight, { waitedMs, timeoutMs });
       return false;
@@ -2612,11 +2614,11 @@ export class WvdWorld implements World {
    * exactly as before.
    */
   async #minimapFallback(inFlight: InFlight, now: number): Promise<boolean> {
-    if (inFlight.kind !== 'open-map' || inFlight.triedMinimap) return false;
+    if (inFlight.kind !== 'open-map' || inFlight.triedFallback) return false;
     // The minimap is drawn on the dungeon's 3-D view only: a map key pressed anywhere else (the
     // escalation's blind fallback on a fade, a page) has no minimap to tap.
     if (inFlight.fromScreen !== 'dungeon') return false;
-    inFlight.triedMinimap = true;
+    inFlight.triedFallback = true;
     if (this.#cfg.dryRun) return false;
     const tapped = await this.#commands.openMapFallback();
     if (!tapped.ok) {
@@ -2630,6 +2632,40 @@ export class WvdWorld implements World {
     inFlight.signature = null;
     this.#lastProgressAtMs = now;
     this.#host?.log.info('wvd: open-map: the map key changed nothing; tapping the minimap');
+    return true;
+  }
+
+  /**
+   * The exit key changed nothing: walk to the **楼梯-门** with the mouse (operator rule, 2026-11-14).
+   *
+   * The live map's legend binds 移動至出口 to Shift+F, so the plain F the action sends is inert on the
+   * map (2026-11-14 17:11: F changed nothing, the map stayed up, and the leave deadlocked). The map's
+   * 楼梯-门 icon is the same exit as a clickable cell — the orientation already walks to it this way —
+   * so one failed `exit` gets one mouse walk to that icon before it is called failed.
+   */
+  async #exitIconFallback(inFlight: InFlight, observation: Observation, now: number): Promise<boolean> {
+    if (inFlight.kind !== 'exit' || inFlight.triedFallback) return false;
+    if (observation.screen !== 'dungeonmap') return false;
+    const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door');
+    if (stairDoor === undefined) {
+      this.#host?.log.warn('wvd: exit changed nothing and the map names no 楼梯-门 to walk to');
+      return false;
+    }
+    inFlight.triedFallback = true;
+    if (this.#cfg.dryRun) return false;
+    const walked = await this.#commands.automoveToTile(stairDoor.at, this.#pointerMode);
+    if (!walked.ok) {
+      this.#host?.log.warn(`wvd: the 楼梯-门 walk was refused (${walked.reason}); the exit key's failure stands`);
+      return false;
+    }
+    this.#pointerMode = true;
+    inFlight.sinceMs = now;
+    inFlight.evidenceAtMs = now;
+    inFlight.signature = null;
+    this.#lastProgressAtMs = now;
+    this.#host?.log.info(
+      `wvd: exit: the key changed nothing; walking to the 楼梯-门 at ${stairDoor.at.x},${stairDoor.at.y}`,
+    );
     return true;
   }
 
@@ -3193,7 +3229,7 @@ export class WvdWorld implements World {
           kind: 'open-chest',
           fromScreen: 'chest-qte',
           sinceMs: now,
-          triedMinimap: false,
+          triedFallback: false,
           evidenceAtMs: now,
           signature: null,
           walking: false,
@@ -4426,7 +4462,7 @@ export class WvdWorld implements World {
       kind,
       fromScreen,
       sinceMs: now,
-      triedMinimap: false,
+      triedFallback: false,
       // Stillness is measured from the first frame the command saw; the signature starts empty.
       evidenceAtMs: now,
       signature: null,
