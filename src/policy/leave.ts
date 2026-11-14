@@ -1,5 +1,6 @@
 /**
- * The leave goal (contracts §10, goal form): out of the dungeon, to the rest town.
+ * The leave goal (contracts §10, goal form): out of the dungeon — to the rest town on a rest cycle,
+ * to the Dungeon Select page on any other, where the next cycle begins.
  *
  * The exit used to be a **script** — a cursor of steps that assumed every earlier step had run from
  * the floor the script was written for. That is the defect the operator named (2026-11-09): an
@@ -7,7 +8,9 @@
  * the state the game is in**. On this floor the legal orders are few, and they are the frame's:
  *
  * - `town` → arrived: the cycle's rest gate takes over.
- * - `worldmap` / `dungeon-select` → travel to the leave destination.
+ * - `worldmap` → travel to the leave destination: the world map is never a cycle boundary.
+ * - `dungeon-select` → arrived when **this cycle's** leave ends here, else travel to the leave
+ *   destination.
  * - `dungeonmap` on the **farm floor** → `exit` (F, 移動至出口). The farm floor's way out is its own
  *   exit (the stair down); the harken page is **not** this floor's order — 归还 from here would leave
  *   the party somewhere no route has measured.
@@ -24,6 +27,18 @@
  *
  * There is no cursor, no step counter and no "current step": every tick starts from the frame. That
  * is the whole contract, and it is why an interrupted leave cannot resume on a stale assumption.
+ *
+ * The three exits, in the operator's words (2026-11-14):
+ *
+ * - **exit-to-harken**: farm floor → F (the floor's exit) → entry floor → F → the harken page.
+ * - **exit-to-floor-select**: the harken's 归还 → the Dungeon Select page. This is the cycle boundary
+ *   of a non-rest cycle; the orientation re-enters the zone from the page, so a party that never left
+ *   the dungeon farmed the same cycle again for the price of one walk to the select.
+ * - **exit-to-town**: Dungeon Select → the world map → the town site → the inn. A rest cycle only.
+ *
+ * Which one a cycle takes is `arrivedAt`: the World decides it from the cycle count and the rest's
+ * cadence (`rest.every`, absent = 1, every cycle), and `context.to` stays the town site the rest
+ * cycle travels to. The policy only obeys it.
  */
 import type { Observation, Point, ScreenId } from '../contracts.ts';
 import { isExpectedFloor } from '../tasks/steps.ts';
@@ -67,8 +82,14 @@ export type LeaveDecision =
 
 /** The goal plus the floor book the loop keeps: where to go, what it farms, and what it may cross. */
 export interface LeaveContext {
-  /** The catalogue id the leave travels to once the party is out of the dungeon. */
+  /** The catalogue id the leave travels to once the party is out of the dungeon (a rest cycle). */
   readonly to: string;
+  /**
+   * Where **this cycle's** leave ends (contracts §10, 2026-11-14): the town for a rest cycle, the
+   * Dungeon Select page for a cycle that ends there and re-enters from it. The World decides it from
+   * the cycle count and the rest's cadence; the leave goal (`TaskLeaveRoute`) stays the same.
+   */
+  readonly arrivedAt: 'town' | 'dungeon-select';
   /** The task's own floor: the one the farm works, and the one a harken page may never return from. */
   readonly farmFloor: string;
   /** Every floor of the site the loop can recognise, the farm floor included. */
@@ -101,8 +122,14 @@ export function nextLeaveStep(observation: Observation, context: LeaveContext): 
     case 'town':
       return { kind: 'arrived' };
     case 'worldmap':
-    case 'dungeon-select':
+      // The world map is a leg of exit-to-town, never the boundary: both cycle kinds travel from it.
       return { kind: 'command', command: { kind: 'travel', to: context.to } };
+    case 'dungeon-select':
+      // The harken's 归还 lands here. A non-rest cycle ends on this page (exit-to-floor-select); a
+      // rest cycle walks on to the town (exit-to-town), which is the only case `context.to` is for.
+      return context.arrivedAt === 'dungeon-select'
+        ? { kind: 'arrived' }
+        : { kind: 'command', command: { kind: 'travel', to: context.to } };
     case 'dungeonmap': {
       const kind = floorKind(observation.map.titleKey, context);
       // The farm floor and the site's other floors have the same order on this frame: F is the

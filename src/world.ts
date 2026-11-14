@@ -3991,14 +3991,19 @@ export class WvdWorld implements World {
     }
     const decision = this.#leaveDecision(observation);
     switch (decision.kind) {
-      case 'arrived':
-        // The exit is over: the claim goes with the episode, and the rest gate owns the cycle's end.
+      case 'arrived': {
+        // The exit is over: the claim goes with the episode, and this frame's page is the cycle's
+        // end. The log says where the leave actually ended, not where it used to end.
         this.#stages.release('exit');
         this.#leaveRefused = false;
         this.#lastProgressAtMs = this.#now();
-        this.#host?.log.info('wvd: the leave arrived in the town');
-        await this.#beginRestGate();
+        const atSelect = observation.screen === 'dungeon-select';
+        this.#host?.log.info(atSelect
+          ? 'wvd: the leave arrived at the dungeon select'
+          : 'wvd: the leave arrived in the town');
+        await this.#endCycleArrived(atSelect);
         return true;
+      }
       case 'yield':
         // A screen the loop's own branches or the route own (a chest, a fight, a loot card, a page,
         // the heal): press nothing and let the tick go on to the route, which finishes it.
@@ -4027,10 +4032,40 @@ export class WvdWorld implements World {
     if (route === undefined) return { kind: 'wait', reason: 'unnamed' };
     return nextLeaveStep(observation, {
       to: route.to,
+      // Where this cycle's leave ends (contracts §10, 2026-11-14): a rest cycle walks out to the
+      // town; any other cycle is over on the Dungeon Select page the harken's 归还 opened.
+      arrivedAt: this.#leaveArrival(),
       farmFloor: route.farmFloor,
       knownFloors: route.knownFloors,
       floor: this.#lastMapRead?.floor ?? null,
     });
+  }
+
+  /** The rest's cadence: one rest every this many cycles (absent = 1, every cycle). */
+  #restEvery(): number {
+    return Math.max(1, this.#task?.rest?.every ?? 1);
+  }
+
+  /**
+   * Whether the cycle now ending is a rest cycle. The rest is due **after** a finished cycle whose
+   * count is a multiple of the cadence: `#cyclesDone` counts the finished ones, so the cycle at the
+   * leave's arrival is `#cyclesDone + 1` — the count the cadence is read against.
+   */
+  #restDue(): boolean {
+    // No inn, no cadence: a task without a rest never rests, whatever the count.
+    if (this.#task?.rest === undefined) return false;
+    return (this.#cyclesDone + 1) % this.#restEvery() === 0;
+  }
+
+  /**
+   * Where this cycle's leave ends (contracts §10, 2026-11-14). A rest cycle keeps the town — the inn
+   * is its errand. A cycle whose rest is not due ends at the Dungeon Select page instead, so the run
+   * skips exit-to-town's walk and inn entirely and the orientation re-enters from the select. A task
+   * with no inn has no rest to schedule and keeps its leave to the town, as it always has.
+   */
+  #leaveArrival(): 'town' | 'dungeon-select' {
+    if (this.#task?.rest === undefined) return 'town';
+    return this.#restDue() ? 'town' : 'dungeon-select';
   }
 
   /** Send the one command the leave's frame allowed. */
@@ -4112,6 +4147,34 @@ export class WvdWorld implements World {
       default:
         return assertNever(command);
     }
+  }
+
+  /**
+   * The cycle's end at the leave's arrival (contracts §10, 2026-11-14). The cadence decides, not the
+   * page: a rest that is due takes today's gate — the inn control lives on the town view only — and
+   * a cycle whose rest is not due finishes here without tapping it. That is exit-to-floor-select:
+   * `#finishCycle` claims the orientation, which travels from the Dungeon Select page back into the
+   * zone (policy/orient.ts), so a non-rest cycle costs one walk to the select instead of
+   * exit-to-town's walk and inn. A task with no rest has no cadence, and ends as it always has.
+   */
+  async #endCycleArrived(atSelect: boolean): Promise<void> {
+    if (!atSelect && this.#restDue()) {
+      await this.#beginRestGate();
+      return;
+    }
+    if (atSelect) {
+      this.#host?.log.info(
+        `wvd: cycle ${this.#cyclesDone + 1} ends at the dungeon select; no rest is due (one rest every ${this.#restEvery()} cycles)`,
+      );
+    } else if (this.#task?.rest !== undefined) {
+      // The party stands in the town on a cycle the cadence did not spend an inn visit on: the walk
+      // out happened for some other reason (an interrupted leave, a frame the game chose). The
+      // cadence wins, and the cycle ends here rather than resting a cycle that did not earn it.
+      this.#host?.log.info(
+        `wvd: cycle ${this.#cyclesDone + 1} is not a rest cycle (one rest every ${this.#restEvery()} cycles); the cycle ends without the inn`,
+      );
+    }
+    await this.#finishCycle(false);
   }
 
   /**

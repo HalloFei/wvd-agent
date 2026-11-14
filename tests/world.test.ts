@@ -4148,6 +4148,211 @@ describe('the exit goal', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// The cycle boundary: the Dungeon Select page, with a rest every N cycles (operator, 2026-11-14)
+// ---------------------------------------------------------------------------------------------
+
+describe('the cycle boundary', () => {
+  const FARM = '000000007f3ffe007ffeff00220bb600';
+  const ENTRY = '0c0280000deff0000d7ffc0008c37000';
+  /** E, 移動至宝箱 (the chest check's key), as the fake actuator records it. */
+  const CHEST_SCAN = 0x12;
+  /** The row the leave must tap: the point the reader matched, not a constant. */
+  const BACK_ROW = 'tap 960,700';
+  const INN_AT: Point = { x: 916, y: 488 };
+  /** The inn's own room row, as the rest gate's tests drive it. */
+  const ROOM_ROW = 'tap 1114,606';
+
+  /** The farm floor's map with no chest drawn: the route's exit, and the E check's start. */
+  const farmMap = (): Observation => ({
+    screen: 'dungeonmap',
+    atMs: 100,
+    confidence: 0.9,
+    map: { floorTitle: 'B1F', titleKey: FARM, player: { x: 19, y: 21 }, origin: { x: 960, y: 540 }, icons: [] },
+  });
+
+  /** The harken page: the four measured rows, 归还 last. */
+  const harkenMenu = (): Observation => ({
+    screen: 'harken-menu',
+    atMs: 100,
+    confidence: 1,
+    rows: [
+      { at: { x: 960, y: 484 }, label: '第一区-城外-' },
+      { at: { x: 960, y: 556 }, label: '第二区-城内1F-' },
+      { at: { x: 960, y: 628 }, label: '第四区-城内2F深处-' },
+      { at: { x: 960, y: 700 }, label: '归还' },
+    ],
+  });
+
+  const selectPage: Observation = { screen: 'dungeon-select', atMs: 200, confidence: 0.9 };
+  const townPage: Observation = { screen: 'town', atMs: 200, confidence: 0.9 };
+  const innRoom: Observation = {
+    screen: 'inn', atMs: 300, confidence: 0.9, rows: [{ at: { x: 1114, y: 606 }, label: '标准房' }],
+  };
+  const innRest: Observation = { screen: 'inn-rest', atMs: 400, confidence: 0.75, at: { x: 794, y: 672 } };
+  const innBack: Observation = {
+    screen: 'inn', atMs: 500, confidence: 0.9, rows: [{ at: { x: 1114, y: 488 }, label: '住宿' }],
+  };
+
+  /** The operator's configuration (tasks/ffxi-4f.json): one rest every three cycles. */
+  const definition: TaskDefinition = {
+    id: 'ffxi-4f',
+    label: '[Chest] FFXI 4F',
+    floor: { titleKey: FARM },
+    goal: { site: 'ffxi-gcn', zone: 'ffxi-zone3' },
+    leave: { to: 'vnh' },
+    rest: { at: INN_AT, timeoutMs: 90_000, every: 3 },
+  };
+
+  function boundaryTask(): SessionTask {
+    return {
+      enter: async () => ({ ok: true, steps: 0, ms: 0 }),
+      runScript: async () => ({ ok: true, steps: 1, ms: 1 }),
+      abort: () => {},
+      orient: { goal: definition.goal!, floor: FARM },
+      leave: { to: 'vnh', farmFloor: FARM, knownFloors: [FARM, ENTRY] },
+      rest: definition.rest,
+    };
+  }
+
+  function makeBoundaryWorld() {
+    return makeWorld({
+      observation: farmMap(),
+      task: boundaryTask(),
+      policy: createTaskPolicy(() => definition, routePolicy),
+      cfg: { cycles: 3 },
+    });
+  }
+
+  /**
+   * The cycle's exit as far as the harken page: exit-to-harken. The E check on the farm floor's map,
+   * its no-chest answer, F (移動至出口), the walk, and the matched 归还 row. The presses this one
+   * cycle sent are returned, so each cycle's own commands can be asserted on their own.
+   */
+  async function exitToHarken(loop: ReturnType<typeof makeBoundaryWorld>): Promise<string[]> {
+    const from = loop.actuator.calls.length;
+    const E = `key ${CHEST_SCAN} 60`;
+    const F = `key ${SCAN.F} 60`;
+    const sent = (call: string): boolean => loop.actuator.calls.slice(from).includes(call);
+    // Every step here is polled for rather than assumed on a fixed tick: the pacer wants two frames
+    // of the same screen before an operation, and the World hands the tick to the leave only once the
+    // map has been read. The order is the exit's: E (移動至宝箱), its no-chest answer, F (移動至出口),
+    // the walk, the harken page, the matched 归还 row.
+    for (let index = 0; index < 4 && !sent(E); index += 1) {
+      loop.clock.advance(800);
+      await loop.world.tick();
+    }
+    expect(sent(E), 'the E check goes out').toBe(true);
+    loop.clock.advance(5_100);                     // the map stays up past the probe's window
+    await loop.world.tick();                       // the answer: the game has no reachable chest
+    for (let index = 0; index < 4 && !sent(F); index += 1) {
+      loop.clock.advance(800);
+      await loop.world.tick();
+    }
+    expect(sent(F), 'F walks the party to the floor exit').toBe(true);
+    loop.perceiver.observation = dungeonView;
+    loop.clock.advance(1_000);
+    await loop.world.tick();                       // the walk is outstanding: nothing is pressed
+    loop.perceiver.observation = harkenMenu();
+    loop.clock.advance(5_200);                     // the scene stands still: the walk has arrived
+    await loop.world.tick();
+    for (let index = 0; index < 5 && !sent(BACK_ROW); index += 1) {
+      loop.clock.advance(800);
+      await loop.world.tick();
+    }
+    return loop.actuator.calls.slice(from);
+  }
+
+  /** The harken's 归还 lands on the Dungeon Select page: the one frame a cycle can end on. */
+  async function landOnSelect(loop: ReturnType<typeof makeBoundaryWorld>): Promise<void> {
+    loop.perceiver.observation = selectPage;
+    loop.clock.advance(1_500);
+    await loop.world.tick();
+  }
+
+  /** The orientation travels from the select back into the zone: the non-rest cycle's re-entry. */
+  async function reenter(loop: ReturnType<typeof makeBoundaryWorld>): Promise<void> {
+    loop.perceiver.observation = selectPage;
+    // The orientation travels the zone row from the select, once the page has held for the pacer's
+    // two frames: the travel is polled for, not assumed on the first tick after the cycle ended.
+    const before = loop.travelCalls.length;
+    for (let index = 0; index < 4 && loop.travelCalls.length === before; index += 1) {
+      loop.clock.advance(800);
+      await loop.world.tick();
+    }
+    loop.perceiver.observation = farmMap();
+  }
+
+  /** What one cycle pressed, in order: the E check, F, and the harken's matched row. */
+  const cycleExit = [`key ${CHEST_SCAN} 60`, `key ${SCAN.F} 60`, BACK_ROW];
+
+  it('ends each cycle at the Dungeon Select page and visits the inn on the third', async () => {
+    // The operator's cadence (2026-11-14): one rest every three cycles. Cycles 1 and 2 end at the
+    // Dungeon Select page — exit-to-floor-select — and the orientation re-enters the zone from it;
+    // the third walks out to the town and the inn (exit-to-town). exit-to-harken is the leg both
+    // kinds share: F on the farm floor, the walk, F again on the entry floor, the harken page.
+    const loop = makeBoundaryWorld();
+    await started(loop.world, loop.host);
+    const said = (text: string): boolean => loop.host.logRecords.some((line) => line.message.includes(text));
+
+    // --- cycle 1: not a rest cycle (1 of every 3) ---
+    expect(await exitToHarken(loop)).toEqual(cycleExit);
+    await landOnSelect(loop);
+    expect(said('the leave arrived at the dungeon select')).toBe(true);
+    expect(said('cycle 1 done; orienting back to the farm')).toBe(true);
+    // The cycle is over on the select page: no town travel, no inn.
+    expect(loop.travelCalls).toEqual([]);
+    expect(loop.actuator.calls).not.toContain(`tap ${INN_AT.x},${INN_AT.y}`);
+    expect(said('the cycle ends with a rest at the inn')).toBe(false);
+
+    // --- cycle 2: not a rest cycle either; the orientation re-enters from the select ---
+    await reenter(loop);
+    expect(loop.travelCalls).toEqual(['ffxi-zone3']);
+    expect(await exitToHarken(loop)).toEqual(cycleExit);
+    await landOnSelect(loop);
+    expect(said('cycle 2 done; orienting back to the farm')).toBe(true);
+    expect(loop.travelCalls).toEqual(['ffxi-zone3']);
+    expect(loop.actuator.calls).not.toContain(`tap ${INN_AT.x},${INN_AT.y}`);
+
+    // --- cycle 3: the rest is due (3 of every 3) — exit-to-town ---
+    await reenter(loop);
+    expect(loop.travelCalls).toEqual(['ffxi-zone3', 'ffxi-zone3']);
+    expect(await exitToHarken(loop)).toEqual(cycleExit);
+    await landOnSelect(loop);
+    // The select is not this cycle's end: the rest is due, so the leave travels on to the town site.
+    expect(loop.travelCalls).toEqual(['ffxi-zone3', 'ffxi-zone3', 'vnh']);
+    loop.perceiver.observation = townPage;
+    loop.clock.advance(1_500);
+    await loop.world.tick();
+    expect(said('the leave arrived in the town')).toBe(true);
+    expect(said('the cycle ends with a rest at the inn')).toBe(true);
+    expect(loop.actuator.calls.at(-1)).toBe(`tap ${INN_AT.x},${INN_AT.y}`);
+
+    // The visit itself is the rest gate's (its own tests above drive every step): the room row, the
+    // rest scene's centre taps, and the inn page that ends the visit. Three cycles were asked for,
+    // so the session ends here.
+    const tapped = async (call: string, ticks = 4): Promise<void> => {
+      for (let index = 0; index < ticks && loop.actuator.calls.at(-1) !== call; index += 1) {
+        loop.clock.advance(800);
+        await loop.world.tick();
+      }
+    };
+    loop.perceiver.observation = innRoom;
+    await tapped(ROOM_ROW);                        // the room row, once the inn page has held
+    expect(loop.actuator.calls.at(-1)).toBe(ROOM_ROW);
+    loop.perceiver.observation = innRest;
+    loop.clock.advance(100);
+    await loop.world.tick();                       // the rest scene: the visit's phase starts here
+    await tapped('tap 960,540');                   // the centre tap, due 1.5 s into the rest
+    expect(loop.actuator.calls.at(-1)).toBe('tap 960,540');
+    loop.perceiver.observation = innBack;
+    loop.clock.advance(100);
+    await loop.world.tick();
+    expect(loop.world.isRunning()).toBe(false);
+    expect(said('the simplified rest is over; the cycle ends here')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
 // The other two stage bounds (final review, item 2: only the exit's release had a case)
 // ---------------------------------------------------------------------------------------------
 

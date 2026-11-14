@@ -14,8 +14,17 @@ import { leaveWaitsForHeal, nextLeaveStep, type LeaveContext } from '../src/poli
 const FARM = '000000007f3ffe007ffeff00220bb600';
 const ENTRY = '0c0280000deff0000d7ffc0008c37000';
 
-const context = (floor: string | null): LeaveContext => ({
+/**
+ * The loop's side of the decision: where the leave travels to, where **this cycle's** leave ends
+ * (`arrivedAt`, 2026-11-14), and the floor book. The default is the rest cycle's town, which is the
+ * shape every case had before the cadence existed.
+ */
+const context = (
+  floor: string | null,
+  arrivedAt: 'town' | 'dungeon-select' = 'town',
+): LeaveContext => ({
   to: 'vnh',
+  arrivedAt,
   farmFloor: FARM,
   knownFloors: [FARM, ENTRY],
   floor,
@@ -39,11 +48,24 @@ describe('nextLeaveStep', () => {
     expect(nextLeaveStep(screen('town'), context(null))).toEqual({ kind: 'arrived' });
   });
 
-  it('travels to the destination from the world map and from Dungeon Select', () => {
+  it('is arrived at the Dungeon Select page when the cycle ends there', () => {
+    // exit-to-floor-select (operator, 2026-11-14): a non-rest cycle ends on the page the harken's
+    // 归还 opens, and the orientation re-enters the zone from it. Travelling on to the town here
+    // would spend the walk and the inn visit the cycle did not earn.
+    expect(nextLeaveStep(screen('dungeon-select'), context(null, 'dungeon-select')))
+      .toEqual({ kind: 'arrived' });
+  });
+
+  it('travels to the town on a rest cycle, from the world map or from Dungeon Select', () => {
+    // exit-to-town: a rest cycle walks the select -> world map -> town site -> inn leg.
     for (const id of ['worldmap', 'dungeon-select'] as const) {
-      expect(nextLeaveStep(screen(id), context(null)), id)
+      expect(nextLeaveStep(screen(id), context(null, 'town')), id)
         .toEqual({ kind: 'command', command: { kind: 'travel', to: 'vnh' } });
     }
+    // The world map is never the cycle boundary: both destinations travel from it, because the
+    // select page is the only place a cycle is declared over.
+    expect(nextLeaveStep(screen('worldmap'), context(null, 'dungeon-select')))
+      .toEqual({ kind: 'command', command: { kind: 'travel', to: 'vnh' } });
   });
 
   it('opens the map from the 3-D view: the map prints the floor', () => {
