@@ -1,9 +1,13 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import jpeg from 'jpeg-js';
 import { describe, expect, it } from 'vitest';
 import type { Frame, MapIcon, MapState, RgbaImage } from '../src/contracts.ts';
 import { MapPerceiver, panelInk, readMap, readMapDetailed, tileOnScreen } from '../src/perception/map.ts';
 import { decodePng } from '../src/perception/ledger.ts';
+import type { OcrReadout } from '../src/perception/readout-ocr.ts';
 import { floorKeyDistance } from '../src/tasks/steps.ts';
 
 /**
@@ -510,6 +514,160 @@ describe('MapPerceiver', () => {
     const observation = await new MapPerceiver().observe(frame);
 
     expect(observation).toEqual({ screen: 'unknown', atMs: 7_000, confidence: 0 });
+  });
+});
+
+/**
+ * The readout OCR gate (2026-11-14): the process runs only on a frame whose structure is a map.
+ *
+ * The measured problem: through the production perceiver the escalation spawned a Python OCR on the
+ * character page, the 一键恢复 dialog, the Dungeon Select page, the battle panel, the message box, the
+ * inn and the town — seven of nine real screens, 4.0–4.5 s per frame, every one returning null. The
+ * readout is the map's *first* gate, so a frame the digit reader refuses is only evidence of a map
+ * when the rest of the parse passes. These tests count spawned processes, not a mock of the seam: the
+ * fake runner's "interpreter" is this Node binary and its "script" appends one line per call.
+ */
+describe('the readout OCR escalation (2026-11-14)', () => {
+  /**
+   * A runner whose "interpreter" is this Node binary. Each call spawns the script below, which appends
+   * one line to a counter file and then answers with the integers a readout carries. calls() reads the
+   * file, so it is the number of processes actually spawned — the cost this task removes.
+   */
+  function countingOcr(texts: readonly string[] = ['X: 5', 'Y: 7']): {
+    readonly ocr: OcrReadout;
+    calls: () => number;
+    done: () => void;
+  } {
+    const dir = mkdtempSync(join(tmpdir(), 'wvd-ocr-count-'));
+    const counter = join(dir, 'calls.log');
+    const script = join(dir, 'fake-ocr.cjs');
+    const answer = JSON.stringify({ ok: true, texts, lines: [] }) + '\n';
+    writeFileSync(
+      script,
+      [
+        "const fs = require('node:fs');",
+        "fs.appendFileSync(" + JSON.stringify(counter) + ", 'call\\n');",
+        'process.stdout.write(' + JSON.stringify(answer) + ');',
+        '',
+      ].join('\n'),
+    );
+    return {
+      ocr: { python: process.execPath, script, timeoutMs: 20_000 },
+      calls: () =>
+        existsSync(counter) ? readFileSync(counter, 'utf8').split('\n').filter(Boolean).length : 0,
+      done: () => rmSync(dir, { recursive: true, force: true }),
+    };
+  }
+
+  /** A committed screen, decoded exactly as the engine hands it over (JPEG at 1920x1080). */
+  async function screenFrame(relative: string): Promise<Frame> {
+    const bytes = await readFile(new URL('../testdata/' + relative, import.meta.url));
+    const decoded = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true });
+    const image: RgbaImage = { data: decoded.data, width: decoded.width, height: decoded.height };
+    return { atMs: 0, width: decoded.width, height: decoded.height, toRgba: async () => image };
+  }
+
+  it('spawns no OCR process for the character page', async () => {
+    const fake = countingOcr();
+    try {
+      const observation = await new MapPerceiver(fake.ocr).observe(
+        await screenFrame('screens/2026-11-03-character-page/page-1920.jpg'),
+      );
+
+      expect(observation).toEqual({ screen: 'unknown', atMs: 0, confidence: 0 });
+      // Measured 2026-11-14: one spawn here cost 4 497 ms through the production perceiver.
+      expect(fake.calls()).toBe(0);
+    } finally {
+      fake.done();
+    }
+  });
+
+  // The seven non-map screens the production perceiver spawned on, 4.0-4.5 s each (measured
+  // 2026-11-14). The character page is its own test above because the RED output names it.
+  it('spawns no OCR process for the six other measured non-map screens', async () => {
+    for (const relative of [
+      'screens/2026-11-06-inn/inn-service-1920.jpg',
+      'frames/town-0.jpg',
+      'screens/2026-11-09-heal/quick-heal-1920.jpg',
+      'screens/2026-11-09-dungeon-select/frame.jpg',
+      'screens/2026-11-07-battle-panel/panel-1920.jpg',
+      'screens/2026-11-06-message/message-1920.jpg',
+    ]) {
+      const fake = countingOcr();
+      try {
+        const observation = await new MapPerceiver(fake.ocr).observe(await screenFrame(relative));
+
+        expect(observation, relative).toEqual({ screen: 'unknown', atMs: 0, confidence: 0 });
+        expect(fake.calls(), relative).toBe(0);
+      } finally {
+        fake.done();
+      }
+    }
+  });
+
+  it('spawns no OCR process for a map whose digits parse', async () => {
+    const fake = countingOcr();
+    try {
+      const observation = await new MapPerceiver(fake.ocr).observe(
+        await screenFrame('screens/2026-11-10-farm-map-042/map.jpg'),
+      );
+
+      expect(observation.screen).toBe('dungeonmap');
+      expect(fake.calls()).toBe(0);
+    } finally {
+      fake.done();
+    }
+  });
+
+  // The brief named this frame as still refusing its readout; the 2026-11-07 atlas measurement is
+  // what added digit 6 (map.ts:461-463), and the frame has read its own digits since. Kept as the
+  // control it is: a real map that never needed the process.
+  it('spawns no OCR process for the 2026-11-07 atlas frame - its digits parse now', async () => {
+    const fake = countingOcr();
+    try {
+      const observation = await new MapPerceiver(fake.ocr).observe(
+        await screenFrame('screens/2026-11-07-map-refused/map-1920.jpg'),
+      );
+
+      expect(observation.screen).toBe('dungeonmap');
+      expect(fake.calls()).toBe(0);
+    } finally {
+      fake.done();
+    }
+  });
+
+  // 2026-11-08 第二区-城内1F: a legible map whose saved JPEG smears a readout digit (the encode
+  // asymmetry the readout test above pins), so the readout is the *only* piece the parse is missing.
+  it('escalates a real map whose readout refuses, and feeds the numbers back in', async () => {
+    const fake = countingOcr();
+    try {
+      const observation = await new MapPerceiver(fake.ocr).observe(
+        await screenFrame('screens/2026-11-08-second-2f/map-1920.jpg'),
+      );
+
+      expect(fake.calls()).toBeGreaterThanOrEqual(1);
+      expect(observation.screen).toBe('dungeonmap');
+      if (observation.screen !== 'dungeonmap') return;
+      expect(observation.map.player).toEqual({ x: 5, y: 7 });
+    } finally {
+      fake.done();
+    }
+  });
+
+  it('keeps the original refusal when the OCR answers no coordinate pair', async () => {
+    const frame = await screenFrame('screens/2026-11-08-second-2f/map-1920.jpg');
+    const without = await new MapPerceiver().observe(frame);
+    const fake = countingOcr(['X: 5']);
+    try {
+      const observation = await new MapPerceiver(fake.ocr).observe(frame);
+
+      expect(fake.calls()).toBeGreaterThanOrEqual(1);
+      // A null from the reader is not an answer: the frame stays refused, exactly as un-escalated.
+      expect(observation).toEqual(without);
+      expect(observation).toEqual({ screen: 'unknown', atMs: 0, confidence: 0 });
+    } finally {
+      fake.done();
+    }
   });
 });
 

@@ -78,6 +78,15 @@ export function isReadoutGate(gate: string): boolean {
   return gate.startsWith('readout-');
 }
 
+/**
+ * The placeholder a frame is re-parsed with to prove the readout is its **only** missing piece
+ * (2026-11-14). The value is not evidence: the structural anchors (title bar, title, lattice,
+ * chevron) are measured without it, so any pair serves — it exists to ask whether the rest of the
+ * parse accepts the frame at all. Escalating on the readout gate alone spawned the OCR on the
+ * character page, the inn, the town and the other non-map screens: 4.0–4.5 s each, every one `null`.
+ */
+const STRUCTURAL_PROBE: Point = { x: 0, y: 0 };
+
 const READOUT_LABEL_MIN_W = 9;
 const READOUT_LABEL_MAX_W = 13;
 /** Digit widths measured 4–9 px; 3–10 leaves the proportional advances room (research §3). */
@@ -651,7 +660,11 @@ export class MapPerceiver implements Perceiver {
     };
   }
 
-  /** The parse, with the OCR escalation on a refused readout. */
+  /**
+   * The parse, with the OCR escalation on a refused readout — but only on a frame that is
+   * structurally a map: the readout is the parse's **first** gate, so escalating on it alone spent a
+   * process on every non-map screen (2026-11-14).
+   */
   async #parse(frame: Frame): Promise<MapParse> {
     let image: RgbaImage;
     try {
@@ -661,6 +674,10 @@ export class MapPerceiver implements Perceiver {
     }
     const first = parseImage(image);
     if (first.ok || this.ocr === undefined || !isReadoutGate(first.gate)) return first;
+    // The readout refused, and it is the first gate the parse asks: ask the *rest* of it whether the
+    // frame is a map before paying for the process. A screen that is not a map fails a structural
+    // gate here and never spawns; a real map with unreadable digits passes and escalates as before.
+    if (!parseImage(image, { readout: STRUCTURAL_PROBE }).ok) return first;
     const numbers = await readNumbersViaOcr(image, READOUT_BAND, this.ocr);
     if (numbers === null) return first;
     return parseImage(image, { readout: numbers });
