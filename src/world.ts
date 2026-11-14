@@ -3109,12 +3109,12 @@ export class WvdWorld implements World {
       }
       return true;
     }
+    // The bound runs before any phase's own early return (2026-11-14, second take): the 'rest' phase's
+    // "the dialog is still closing on the inn page" return sat above it, so an inn page that kept being
+    // named held cycle 3 for 11.5 min even though the bound already existed. A doomed visit gets no
+    // extra tap: the bound is the answer.
+    if (await this.#restGateOverdue(gate, now)) return true;
     if (gate.phase === 'inn') {
-      // The bound holds here too (2026-11-14): while the inn page kept being named, this branch
-      // returned before the timeout test below and a stalled visit — rows that stopped reading — held
-      // cycle 3 for 6.5 minutes with nothing escalated. The visit's edges are the inn page and the
-      // rest scene, so a page that answers neither is given up on at the task's own bound.
-      if (await this.#restGateOverdue(gate, now)) return true;
       // The inn route owns the service page and the confirmation. The first non-inn frame after them
       // is the rest itself.
       if (observation.screen === 'inn') {
@@ -3134,7 +3134,6 @@ export class WvdWorld implements World {
       gate.restTapAtMs = now;
       await this.#tapRestCentre();
     }
-    if (await this.#restGateOverdue(gate, now)) return true;
     return true;
   }
 

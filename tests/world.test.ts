@@ -4815,7 +4815,9 @@ describe("the cycle's rest", () => {
     await world.tick();
     expect(world.isRunning()).toBe(false);
     expect(host.logRecords.some((line) => line.message.includes('the cycle ends unrested'))).toBe(true);
-    expect(actuator.calls.includes('tap 960,540')).toBe(true);
+    // The bound is answered before the doom-tick's centre tap (2026-11-14): a doomed visit gets no
+    // extra tap. The centre taps belong to a visit that is still plausibly resting.
+    expect(actuator.calls.includes('tap 960,540')).toBe(false);
   });
 
   it('gives up on an inn page that stops reading, at the task bound', async () => {
@@ -4840,6 +4842,37 @@ describe("the cycle's rest", () => {
     clock.advance(5_100);
     await world.tick();
 
+    expect(host.logRecords.some((line) => line.message.includes('the cycle ends unrested'))).toBe(true);
+    expect(world.isRunning()).toBe(false);
+  });
+
+  it('bounds a rest page that goes back to being named the inn and stays there', async () => {
+    // Live 2026-11-14 19:02 (run G): after 住宿 and 标准房 the screen flicked unknown -> inn, the gate
+    // moved to its rest phase, and the "dialog is still closing" return sat above the bound: the visit
+    // held cycle 3 for 11.5 min. The bound now runs before every phase's early return.
+    const { task, definition } = restTask(5_000);
+    const { world, host, perceiver, clock } = makeWorld({
+      observation: farmMap,
+      task,
+      policy: createTaskPolicy(() => definition, routePolicy),
+      cfg: { cycles: 1 },
+    });
+    await started(world, host);
+    await world.tick();                                  // the gate arms and taps the inn control
+
+    const inn: Observation = { screen: 'inn', atMs: 200, confidence: 0.9, rows: [{ at: { x: 1114, y: 606 }, label: '标准房' }] };
+    perceiver.observation = inn;
+    clock.advance(100);
+    await world.tick();                                  // the page is named: seenInn
+    perceiver.observation = { screen: 'inn-rest', atMs: 300, confidence: 0.75, at: { x: 794, y: 672 } };
+    clock.advance(100);
+    await world.tick();                                  // a non-inn frame: the rest phase
+    perceiver.observation = inn;
+    clock.advance(100);
+    await world.tick();                                  // back to the inn name, then it stays
+
+    clock.advance(5_100);
+    await world.tick();
     expect(host.logRecords.some((line) => line.message.includes('the cycle ends unrested'))).toBe(true);
     expect(world.isRunning()).toBe(false);
   });
