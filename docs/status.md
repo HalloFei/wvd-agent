@@ -2137,3 +2137,12 @@ still parsed, parse still the default), `tests/world.test.ts` (the configured `t
 with `chooseOpener` never called; an invalid slot warning without a tap) and
 `tests/readers-wiring.test.ts` (the production composition is `'fixed'` and passes the configured
 slot).
+
+### 2026-11-14 — the party revive QTE is answered (resume)
+
+Operator ruling: *resume, that's the revive QTE*. The World used to stop on the named revive screen
+(revive-qte, the violet ring plus the modal's close X). It now closes that X once per death —
+measured at **(1857,1004)** at 1920×1080 on both recorded frames (testdata/battle-2026-11-02/revive-qte.jpg
+and the 2026-11-14 20:26 escalation frame) — and carries on. The main character's death still honours
+stopOnDeath. Two consecutive frames make a death; one press per death, so a QTE that lingers is not a
+tap loop.

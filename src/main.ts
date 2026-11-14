@@ -23,6 +23,7 @@ import {
   type Point,
 } from './contracts.ts';
 import { automoveToChest, automoveToExit, automoveToTile, openMap, openMapByMinimap } from './actions/automove.ts';
+import { closeReviveQte } from './actions/revive.ts';
 import { tapOpenerConfirm, tapOpenerSlot } from './actions/battle.ts';
 import { loadBattleOpeners } from './config/battle-openers.ts';
 import { locateSkillPanelConfirm } from './perception/battle-panel.ts';
@@ -303,6 +304,7 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       openMap: () => openMap(actuator, pressHoldMs()),
       // The map key the game ignored is asked for once more by the minimap tap (2026-11-14).
       openMapFallback: () => openMapByMinimap(actuator),
+      closeRevive: () => closeReviveQte(actuator),
       // The walk finds the 自動移動 element instead of tapping a fixed 81 px above the cell: near the
       // panel's top edge that rise lands on the title bar, and a cell with no path raises nothing
       // (measured 2026-11-02). The frame comes from the live session, like the orientation's travel.

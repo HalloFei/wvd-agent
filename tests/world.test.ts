@@ -34,6 +34,7 @@ import type {
   BattleOpener,
 } from '../src/contracts.ts';
 import { automoveToChest, automoveToExit, automoveToTile, openMap, openMapByMinimap } from '../src/actions/automove.ts';
+import { closeReviveQte } from '../src/actions/revive.ts';
 import { acceptChestPrompt, cancelQte, DISARM_SCAN, dismissLoot, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from '../src/actions/chest.ts';
 import { closeCharacterPage } from '../src/actions/heal.ts';
 import { timeQte, type QteTimer, type QteTimingOptions } from '../src/actions/qte.ts';
@@ -518,6 +519,7 @@ function makeWorld(options: {
       // that the loop ignored would show up here (Important 2).
       openMap: () => openMap(actuator, cfg.pressHoldMs),
       openMapFallback: () => openMapByMinimap(actuator),
+      closeRevive: () => closeReviveQte(actuator),
       // The aim `main.ts` gives: the tick's own map read, at the marker it placed the cell on. The
       // harness has no frame source for the popup, so the walk keeps its measured-rise path.
       automoveToTile: (cell) => Promise.resolve(options.moveResult ?? automoveToTile(actuator, cell, cfg.pressHoldMs, {
@@ -2442,21 +2444,35 @@ describe('the escalation exchange', () => {
     expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stuck')).toBe(false);
   });
 
-  it('stops on a party member\'s revive QTE after two frames, and asks nobody', async () => {
-    // The revive QTE is a battle modal (2026-11-05): the first frame may be the modal still drawing,
-    // the second is a member down. With stopOnDeath the session ends there; no ring is pressed.
+  it('closes a party member\'s revive prompt and carries on, one press per death', async () => {
+    // Operator rule 2026-11-14: *resume* — the loop answers the revive QTE. The modal's close X is
+    // measured at (1857,1004) on both recorded frames; two frames make a death, one press closes it,
+    // the farm continues, and a later death is a fresh press.
     const revive: Observation = { screen: 'revive-qte', atMs: 100, confidence: 0.85 };
-    const { world, host, actuator } = makeWorld({ observation: revive, cfg: { stopOnDeath: true, escalateTimeoutMs: 25 } });
+    const { world, host, actuator, clock, perceiver } = makeWorld({ observation: revive, cfg: { stopOnDeath: true } });
     await started(world, host);
 
-    await world.tick();
-    expect(world.isRunning()).toBe(true);
-    await world.tick();
-    expect(world.isRunning()).toBe(false);
+    await world.tick();                                  // one frame: the modal may still be drawing
     expect(actuator.calls).toEqual([]);
-    expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stuck')).toBe(false);
-    const note = host.pushed.find((pushed) => pushed.event.type === 'wvd.note');
-    expect(note?.event.text).toContain('a party member is down');
+    await world.tick();                                  // two frames: a member is down
+    expect(actuator.calls).toEqual(['tap 1857,1004']);
+    expect(world.isRunning()).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('closed the revive prompt'))).toBe(true);
+
+    await world.tick();                                  // one press per death, not per tick
+    expect(actuator.calls).toEqual(['tap 1857,1004']);
+
+    // The prompt clears and the battle resumes; a later death is a fresh one.
+    perceiver.observation = dungeonView;
+    clock.advance(100);
+    await world.tick();
+    perceiver.observation = revive;
+    clock.advance(100);
+    await world.tick();
+    clock.advance(100);
+    await world.tick();
+    expect(actuator.calls.filter((call) => call === 'tap 1857,1004')).toHaveLength(2);
+    expect(world.isRunning()).toBe(true);
   });
 
   it('checks image support wrapped, so a throwing endpoint still gets the question', async () => {
@@ -5328,10 +5344,10 @@ describe('the recovery', () => {
     expect(actuator.calls.slice(calls)).toEqual([]);
   });
 
-  it('waits, rather than pressing the map, when a revive QTE is the stalled screen', async () => {
-    // The World's own branch never presses into a party member's revive: the frame is named, and the
-    // question is Coo's. The escalation's timeout is the same rule — a wait. Before the set named it,
-    // the timeout pressed G into the revive QTE, the class the chest prompt opened.
+  it('answers a revive QTE itself and never presses the map into it', async () => {
+    // Operator rule 2026-11-14 replaced the "ask Coo" rule: the World closes the revive prompt with the
+    // modal's measured X and carries on, whichever way stopOnDeath is set. What still holds is the old
+    // lesson behind this case: the recovery fallback must never press the map key into that screen.
     const revive: Observation = { screen: 'revive-qte', atMs: 100, confidence: 0.85 };
     const { world, host, actuator, clock } = makeWorld({
       observation: revive,
@@ -5343,13 +5359,13 @@ describe('the recovery', () => {
     clock.advance(600);
     await world.tick();                    // one revive frame is a modal still drawing
     clock.advance(600);
-    await world.tick();                    // the second: the question, then its timeout
+    await world.tick();                    // the second: the close X, one press
 
-    const stuck = host.pushed.filter((pushed) => pushed.event.type === 'wvd.stuck');
-    expect(stuck).toHaveLength(1);
-    const meta = stuck[0]!.event.meta as { escalation: { fallback: string } };
-    expect(meta.escalation.fallback).toBe('wait');
-    expect(actuator.calls.slice(calls)).toEqual([]);
+    const presses = actuator.calls.slice(calls);
+    expect(presses).toEqual(['tap 1857,1004']);
+    expect(presses).not.toContain('key 34 60');
+    expect(world.isRunning()).toBe(true);
+    expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stuck')).toBe(false);
   });
 
   it('waits, rather than pressing the map, when a spent heal left its dialog up', async () => {

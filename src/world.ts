@@ -135,6 +135,11 @@ export interface RouteCommands {
    */
   openMapFallback(): Promise<ActionResult>;
   /**
+   * The party revive QTE's close X (operator rule, 2026-11-14: *resume*). The point is the action's,
+   * measured on both recorded frames; the World only decides the one press per death.
+   */
+  closeRevive(): Promise<ActionResult>;
+  /**
    * Walk to one grid cell of the open map. The cell is the route's whole decree: where it is on the
    * screen is read from a frame captured when the tap is sent (`AutoMoveAim`), because the map's
    * canvas moves and a point converted from an older frame can land on another cell (2026-11-06).
@@ -848,8 +853,8 @@ export class WvdWorld implements World {
   } | null = null;
   /** Consecutive frames of the revive QTE: the modal has to stay up, not flicker. */
   #reviveFrames = 0;
-  /** The revive QTE has been sent to Coo for this death (one question, not one per tick). */
-  #reviveAsked = false;
+  /** The revive QTE's close was pressed for this death (one press per death, not per tick). */
+  #reviveAnswered = false;
   /**
    * The chest QTE's measured terms for the **bar on screen**: the carry time from a settled press's
    * park, and the input leg from the press's round trip. Cleared when a new chest starts; the config
@@ -1602,21 +1607,18 @@ export class WvdWorld implements World {
       return;
     }
 
-    // A party member's death is the game's revive QTE (operator, 2026-11-05: "a party member died
-    // during battle — like revive screen"). The frame is named now, so the loop never presses into
-    // it. With `stopOnDeath` the session ends with the frame attached; without it, the question is
-    // raised once per death like the main character's scene. Two consecutive frames, because one is
-    // a modal still drawing.
+    // A party member's death is the game's revive QTE (operator, 2026-11-05). Since 2026-11-14 the loop
+    // answers it itself — the operator's ruling is **resume**: the modal's close X is the only control
+    // (measured at (1857,1004) on both recorded frames), so one press per death closes it and the farm
+    // carries on. Two consecutive frames, because one is a modal still drawing; one press per death, so
+    // a QTE that lingers is not a tap loop. The main character's death above still honours stopOnDeath.
     if (observation.screen === 'revive-qte') {
       this.#reviveFrames += 1;
-      if (this.#reviveFrames >= PARTY_DOWN_FRAMES) {
-        if (this.#cfg.stopOnDeath) {
-          await this.#stopWithEvidence(session, frame, 'a party member is down: the revive QTE');
-        } else if (!this.#reviveAsked) {
-          this.#reviveAsked = true;
-          this.#host?.log.warn('wvd: a party member is down; asking Coo what to do');
-          await this.#escalate(session, frame, observation, now);
-        }
+      if (this.#reviveFrames >= PARTY_DOWN_FRAMES && !this.#reviveAnswered) {
+        this.#reviveAnswered = true;
+        const tapped = await this.#commands.closeRevive();
+        if (tapped.ok) this.#host?.log.info('wvd: a party member is down: closed the revive prompt; the farm continues');
+        else this.#host?.log.warn(`wvd: the revive prompt's close was refused (${tapped.reason})`);
       }
       return;
     }
@@ -2311,7 +2313,7 @@ export class WvdWorld implements World {
     if (observation.screen !== 'main-character-dead') this.#deathEscalated = false;
     if (observation.screen !== 'revive-qte') {
       this.#reviveFrames = 0;
-      this.#reviveAsked = false;
+      this.#reviveAnswered = false;
     }
     if (observation.screen !== 'inn') this.#innWarned = false;
     // The visit is over when the party is back on the town's own screen: the next sighting of the inn
