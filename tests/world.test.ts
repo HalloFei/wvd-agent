@@ -4003,6 +4003,40 @@ describe('the exit goal', () => {
     expect(loop.world.isRunning()).toBe(true);
   });
 
+  it('remembers the 楼梯-门 when the give-up frame names no icon at all', async () => {
+    // Live 2026-11-14 17:49: the map frame the exit gave up on carried no stair-door icon, so the
+    // fallback had nothing to walk to and the leave latched anyway. The floor's way out does not move
+    // inside a cycle, so the last one named on this floor is the one to walk to.
+    const base = farmMap();
+    if (base.screen !== 'dungeonmap') throw new Error('the fixture must be the farm map');
+    const withStairDoor: Observation = {
+      ...base,
+      map: { ...base.map, icons: [{ kind: 'stair-door', at: { x: 16, y: 26 } }] },
+    };
+    const iconless: Observation = { ...base, map: { ...base.map, icons: [] } };
+    const { task } = leaveTask();
+    const loop = makeWorld({
+      observation: withStairDoor,
+      task,
+      policy: createTaskPolicy(() => definition, routePolicy),
+      moveResult: { ok: true },
+      cfg: { automoveArrivalTimeoutMs: 200 },
+    });
+    await started(loop.world, loop.host);
+
+    await loop.world.tick();                       // the E check: the icon is named on this frame
+    loop.perceiver.observation = iconless;         // the frame the exit will give up on names none
+    loop.clock.advance(5_100);
+    await loop.world.tick();                       // the probe's answer
+    loop.clock.advance(100);
+    await loop.world.tick();                       // F, which changes nothing
+    loop.clock.advance(300);
+    await loop.world.tick();                       // the bound: the remembered icon is the fallback
+
+    expect(loop.host.logRecords.some((line) => line.message.includes('walking to the 楼梯-门 at 16,26'))).toBe(true);
+    expect(loop.host.logRecords.some((line) => line.message.includes('exit changed nothing; not sending it again'))).toBe(false);
+  });
+
   it('taps the matched 归还 on the harken page instead of owning the loop with no driver', async () => {
     // Live run 7: 06:00:02 "leaving: walking to this floor exit with F", 06:00:20 STATE running |
     // harken-menu, 06:02:50 STATE stopped | harken-menu | nothing changed for 150 s. The leave owned

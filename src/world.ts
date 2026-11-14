@@ -909,6 +909,15 @@ export class WvdWorld implements World {
    */
   #trust = createTrust();
   #lastMapRead: MapRead | null = null;
+  /**
+   * The last 楼梯-门 this floor's map named, with the floor it was named on (2026-11-14).
+   *
+   * The icon is the mouse fallback for an exit key that changed nothing, but a map frame does not
+   * always carry its icons (live 2026-11-14 17:49: the give-up frame read no `stair-door` at all and
+   * the fallback had nothing to walk to). The floor's way out does not move inside a cycle, so the
+   * last one named on this floor is the one to walk to.
+   */
+  #lastStairDoor: { readonly floor: string; readonly at: Point } | null = null;
   #lastIntent: { readonly intent: Intent; readonly atMs: number } | null = null;
   #lastObservation: Observation | null = null;
   /** The recovery's bound: the screen (and page) the steps were spent on, and how many so far. */
@@ -2259,6 +2268,11 @@ export class WvdWorld implements World {
 
   /** The two counts the route's `RouteState` needs, from the observation that carries them. */
   #track(observation: Observation): void {
+    // The floor's way out, remembered for the exit fallback (see #lastStairDoor).
+    if (observation.screen === 'dungeonmap') {
+      const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door');
+      if (stairDoor !== undefined) this.#lastStairDoor = { floor: observation.map.titleKey, at: stairDoor.at };
+    }
     if (observation.screen === this.#stableScreen) this.#stableCount += 1;
     else { this.#stableScreen = observation.screen; this.#stableCount = 1; }
     if (observation.screen === 'chest-prompt') {
@@ -2598,6 +2612,21 @@ export class WvdWorld implements World {
    *   command is *not* recorded failed: the next move is a different chest, not a blind retry.
    * - every other command is recorded failed, as before: it is not re-sent until the farm advances.
    */
+  /**
+   * Is this command still inside its re-arm window after a "changed nothing"? The one rule the route,
+   * the leave and the orientation share (operator rule 2026-11-02): a command that changed nothing is
+   * not re-sent until `COMMAND_REARM_MS` passes, and after that the caller may ask again from the
+   * frame in hand. Without the window a single missed key is a life sentence (2026-11-14).
+   */
+  #commandHeld(kind: Intent['kind']): boolean {
+    if (!this.#failed.has(kind)) return false;
+    const failedAt = this.#failedAtMs.get(kind) ?? 0;
+    if (this.#now() - failedAt < COMMAND_REARM_MS) return true;
+    this.#failed.delete(kind);
+    this.#failedAtMs.delete(kind);
+    return false;
+  }
+
   /** Record a command that changed nothing, with the clock `COMMAND_REARM_MS` measures from. */
   #markFailed(kind: Intent['kind']): void {
     this.#failed.add(kind);
@@ -2646,9 +2675,15 @@ export class WvdWorld implements World {
   async #exitIconFallback(inFlight: InFlight, observation: Observation, now: number): Promise<boolean> {
     if (inFlight.kind !== 'exit' || inFlight.triedFallback) return false;
     if (observation.screen !== 'dungeonmap') return false;
-    const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door');
-    if (stairDoor === undefined) {
-      this.#host?.log.warn('wvd: exit changed nothing and the map names no 楼梯-门 to walk to');
+    const named = observation.map.icons.find((icon) => icon.kind === 'stair-door');
+    // The give-up frame does not always carry the icons; the floor's own remembered one is the same
+    // way out (the floor cannot change inside a cycle).
+    const remembered = this.#lastStairDoor !== null
+      && isExpectedFloor(this.#lastStairDoor.floor, observation.map.titleKey)
+      ? this.#lastStairDoor : null;
+    const stairDoor = named ?? remembered;
+    if (stairDoor === null) {
+      this.#host?.log.warn('wvd: exit changed nothing and this floor has named no 楼梯-门 to walk to');
       return false;
     }
     inFlight.triedFallback = true;
@@ -4156,10 +4191,11 @@ export class WvdWorld implements World {
     switch (command.kind) {
       case 'open-map':
       case 'exit': {
-        // A command that already changed nothing on this screen is not re-sent: the stall clock is
-        // what escalates it, exactly as on the farm path.
-        if (this.#failed.has(command.kind)) {
-          this.#host?.log.warn(`wvd: leaving: ${command.kind} already changed nothing here; not sending it again`);
+        // A command that already changed nothing on this screen is not re-sent until the window
+        // passes — the same re-arm `#execute` applies (operator rule 2026-11-02; a life sentence here
+        // cost a run 5.5 min on 2026-11-14). Past it the leave asks again from the frame in hand.
+        if (this.#commandHeld(command.kind)) {
+          this.#host?.log.warn(`wvd: leaving: ${command.kind} already changed nothing here; not sending it again yet`);
           return;
         }
         this.#lastProgressAtMs = now;
@@ -4314,10 +4350,9 @@ export class WvdWorld implements World {
     switch (command.kind) {
       case 'open-map':
       case 'exit': {
-        // A command that already changed nothing on this screen is not sent again: the stall clock
-        // is what escalates it, exactly as on the farm path.
-        if (this.#failed.has(command.kind)) {
-          this.#host?.log.warn(`wvd: orienting: ${command.kind} already changed nothing here; not sending it again`);
+        // The same re-arm the leave applies: one missed key is not a life sentence on this screen.
+        if (this.#commandHeld(command.kind)) {
+          this.#host?.log.warn(`wvd: orienting: ${command.kind} already changed nothing here; not sending it again yet`);
           return;
         }
         this.#lastProgressAtMs = this.#now();
