@@ -662,8 +662,9 @@ export class MapPerceiver implements Perceiver {
 
   /**
    * The parse, with the OCR escalation on a refused readout — but only on a frame that is
-   * structurally a map: the readout is the parse's **first** gate, so escalating on it alone spent a
-   * process on every non-map screen (2026-11-14).
+   * structurally a map: the readout is the first gate a full-size, non-blank frame reaches, and the one
+   * every measured non-map screen fails, so escalating on it alone spent a process on every one of
+   * them (2026-11-14).
    */
   async #parse(frame: Frame): Promise<MapParse> {
     let image: RgbaImage;
@@ -674,9 +675,10 @@ export class MapPerceiver implements Perceiver {
     }
     const first = parseImage(image);
     if (first.ok || this.ocr === undefined || !isReadoutGate(first.gate)) return first;
-    // The readout refused, and it is the first gate the parse asks: ask the *rest* of it whether the
-    // frame is a map before paying for the process. A screen that is not a map fails a structural
-    // gate here and never spawns; a real map with unreadable digits passes and escalates as before.
+    // The readout refused — it is the first gate a full-size, non-blank frame reaches, and the one
+    // every measured non-map screen fails — so ask the *rest* of the parse whether the frame is a map
+    // before paying for the process. A screen that is not a map fails a structural gate here and never
+    // spawns; a real map with unreadable digits passes and escalates as before.
     if (!parseImage(image, { readout: STRUCTURAL_PROBE }).ok) return first;
     const numbers = await readNumbersViaOcr(image, READOUT_BAND, this.ocr);
     if (numbers === null) return first;

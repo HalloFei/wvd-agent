@@ -523,8 +523,9 @@ describe('MapPerceiver', () => {
  * The measured problem: through the production perceiver the escalation spawned a Python OCR on the
  * character page, the 一键恢复 dialog, the Dungeon Select page, the battle panel, the message box, the
  * inn and the town — seven of nine real screens, 4.0–4.5 s per frame, every one returning null. The
- * readout is the map's *first* gate, so a frame the digit reader refuses is only evidence of a map
- * when the rest of the parse passes. These tests count spawned processes, not a mock of the seam: the
+ * readout is the first gate a full-size, non-blank frame reaches — the one every measured non-map
+ * screen fails — so a frame the digit reader refuses is only evidence of a map when the rest of the
+ * parse passes. These tests count spawned processes, not a mock of the seam: the
  * fake runner's "interpreter" is this Node binary and its "script" appends one line per call.
  */
 describe('the readout OCR escalation (2026-11-14)', () => {
@@ -620,8 +621,8 @@ describe('the readout OCR escalation (2026-11-14)', () => {
   });
 
   // The brief named this frame as still refusing its readout; the 2026-11-07 atlas measurement is
-  // what added digit 6 (map.ts:461-463), and the frame has read its own digits since. Kept as the
-  // control it is: a real map that never needed the process.
+  // what added digit 6 (src/perception/map.ts:470-473), and the frame has read its own digits since.
+  // Kept as the control it is: a real map that never needed the process.
   it('spawns no OCR process for the 2026-11-07 atlas frame - its digits parse now', async () => {
     const fake = countingOcr();
     try {
@@ -645,7 +646,7 @@ describe('the readout OCR escalation (2026-11-14)', () => {
         await screenFrame('screens/2026-11-08-second-2f/map-1920.jpg'),
       );
 
-      expect(fake.calls()).toBeGreaterThanOrEqual(1);
+      expect(fake.calls()).toBe(1);
       expect(observation.screen).toBe('dungeonmap');
       if (observation.screen !== 'dungeonmap') return;
       expect(observation.map.player).toEqual({ x: 5, y: 7 });
@@ -661,8 +662,11 @@ describe('the readout OCR escalation (2026-11-14)', () => {
     try {
       const observation = await new MapPerceiver(fake.ocr).observe(frame);
 
-      expect(fake.calls()).toBeGreaterThanOrEqual(1);
-      // A null from the reader is not an answer: the frame stays refused, exactly as un-escalated.
+      // One spawn, exactly: `readNumbersViaOcr` starts one process per call and the escalation calls
+      // it once, so this also pins "no loop".
+      expect(fake.calls()).toBe(1);
+      // A spawn alone changes nothing: both observations are `unknown` at 0, so this equality pins
+      // that the answer did not move — not which gate refused it — beside the one process above.
       expect(observation).toEqual(without);
       expect(observation).toEqual({ screen: 'unknown', atMs: 0, confidence: 0 });
     } finally {
