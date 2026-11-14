@@ -32,11 +32,13 @@ export interface StatSpan {
   readonly totalMs: number;
 }
 
-/** One cycle's counts. */
+/** One cycle's counts and how long the cycle took (the previous boundary to this one). */
 export interface CycleStats {
   readonly cycle: number;
   readonly chests: StatSpan;
   readonly battles: StatSpan;
+  /** The cycle's wall time, or null before the session ever marked a start. */
+  readonly durationMs: number | null;
 }
 
 /** The run so far: every finished cycle, the totals, and the two averages. */
@@ -72,6 +74,8 @@ export class RunStats {
   #totalBattles: StatSpan = EMPTY;
   #chestSinceMs: number | null = null;
   #battleSinceMs: number | null = null;
+  /** When the current cycle began (the session start, then the last boundary): its duration's start. */
+  #startedAtMs: number | null = null;
   /** The current chest interval was opened (the opener press): only then does it count and time. */
   #chestOpened = false;
 
@@ -123,10 +127,19 @@ export class RunStats {
     }
   }
 
+  /** The session started at `now`: the first cycle's duration starts here. A boundary re-stamps it. */
+  markStart(now: number): void {
+    this.#startedAtMs = now;
+  }
+
   /** Close the cycle at `now` and start the next one's counters. */
   endCycle(now: number): CycleStats {
     this.finish(now);
-    const cycle: CycleStats = { cycle: this.#cycle, chests: this.#chests, battles: this.#battles };
+    const durationMs = this.#startedAtMs === null ? null : now - this.#startedAtMs;
+    const cycle: CycleStats = {
+      cycle: this.#cycle, chests: this.#chests, battles: this.#battles, durationMs,
+    };
+    this.#startedAtMs = now;
     this.#cycles = [...this.#cycles, cycle];
     this.#totalChests = combine(this.#totalChests, this.#chests);
     this.#totalBattles = combine(this.#totalBattles, this.#battles);
@@ -164,6 +177,78 @@ export class RunStats {
   get cycle(): number {
     return this.#cycle;
   }
+}
+
+/** One span in a run's report: the count, the time it took, and the mean of one. */
+export interface ReportSpan {
+  readonly count: number;
+  readonly totalMs: number;
+  readonly avgMs: number | null;
+}
+
+/** One finished cycle in a run's report: what it held, how long it took, and the cycle's cost per item. */
+export interface ReportCycle {
+  readonly cycle: number;
+  /** The cycle's wall time: the previous boundary (or the session start) to this one. */
+  readonly durationMs: number | null;
+  readonly chests: ReportSpan;
+  readonly battles: ReportSpan;
+  /** The whole cycle divided by its count — the operator's number (2026-11-14), not the span average. */
+  readonly perChestMs: number | null;
+  readonly perBattleMs: number | null;
+}
+
+/**
+ * The run's numbers as a run report carries them (operator, 2026-11-14: *each run has its report*).
+ * `cycles`/`totals` are the **finished** cycles; `running` is the session's whole count, a cycle the
+ * session stopped inside included (its intervals were closed by `finish`).
+ */
+export interface ReportStats {
+  readonly cycles: readonly ReportCycle[];
+  readonly totals: {
+    readonly cycles: number;
+    readonly durationMs: number;
+    readonly chests: ReportSpan;
+    readonly battles: ReportSpan;
+    readonly perChestMs: number | null;
+    readonly perBattleMs: number | null;
+  };
+  readonly running: {
+    readonly chests: ReportSpan;
+    readonly battles: ReportSpan;
+  };
+}
+
+const reportSpan = (span: StatSpan): ReportSpan =>
+  ({ count: span.count, totalMs: span.totalMs, avgMs: averageOf(span) });
+
+/** The summary as the report's stats block: per-cycle and total, with the duration-derived averages. */
+export function reportStats(summary: RunStatsSummary): ReportStats {
+  const cycles = summary.cycles.map((cycle): ReportCycle => ({
+    cycle: cycle.cycle,
+    durationMs: cycle.durationMs,
+    chests: reportSpan(cycle.chests),
+    battles: reportSpan(cycle.battles),
+    perChestMs: cycle.durationMs !== null && cycle.chests.count > 0
+      ? cycle.durationMs / cycle.chests.count : null,
+    perBattleMs: cycle.durationMs !== null && cycle.battles.count > 0
+      ? cycle.durationMs / cycle.battles.count : null,
+  }));
+  const durationMs = summary.cycles.reduce((sum, cycle) => sum + (cycle.durationMs ?? 0), 0);
+  const chests = summary.cycles.reduce((span, cycle) => combine(span, cycle.chests), EMPTY);
+  const battles = summary.cycles.reduce((span, cycle) => combine(span, cycle.battles), EMPTY);
+  return {
+    cycles,
+    totals: {
+      cycles: cycles.length,
+      durationMs,
+      chests: reportSpan(chests),
+      battles: reportSpan(battles),
+      perChestMs: chests.count === 0 ? null : durationMs / chests.count,
+      perBattleMs: battles.count === 0 ? null : durationMs / battles.count,
+    },
+    running: { chests: reportSpan(summary.chests), battles: reportSpan(summary.battles) },
+  };
 }
 
 function add(span: StatSpan, ms: number): StatSpan {

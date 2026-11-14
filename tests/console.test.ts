@@ -301,6 +301,27 @@ describe('the console declaration', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// The run report's stats
+
+describe('stats', () => {
+  it("serves the run report's stats block: finished cycles, totals and the running counts", async () => {
+    const { world, host } = makeConsole();
+    await mount(world, host);
+    const result = await call<{
+      cycles: readonly unknown[];
+      totals: { cycles: number };
+      running: { chests: { count: number }; battles: { count: number } };
+    }>(world, 'stats');
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('stats failed: ' + result.error);
+    expect(result.value.cycles).toEqual([]);
+    expect(result.value.totals.cycles).toBe(0);
+    expect(result.value.running.chests.count).toBe(0);
+    expect(result.value.running.battles.count).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
 // The six states
 // ---------------------------------------------------------------------------------------------
 

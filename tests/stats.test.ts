@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RunStats, averageOf, formatSpan } from '../src/stats.ts';
+import { RunStats, averageOf, formatSpan, reportStats } from '../src/stats.ts';
 
 describe('the run stats', () => {
   it('counts a chest at its open, and measures it from its first screen to the screen it is over on', () => {
@@ -104,6 +104,50 @@ describe('the run stats', () => {
     stats.observe('unknown', 'battle', 9_000);
     stats.finish(10_000);
     expect(stats.summary().battles).toEqual({ count: 1, totalMs: 9_000 });
+  });
+
+
+  it('times each cycle from the session start, and the report divides the cycle by its counts', () => {
+    // Operator, 2026-11-14: the report's per-item figure is the **whole cycle** divided by the count
+    // — the entry travel, the exit and the rest included — not the span average of one encounter.
+    const stats = new RunStats();
+    stats.markStart(1_000);
+    stats.observe('chest-prompt', 'chest', 2_000);
+    stats.opened(2_000);
+    stats.observe('drop-item-claim', 'chest', 3_000);
+    stats.observe('dungeon', 'dungeon', 4_000);         // chest 1: span 2 s
+    stats.observe('combat', 'battle', 10_000);
+    stats.observe('dungeon', 'dungeon', 40_000);        // battle 1: span 30 s
+    const first = stats.endCycle(61_000);               // 60 s from the session start
+    expect(first.durationMs).toBe(60_000);
+    stats.observe('chest-prompt', 'chest', 62_000);
+    stats.opened(62_000);
+    stats.observe('dungeon', 'dungeon', 63_000);
+    stats.endCycle(121_000);                            // 60 s from the first boundary
+    const report = reportStats(stats.summary());
+    expect(report.cycles).toHaveLength(2);
+    expect(report.cycles[0]).toMatchObject({
+      cycle: 1, durationMs: 60_000,
+      perChestMs: 60_000, perBattleMs: 60_000,
+    });
+    expect(report.cycles[0]!.chests.avgMs).toBe(2_000);   // the span average is kept too
+    expect(report.cycles[1]!.perBattleMs).toBeNull();     // a cycle with no battle has no figure
+    expect(report.totals).toMatchObject({
+      cycles: 2, durationMs: 120_000,
+      perChestMs: 60_000, perBattleMs: 120_000,
+    });
+    // The running counts are everything the session saw, exactly as the World logs them.
+    expect(report.running.chests.count).toBe(2);
+    expect(report.running.battles.count).toBe(1);
+  });
+
+  it('reports no per-item figure for a cycle that counted none', () => {
+    const stats = new RunStats();
+    stats.markStart(0);
+    stats.endCycle(10_000);
+    const report = reportStats(stats.summary());
+    expect(report.cycles[0]).toMatchObject({ durationMs: 10_000, perChestMs: null, perBattleMs: null });
+    expect(report.totals.perChestMs).toBeNull();
   });
 
   it('averages nothing as null, and formats an empty span as zero', () => {

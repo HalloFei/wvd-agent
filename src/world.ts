@@ -104,7 +104,7 @@ import { recoverStep } from './policy/recover.ts';
 import { chooseInnRest } from './policy/inn.ts';
 import { restAtInn } from './actions/inn.ts';
 import { WORLD_SCREENS } from './tasks/steps.ts';
-import { RunStats, formatSpan } from './stats.ts';
+import { RunStats, formatSpan, reportStats } from './stats.ts';
 import {
   CONSOLE_GET_METHODS,
   CONSOLE_LOG_LIMIT,
@@ -1118,6 +1118,11 @@ export class WvdWorld implements World {
         return { ok: true, value: this.#consoleStatus() };
       case 'log':
         return { ok: true, value: this.#consoleLog() };
+      // The run report's numbers (operator, 2026-11-14): every finished cycle, its duration, and the
+      // cycle-duration-per-item figures the harness writes into report.json. Read by the run harness,
+      // not by the console page, so it is not a panel GET method.
+      case 'stats':
+        return { ok: true, value: reportStats(this.#stats.summary()) };
       case 'start':
         return this.#consoleStart();
       case 'stop':
@@ -1128,7 +1133,7 @@ export class WvdWorld implements World {
         return {
           ok: false,
           error: `no method ${method} on the ${CONSOLE_PANEL_ID} console`,
-          detail: 'status, log, start, stop, cancel-escalation',
+          detail: 'status, log, stats, start, stop, cancel-escalation',
         };
     }
   }
@@ -1381,6 +1386,10 @@ export class WvdWorld implements World {
       this.#lastFailed = false;
       this.#engineProblem = null;
       this.#cyclesDone = 0;
+      // A session's numbers are its own: a second session on this World starts at 0, and the first
+      // cycle's duration counts from this moment (the report's per-cycle figures are session-local).
+      this.#stats = new RunStats();
+      this.#stats.markStart(now);
       this.#restGate = null;
       this.#battlesEntered = 0;
       // A new session starts with no owner. The arbiter is the World's, not the session's, and a

@@ -31,6 +31,13 @@
  * scene or a party member's revive QTE, which the World stops on with stopOnDeath; a **stall** - the
  * World stops on stallStopSeconds; a **lost process** - the engine's failure stops the session and a
  * harness that dies leaves a non-zero exit code. report.json says which one it was.
+ *
+ * The report's `stats` block is the run's own numbers (operator, 2026-11-14), read from the World's
+ * console `stats` method after the stop: every **finished cycle** with its wall duration (the session
+ * start, then the previous cycle's boundary), its chest/battle counts and spans, and the derived
+ * **cycle-duration-per-item** figure — the operator's number, not the span average of one encounter.
+ * `totals` are the finished cycles' sums; `running` is everything the session saw, a cycle it stopped
+ * inside included.
  */
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -241,6 +248,17 @@ async function finish(why: string): Promise<void> {
   try { await world.invoke('wvd-console', 'stop'); } catch { /* already down */ }
   const stopped = await statusNow();
   const final = stopped ?? ended;
+  // The run's chest/battle numbers (operator, 2026-11-14): the World's own counters — every finished
+  // cycle with its duration and the cycle-duration-per-item figures — read after the stop, so the
+  // intervals still open at the end are closed. A host without the console keeps a null here.
+  let stats: unknown = null;
+  try {
+    const res = await world.invoke('wvd-console', 'stats');
+    if (res.ok) stats = res.value;
+    else console.log(stamp() + ' STATS-UNAVAILABLE ' + (res.error ?? 'the console refused the read'));
+  } catch (error) {
+    console.log(stamp() + ' STATS-UNAVAILABLE ' + String(error));
+  }
   const detail = typeof ended?.detail === 'string'
     ? ended.detail
     : typeof final?.detail === 'string' ? final.detail : null;
@@ -265,6 +283,7 @@ async function finish(why: string): Promise<void> {
     exitCode,
     completed,
     stopReason: detail,
+    stats,
     status: final,
     frames,
     events,
