@@ -1627,11 +1627,19 @@ export class WvdWorld implements World {
     // answers it itself — the operator's ruling is **resume**: the modal's close X is the only control
     // (measured at (1857,1004) on both recorded frames), so one press per death closes it and the farm
     // carries on. Two consecutive frames, because one is a modal still drawing; one press per death, so
-    // a QTE that lingers is not a tap loop. The main character's death above still honours stopOnDeath.
+    // a QTE that lingers is not a tap loop. An unattended run may instead ask the death to end the
+    // session (`stopOnDeath`, the 2026-11-14 goal): both deaths honour it.
     if (observation.screen === 'revive-qte') {
       this.#reviveFrames += 1;
       if (this.#reviveFrames >= PARTY_DOWN_FRAMES && !this.#reviveAnswered) {
         this.#reviveAnswered = true;
+        // The unattended run may ask for the death to *end* the session instead (operator goal
+        // 2026-11-14: "revive QTE means a hard stop"): the run then stops here, with the frame
+        // attached, exactly as the main character's death does above.
+        if (this.#cfg.stopOnDeath) {
+          await this.#stopWithEvidence(session, frame, 'a party member is down (the revive QTE)');
+          return;
+        }
         const tapped = await this.#commands.closeRevive();
         if (tapped.ok) this.#host?.log.info('wvd: a party member is down: closed the revive prompt; the farm continues');
         else this.#host?.log.warn(`wvd: the revive prompt's close was refused (${tapped.reason})`);

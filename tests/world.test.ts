@@ -2492,7 +2492,7 @@ describe('the escalation exchange', () => {
     // measured at (1857,1004) on both recorded frames; two frames make a death, one press closes it,
     // the farm continues, and a later death is a fresh press.
     const revive: Observation = { screen: 'revive-qte', atMs: 100, confidence: 0.85 };
-    const { world, host, actuator, clock, perceiver } = makeWorld({ observation: revive, cfg: { stopOnDeath: true } });
+    const { world, host, actuator, clock, perceiver } = makeWorld({ observation: revive, cfg: { stopOnDeath: false } });
     await started(world, host);
 
     await world.tick();                                  // one frame: the modal may still be drawing
@@ -2516,6 +2516,25 @@ describe('the escalation exchange', () => {
     await world.tick();
     expect(actuator.calls.filter((call) => call === 'tap 1857,1004')).toHaveLength(2);
     expect(world.isRunning()).toBe(true);
+  });
+
+  it('stops the session on a party death when stopOnDeath is set (the unattended run)', async () => {
+    // Operator goal 2026-11-14: revive QTE means a hard stop. The same modal that is closed when the
+    // run wants to carry on ends the session when it asked for the stop — nothing is pressed, and the
+    // frame goes with the note exactly as the main character death does.
+    const revive: Observation = { screen: 'revive-qte', atMs: 100, confidence: 0.85 };
+    const { world, host, actuator } = makeWorld({ observation: revive, cfg: { stopOnDeath: true } });
+    await started(world, host);
+
+    await world.tick();                        // one frame: the modal may still be drawing
+    expect(world.isRunning()).toBe(true);
+    await world.tick();                        // two frames: a member is down
+
+    expect(world.isRunning()).toBe(false);
+    expect(actuator.calls).toEqual([]);
+    const note = host.pushed.find((pushed) => pushed.event.type === 'wvd.note');
+    expect(note?.event.text).toContain('a party member is down');
+    expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stopped')).toBe(true);
   });
 
   it('checks image support wrapped, so a throwing endpoint still gets the question', async () => {
