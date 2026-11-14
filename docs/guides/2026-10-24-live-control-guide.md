@@ -165,6 +165,9 @@ The rows, top to bottom, are:
 ### 4.4 Open the dungeon map
 
 - Click the **minimap** in the top-right, about **(1826, 120)**, or press **G** (`地图`).
+- **The World falls back to the minimap tap** at **(1787, 96)** when a `G` it sent changed nothing
+  (2026-11-14: the engine reported the key delivered and the game ignored it, while that tap opened
+  the same map on the next frame; one fallback per attempt, and only from the 3-D view).
 - The map title is the floor name (`第四区-城内2F深处-`), the player's grid position is the
   `X: n  Y: n` readout near the bottom, and the right-hand list is a **key legend**, not buttons:
 

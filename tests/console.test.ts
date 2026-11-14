@@ -26,7 +26,7 @@ import type {
   Point,
 } from '../src/contracts.ts';
 import { WVD_DEFAULTS, type WvdConfigSection } from '../src/config.ts';
-import { automoveToChest, automoveToExit, automoveToTile, openMap } from '../src/actions/automove.ts';
+import { automoveToChest, automoveToExit, automoveToTile, openMap, openMapByMinimap } from '../src/actions/automove.ts';
 import { acceptChestPrompt, cancelQte, dismissLoot, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from '../src/actions/chest.ts';
 import { timeQte } from '../src/actions/qte.ts';
 import { tileOnScreen } from '../src/perception/map.ts';
@@ -205,6 +205,7 @@ function makeConsole(options: {
     timing: timeQte,
     commands: {
       openMap: () => openMap(actuator, cfg.pressHoldMs),
+      openMapFallback: () => openMapByMinimap(actuator),
       // The aim `main.ts` gives, over this harness's scripted map.
       automoveToTile: (cell) => automoveToTile(actuator, cell, cfg.pressHoldMs, {
         locate: async () => {

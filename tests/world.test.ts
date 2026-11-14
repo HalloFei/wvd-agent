@@ -33,7 +33,7 @@ import type {
   BattleMemberReader,
   BattleOpener,
 } from '../src/contracts.ts';
-import { automoveToChest, automoveToExit, automoveToTile, openMap } from '../src/actions/automove.ts';
+import { automoveToChest, automoveToExit, automoveToTile, openMap, openMapByMinimap } from '../src/actions/automove.ts';
 import { acceptChestPrompt, cancelQte, DISARM_SCAN, dismissLoot, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from '../src/actions/chest.ts';
 import { closeCharacterPage } from '../src/actions/heal.ts';
 import { timeQte, type QteTimer, type QteTimingOptions } from '../src/actions/qte.ts';
@@ -58,6 +58,8 @@ vi.mock('../src/policy/chest.ts', async (importOriginal) => {
 });
 
 const CTX = {} as ToolCallContext;
+/** The minimap tap: the map-key fallback on the dungeon's 3-D view (operator rule, 2026-11-14). */
+const MINIMAP = 'tap 1787,96';
 /** The Windows set-1 codes the World's receipts report; the commands' own are in `actions/`. */
 const SCAN = { W: 0x11, R: 0x13, F: 0x21, G: 0x22, ESC: 0x01 };
 
@@ -515,6 +517,7 @@ function makeWorld(options: {
       // `main.ts` reads `pressHoldMs` per command; the harness does the same, so a configured hold
       // that the loop ignored would show up here (Important 2).
       openMap: () => openMap(actuator, cfg.pressHoldMs),
+      openMapFallback: () => openMapByMinimap(actuator),
       // The aim `main.ts` gives: the tick's own map read, at the marker it placed the cell on. The
       // harness has no frame source for the popup, so the walk keeps its measured-rise path.
       automoveToTile: (cell) => Promise.resolve(options.moveResult ?? automoveToTile(actuator, cell, cfg.pressHoldMs, {
@@ -647,19 +650,24 @@ describe('the tick', () => {
     await world.tick();                                   // the second frame: the route may command
     expect(actuator.calls).toEqual([`key ${SCAN.G} 60`]);
 
-    clock.advance(3_100);                                 // mapOpenTimeoutMs passes, nothing changed
+    // mapOpenTimeoutMs passes with nothing opened: one minimap fallback, and the attempt restarts
+    // (operator rule, 2026-11-14: a map key the game ignored is asked for again through the minimap).
+    clock.advance(3_100);
     await world.tick();
+    expect(actuator.calls).toEqual([`key ${SCAN.G} 60`, MINIMAP]);
     clock.advance(100);
     await world.tick();
-    expect(actuator.calls).toEqual([`key ${SCAN.G} 60`]); // refused, not re-sent
+    expect(actuator.calls).toEqual([`key ${SCAN.G} 60`, MINIMAP]); // asked once, never repeated
 
-    clock.advance(4_000);                                 // still inside the re-arm window
+    // The fallback's own bound passes with no map either: that is the command's failure, after which
+    // the window below is measured.
+    clock.advance(3_000);
     await world.tick();
-    expect(actuator.calls).toEqual([`key ${SCAN.G} 60`]);
+    expect(actuator.calls).toEqual([`key ${SCAN.G} 60`, MINIMAP]);
 
-    clock.advance(5_000);                                 // past it: ask again from this frame
+    clock.advance(8_100);                                 // past the re-arm window: ask again
     await world.tick();
-    expect(actuator.calls).toEqual([`key ${SCAN.G} 60`, `key ${SCAN.G} 60`]);
+    expect(actuator.calls).toEqual([`key ${SCAN.G} 60`, MINIMAP, `key ${SCAN.G} 60`]);
   });
 
   it('sends a command that changed nothing again once the farm advances', async () => {
@@ -673,12 +681,13 @@ describe('the tick', () => {
     await world.tick();                                   // the second frame: the route may command
     expect(actuator.calls).toEqual([`key ${SCAN.G} 60`]);
 
-    // mapOpenTimeoutMs passes with the 3-D view still up: the map command changed nothing.
+    // mapOpenTimeoutMs passes with the 3-D view still up: the key changed nothing, so the minimap
+    // is asked once (operator rule, 2026-11-14) and then the command is held.
     clock.advance(3_100);
     await world.tick();
     clock.advance(100);
     await world.tick();
-    expect(actuator.calls).toEqual([`key ${SCAN.G} 60`]);
+    expect(actuator.calls).toEqual([`key ${SCAN.G} 60`, MINIMAP]);
 
     // The farm advances: the map is up and the party moved. The guard clears, and the loop acts on
     // the new readout instead of staying silent.
@@ -692,6 +701,7 @@ describe('the tick', () => {
     await world.tick();
     expect(actuator.calls).toEqual([
       `key ${SCAN.G} 60`,
+      MINIMAP,
       ...walkCalls(mapOf(moved)),
     ]);
   });
@@ -3366,6 +3376,36 @@ describe('the orientation', () => {
   /** The one press of openMap (2026-11-08: the second was a walk order), as the fake records it. */
   const GG = ['key ' + SCAN.G + ' 60'];
 
+
+  it('asks the minimap when the map key changes nothing: one fallback, then the farm', async () => {
+    // Live 2026-11-14 16:51: the engine reported the map key delivered and the game ignored it, and
+    // the next tap on the minimap opened the same map. One failed open-map must not become the
+    // command's failure while a second way to ask exists.
+    const { task } = goalTask();
+    const view: Observation = { screen: 'dungeon', atMs: 100, confidence: 0.9 };
+    const { world, host, actuator, perceiver, clock } = makeWorld({ observation: view, task });
+    await started(world, host);
+
+    // The orientation claims the loop and presses the map key on the 3-D view; the frame stays put.
+    await world.tick();
+    expect(actuator.calls).toContain('key ' + SCAN.G + ' 60');
+    expect(actuator.calls.some((call) => call.startsWith('tap 1787,96'))).toBe(false);
+
+    // The key's own bound passes with no map: one fallback tap, and the attempt's clock restarts.
+    clock.advance(3_100);
+    await world.tick();
+    expect(actuator.calls.some((call) => call.startsWith('tap 1787,96'))).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('tapping the minimap'))).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('changed nothing; not sending it again'))).toBe(false);
+
+    // The fallback's map answers on the next frame: the orientation carries on, no stop, no second tap.
+    perceiver.observation = mapWith(FARM);
+    clock.advance(100);
+    await world.tick();
+    expect(host.logRecords.some((line) => line.message.includes('open-map took effect'))).toBe(true);
+    expect(actuator.calls.filter((call) => call.startsWith('tap 1787,96'))).toHaveLength(1);
+    expect(world.isRunning()).toBe(true);
+  });
 
   it('reads the harken menu: the named row when it is offered, 归还 when it is not', async () => {
     // Operator rule 2026-11-03: the harken's list is not fixed — it offers a floor only once that

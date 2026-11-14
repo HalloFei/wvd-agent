@@ -128,6 +128,22 @@ export async function openMap(
 }
 
 /**
+ * The dungeon's minimap, top-right of the 1920×1080 client: a tap on it opens the dungeon map.
+ *
+ * The **fallback** for the map key (operator rule, 2026-11-14). The key is the primary — one input,
+ * no coordinate, and it works wherever the game draws the 地图 hint. But a live run measured the
+ * engine reporting the key delivered while the game ignored it, and the very next tap on this point
+ * opened the same map (2026-11-14 16:51, the first cycle-boundary run). So a map the key did not
+ * open is asked for once more through this point before the command is recorded failed.
+ */
+export const DUNGEON_MINIMAP_AT: Point = { x: 1_787, y: 96 };
+
+/** Ask the minimap itself for the map: one tap, the measured fallback for a map key the game ignored. */
+export async function openMapByMinimap(actuator: Actuator): Promise<ActionResult> {
+  return actuator.tap(DUNGEON_MINIMAP_AT);
+}
+
+/**
  * Walk to one tile of the open dungeon map: `R` (切换指针模式), the marker for `cell` located on a
  * frame captured **now**, then the 自动移动 element the game raises above it. The map closes and the
  * party walks; the game does the pathing, fights what it meets and never leaves the floor.

@@ -130,6 +130,11 @@ export type SessionClassifier = (
 export interface RouteCommands {
   openMap(): Promise<ActionResult>;
   /**
+   * The same map, asked for by a tap on the minimap (operator rule, 2026-11-14): the fallback when
+   * the map key was delivered and the game ignored it. The point belongs to the action, not the World.
+   */
+  openMapFallback(): Promise<ActionResult>;
+  /**
    * Walk to one grid cell of the open map. The cell is the route's whole decree: where it is on the
    * screen is read from a frame captured when the tap is sent (`AutoMoveAim`), because the map's
    * canvas moves and a point converted from an older frame can land on another cell (2026-11-06).
@@ -705,7 +710,10 @@ interface InFlight {
   readonly kind: 'open-map' | 'move' | 'exit' | 'open-chest' | 'fight';
   /** The screen the key was pressed on, for the "did this key belong here" evidence. */
   readonly fromScreen: ScreenId;
-  readonly sinceMs: number;
+  /** When this attempt was sent; a fallback restarts it, because that is a new attempt. */
+  sinceMs: number;
+  /** The minimap fallback was already asked for (operator rule, 2026-11-14). */
+  triedMinimap: boolean;
   /** The last instant the arrival evidence moved; stillness is measured from here. */
   evidenceAtMs: number;
   /** The scene signature of the last frame measured, or null before the first measurement. */
@@ -1473,6 +1481,7 @@ export class WvdWorld implements World {
       kind: 'move',
       fromScreen: 'dungeon',
       sinceMs: now,
+      triedMinimap: false,
       evidenceAtMs: now,
       signature: null,
       walking: true,
@@ -2560,6 +2569,7 @@ export class WvdWorld implements World {
         this.#host?.log.info(`wvd: ${inFlight.kind} arrived: the scene has been still for ${stillMs} ms`);
         return false;
       }
+      if (await this.#minimapFallback(inFlight, now)) return true;
       this.#inFlight = null;
       this.#gaveUp(inFlight, { stillMs, waitedMs });
       return false;
@@ -2568,6 +2578,7 @@ export class WvdWorld implements World {
     // 3. The hard give-up, by the key that owns it ------------------------------------------------
     const timeoutMs = isWalk ? this.#cfg.automoveArrivalTimeoutMs : this.#cfg.mapOpenTimeoutMs;
     if (waitedMs >= Math.max(1, timeoutMs)) {
+      if (await this.#minimapFallback(inFlight, now)) return true;
       this.#inFlight = null;
       this.#gaveUp(inFlight, { waitedMs, timeoutMs });
       return false;
@@ -2589,6 +2600,37 @@ export class WvdWorld implements World {
   #markFailed(kind: Intent['kind']): void {
     this.#failed.add(kind);
     this.#failedAtMs.set(kind, this.#now());
+  }
+
+  /**
+   * The map key changed nothing: ask the minimap instead (operator rule, 2026-11-14).
+   *
+   * A live run measured the engine reporting the key delivered while the game ignored it, and the
+   * next tap on the minimap opened the same map (2026-11-14 16:51). So one failed `open-map` gets
+   * exactly one fallback tap before it is called failed; the attempt's clock restarts, because the
+   * fallback is a new try, and a fallback that changes nothing either leaves the command failed
+   * exactly as before.
+   */
+  async #minimapFallback(inFlight: InFlight, now: number): Promise<boolean> {
+    if (inFlight.kind !== 'open-map' || inFlight.triedMinimap) return false;
+    // The minimap is drawn on the dungeon's 3-D view only: a map key pressed anywhere else (the
+    // escalation's blind fallback on a fade, a page) has no minimap to tap.
+    if (inFlight.fromScreen !== 'dungeon') return false;
+    inFlight.triedMinimap = true;
+    if (this.#cfg.dryRun) return false;
+    const tapped = await this.#commands.openMapFallback();
+    if (!tapped.ok) {
+      this.#host?.log.warn(
+        `wvd: the minimap fallback was refused (${tapped.reason}); the map key's failure stands`,
+      );
+      return false;
+    }
+    inFlight.sinceMs = now;
+    inFlight.evidenceAtMs = now;
+    inFlight.signature = null;
+    this.#lastProgressAtMs = now;
+    this.#host?.log.info('wvd: open-map: the map key changed nothing; tapping the minimap');
+    return true;
   }
 
   #gaveUp(inFlight: InFlight, evidence: Record<string, number>): void {
@@ -3151,6 +3193,7 @@ export class WvdWorld implements World {
           kind: 'open-chest',
           fromScreen: 'chest-qte',
           sinceMs: now,
+          triedMinimap: false,
           evidenceAtMs: now,
           signature: null,
           walking: false,
@@ -4383,6 +4426,7 @@ export class WvdWorld implements World {
       kind,
       fromScreen,
       sinceMs: now,
+      triedMinimap: false,
       // Stillness is measured from the first frame the command saw; the signature starts empty.
       evidenceAtMs: now,
       signature: null,
