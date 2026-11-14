@@ -61,7 +61,7 @@ const CTX = {} as ToolCallContext;
 /** The minimap tap: the map-key fallback on the dungeon's 3-D view (operator rule, 2026-11-14). */
 const MINIMAP = 'tap 1787,96';
 /** The Windows set-1 codes the World's receipts report; the commands' own are in `actions/`. */
-const SCAN = { W: 0x11, R: 0x13, F: 0x21, G: 0x22, ESC: 0x01 };
+const SCAN = { W: 0x11, R: 0x13, EXIT: 0x2a, G: 0x22, ESC: 0x01 };
 
 // ---------------------------------------------------------------------------------------------
 // The fakes the brief asks for: a source, a perceiver and an actuator
@@ -635,7 +635,7 @@ describe('the tick', () => {
     await world.tick();
     clock.advance(5000);
     await world.tick();
-    expect(actuator.calls).toEqual([...walkOne(), ...walkOne(), `key ${SCAN.F} 60`]);
+    expect(actuator.calls).toEqual([...walkOne(), ...walkOne(), `key ${SCAN.EXIT} 60`]);
   });
 
   it('re-arms a command that changed nothing after the window, so a slow frame cannot freeze the loop', async () => {
@@ -2058,20 +2058,20 @@ describe('the command gates', () => {
 
     // On the map, F is 移動至出口: the one screen where the exit command is valid.
     await world.tick();
-    expect(actuator.calls).toEqual([`key ${SCAN.F} 60`]);
+    expect(actuator.calls).toEqual([`key ${SCAN.EXIT} 60`]);
 
     // The map closed and the party walked: the walk is outstanding, so nothing is sent.
     perceiver.observation = dungeonView;
     clock.advance(100);
     await world.tick();
-    expect(actuator.calls).toEqual([`key ${SCAN.F} 60`]);
+    expect(actuator.calls).toEqual([`key ${SCAN.EXIT} 60`]);
 
     // Arrival, still with no chest budget: the route asks for the exit from the 3D view, where F is
     // 調査. The loop opens the map instead, and the next tick presses F from the map.
     clock.advance(5_100);
     await world.tick();
     expect(actuator.calls).toEqual([
-      `key ${SCAN.F} 60`,
+      `key ${SCAN.EXIT} 60`,
       `key ${SCAN.G} 60`,
     ]);
   });
@@ -3939,7 +3939,7 @@ describe('the exit goal', () => {
     await loop.world.tick();                       // the answer: the game has no reachable chest
     loop.clock.advance(100);
     await loop.world.tick();                       // the exit proceeds: F (移動至出口)
-    expect(loop.actuator.calls).toEqual([`key ${CHEST_SCAN} 60`, `key ${SCAN.F} 60`]);
+    expect(loop.actuator.calls).toEqual([`key ${CHEST_SCAN} 60`, `key ${SCAN.EXIT} 60`]);
   }
 
   /** The game walks the party off the floor and lands on its harken page: the deadlock's frame. */
@@ -3993,7 +3993,7 @@ describe('the exit goal', () => {
     await loop.world.tick();
     loop.clock.advance(100);
     await loop.world.tick();
-    expect(loop.actuator.calls).toEqual([`key ${CHEST_SCAN} 60`, `key ${SCAN.F} 60`]);
+    expect(loop.actuator.calls).toEqual([`key ${CHEST_SCAN} 60`, `key ${SCAN.EXIT} 60`]);
 
     // The scene stands still with the map up: the fallback walks to the icon instead of latching.
     loop.clock.advance(300);
@@ -4093,8 +4093,8 @@ describe('the exit goal', () => {
     // The leave's own F is the only command sent after the walk arrived.
     expect(loop.actuator.calls).toEqual([
       `key ${CHEST_SCAN} 60`,
-      `key ${SCAN.F} 60`,
-      `key ${SCAN.F} 60`,
+      `key ${SCAN.EXIT} 60`,
+      `key ${SCAN.EXIT} 60`,
     ]);
   });
 
@@ -4346,7 +4346,7 @@ describe('the cycle boundary', () => {
   async function exitToHarken(loop: ReturnType<typeof makeBoundaryWorld>): Promise<string[]> {
     const from = loop.actuator.calls.length;
     const E = `key ${CHEST_SCAN} 60`;
-    const F = `key ${SCAN.F} 60`;
+    const F = `key ${SCAN.EXIT} 60`;
     const sent = (call: string): boolean => loop.actuator.calls.slice(from).includes(call);
     // Every step here is polled for rather than assumed on a fixed tick: the pacer wants two frames
     // of the same screen before an operation, and the World hands the tick to the leave only once the
@@ -4398,7 +4398,7 @@ describe('the cycle boundary', () => {
   }
 
   /** What one cycle pressed, in order: the E check, F, and the harken's matched row. */
-  const cycleExit = [`key ${CHEST_SCAN} 60`, `key ${SCAN.F} 60`, BACK_ROW];
+  const cycleExit = [`key ${CHEST_SCAN} 60`, `key ${SCAN.EXIT} 60`, BACK_ROW];
 
   it('ends each cycle at the Dungeon Select page and visits the inn on the third', async () => {
     // The operator's cadence (2026-11-14): one rest every three cycles. Cycles 1 and 2 end at the
@@ -4647,7 +4647,7 @@ describe('a chest the party cannot walk to', () => {
     // Each chest is refused twice before it is skipped: the first refusal is often the map's fade,
     // and the operator's rule is to claim every chest that is available. With both skipped, the farm
     // leaves by the exit.
-    expect(actuator.calls).toEqual([`key ${SCAN.F} 60`]);
+    expect(actuator.calls).toEqual([`key ${SCAN.EXIT} 60`]);
     const skips = host.logRecords.filter((line) => line.message.includes('cannot be walked to'));
     expect(skips.filter((line) => line.message.includes('trying once more'))).toHaveLength(2);
     expect(skips.filter((line) => line.message.includes('skipping it this cycle'))).toHaveLength(2);
@@ -5292,7 +5292,7 @@ describe('the exit frame record (WVD_EXIT_FRAME)', () => {
     try {
       const { host, actuator } = await exitOnce();
       // The exit is the same press it always was.
-      expect(actuator.calls).toEqual(['key 33 60']);
+      expect(actuator.calls).toEqual([`key ${SCAN.EXIT} 60`]);
       const record = host.pushed.find((entry) => entry.event.type === 'wvd.exit-frame');
       expect(record, 'the exit frame event').toBeDefined();
       expect(record?.event.text).toContain('floor 0001c00003e6c00003efe00003874000');
@@ -5313,7 +5313,7 @@ describe('the exit frame record (WVD_EXIT_FRAME)', () => {
     delete process.env.WVD_EXIT_FRAME;
     try {
       const { host, actuator } = await exitOnce();
-      expect(actuator.calls).toEqual(['key 33 60']);
+      expect(actuator.calls).toEqual([`key ${SCAN.EXIT} 60`]);
       expect(host.pushed.some((entry) => entry.event.type === 'wvd.exit-frame')).toBe(false);
     } finally {
       if (previous !== undefined) process.env.WVD_EXIT_FRAME = previous;

@@ -32,7 +32,7 @@ export type OrientCommand =
   | { readonly kind: 'travel'; readonly to: string }
   /** G twice from the 3-D view: the dungeon map. */
   | { readonly kind: 'open-map' }
-  /** F on the map: 移動至出口. */
+  /** The exit key on the map: 移動至出口. */
   | { readonly kind: 'exit' }
   /** Run the task's own climb script: the measured stair-up from the climb floor. */
   | { readonly kind: 'climb' }

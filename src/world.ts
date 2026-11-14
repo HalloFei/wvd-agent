@@ -343,7 +343,7 @@ const LEAVE_FRAMES: ReadonlySet<ScreenId> = new Set<ScreenId>([
  * party panel collapsed so the world map behind it is revealed. A `done` step is a screen the route
  * can act on, so the loop's own fallback stands: on the map the exit itself (contracts §6), on a
  * screen the route is already working a **wait** (`ROUTE_OWNED_SCREENS`), and on the two screens
- * left — the walk view and a load fade — the map, because `F` is 移動至出口 only on the map and 調査
+ * left — the walk view and a load fade — the map, because the exit key is 移動至出口 only on the map and 調査
  * in the 3D view (navigation §3d), so a blind `F` is not a recovery.
  *
  * `unknown` is not one of the map's: `recoverStep` gives it one Esc. The second caller, `#execute`'s
@@ -2667,7 +2667,8 @@ export class WvdWorld implements World {
   /**
    * The exit key changed nothing: walk to the **楼梯-门** with the mouse (operator rule, 2026-11-14).
    *
-   * The live map's legend binds 移動至出口 to Shift+F, so the plain F the action sends is inert on the
+   * The live map's legend binds 移動至出口 to `Shift` (it was `F` before the operator's 2026-11-14 key
+ * change), so an exit key the game ignores is inert on the
    * map (2026-11-14 17:11: F changed nothing, the map stayed up, and the leave deadlocked). The map's
    * 楼梯-门 icon is the same exit as a clickable cell — the orientation already walks to it this way —
    * so one failed `exit` gets one mouse walk to that icon before it is called failed.
@@ -2947,7 +2948,7 @@ export class WvdWorld implements World {
    * The one path from an `Intent` to an `Actuator` call: the escalation must not grow a second.
    *
    * **Every key is gated on the screen it is that command on** (navigation §3d). The map's legend is
-   * a set of commands — `L` 移動至宝箱, `F` 移動至出口 — and the same keys mean something else
+   * a set of commands — `E` 移動至宝箱, the exit key 移動至出口 — and the same keys mean something else
    * elsewhere: `F` in the 3D view is 調査, and `G` **on the map** is 移動至目的地, an unintended
    * automove. So:
    *

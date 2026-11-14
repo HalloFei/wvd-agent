@@ -11,7 +11,7 @@
  * - `worldmap` → travel to the leave destination: the world map is never a cycle boundary.
  * - `dungeon-select` → arrived when **this cycle's** leave ends here, else travel to the leave
  *   destination.
- * - `dungeonmap` on the **farm floor** → `exit` (F, 移動至出口). The farm floor's way out is its own
+ * - `dungeonmap` on the **farm floor** → `exit` (the exit key, 移動至出口). The farm floor's way out is its own
  *   exit (the stair down); the harken page is **not** this floor's order — 归还 from here would leave
  *   the party somewhere no route has measured.
  * - `dungeonmap` on **another floor of the site** → `exit`. On the entry floor this is what walks the
@@ -66,7 +66,7 @@ export type LeaveCommand =
   | { readonly kind: 'travel'; readonly to: string }
   /** G from the walking view: the dungeon map, so the next frame can say which floor this is. */
   | { readonly kind: 'open-map' }
-  /** F on the map (移動至出口): the game walks the party to this floor's exit. */
+  /** The exit key on the map (移動至出口): the game walks the party to this floor's exit. */
   | { readonly kind: 'exit' }
   /** A tap on the row a reader **matched** — never a fixed coordinate. */
   | { readonly kind: 'tap-row'; readonly at: Point; readonly label: string }

@@ -4,7 +4,8 @@
  * The chain is the one the live game answers:
  *
  * - from the 3D view, `G` opens the menu and a second `G` opens the dungeon map;
- * - on the map, `F` (移动至出口) is a command and the game does the walking;
+ * - on the map, the exit key (`Shift`; it was `F` before the operator's 2026-11-14 key change) is a
+ *   command and the game does the walking;
  * - on the map, a **tile** is walked to in pointer mode: `R` (切换指针模式), a click on the walkable
  *   cell, and a click on the 自动移动 element that click raises.
  *
@@ -37,7 +38,11 @@ import { findAutoMoveElement } from '../perception/automove.ts';
 export const SCAN = {
   destination: 0x22, // G — 移动至目的地; from the 3D view this same key is the menu, then the map
   mark: 0x10,        // Q — 移动至标记 (part of the legend; no command here uses it)
-  exit: 0x21,        // F — 移动至出口
+  // Shift — 移动至出口. The game's key setting was changed by the operator on 2026-11-14 and the
+  // live map legend now reads 移動至出口 **Shift** (measured 2026-11-14 18:0x; the old plain F is
+  // inert on this map). If the binding moves again, this is the one line, and a failed exit still
+  // falls back to walking to the 楼梯-门 icon.
+  exit: 0x2a,
   chest: 0x12,       // E — 移动至宝箱 (the current legend; measured live 2026-11-09)
   chestLegacy: 0x26, // L — the old legend's 移动至宝箱 (inert on this build; a task may still name it)
   pointer: 0x13,     // R — 切换指针模式
@@ -227,7 +232,8 @@ function unaimed(cell: Point, why: string): ActionResult {
 }
 
 /**
- * Walk to the exit: `F` (移动至出口). One press. Unlike a tile walk, this one crosses down when the
+ * Walk to the exit: the exit key (移动至出口 — `Shift` as measured 2026-11-14). One press. Unlike a
+ * tile walk, this one crosses down when the
  * destination is the next-floor tile (navigation §3d: `F` on B1F walked the party into B2F).
  */
 export async function automoveToExit(

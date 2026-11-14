@@ -168,7 +168,8 @@ The rows, top to bottom, are:
 - **The World falls back to the minimap tap** at **(1787, 96)** when a `G` it sent changed nothing
   (2026-11-14: the engine reported the key delivered and the game ignored it, while that tap opened
   the same map on the next frame; one fallback per attempt, and only from the 3-D view).
-- The legend on this map binds `移動至出口` to **Shift+F**, so the leave's plain `F` is inert here.
+- The legend on this map binds `移動至出口` to **Shift** (it read `Shift+F` and, before that, `F`: the
+  operator changed the game's key setting on 2026-11-14). `SCAN.exit` is the one line that follows it.
   **The World falls back to walking to the `楼梯-门` icon** (a map cell tap, the same walk the
   orientation uses) when its `F` changed nothing (2026-11-14 17:11: the leave deadlocked on the inert
   key for 5.5 min). One fallback per attempt.
