@@ -2146,3 +2146,38 @@ measured at **(1857,1004)** at 1920×1080 on both recorded frames (testdata/batt
 and the 2026-11-14 20:26 escalation frame) — and carries on. The main character's death still honours
 stopOnDeath. Two consecutive frames make a death; one press per death, so a QTE that lingers is not a
 tap loop.
+
+### 2026-11-14 — one map frame may not say "this floor has no chest"
+
+Ticket t-mwaq0flr-mbb5c6. Operator ruling: *do not make the judgement on one frame scan — give it
+multiple frames over a 3 s span or so, and only then may the module output no chest and the policy
+decide the exit*.
+
+**Measured (a 13-cycle soak, .tmp/runs/2026-11-14-soak-99b).** Cycles 8 and 10 recorded `chests 0`
+while the other eleven averaged 3.0. Both print the same three lines inside one second:
+`open-map took effect`, `on the farm floor (000000007f3ffe007ffeff00220bb600); the farm takes over`,
+`leaving: walking to this floor exit with F` — the map was opened, read once, and the floor spent on
+that frame. Cycle 8's own exit walk then put a `chest-opening` screen up nine seconds later, so the
+floor had a chest the read did not report.
+
+**What changed.** `src/policy/chest-sight.ts` owns the answer: a frame that *draws* a chest is
+evidence at once (`chests`), and a floor is only `empty` after `CHEST_SIGHT_HOLD_MS` (3 000 ms) of
+consecutive empty reads *and* at least two of them — a tick that took seconds of OCR is one look, not
+a span. Before that the sight is `unconfirmed` and no budget is published. The World carries the book
+(#chestSightBook) and refuses the route's `exit` intent on a `dungeonmap` frame while the sight is
+unconfirmed; the leave, once started, is not held, because it re-opens the map on the way out. The
+book is the World's because it is the only component that sees every tick: `CompositePerceiver`
+returns at the first recogniser that names the frame, so `MapPerceiver` never sees the frames on
+which the map is closed and cannot tell one map-open from the next.
+
+**Cost.** The hold is paid only where the map reads empty — once at the exit the farm ordered, and
+once at a doorstep that reads empty. Two log lines say so (`the map reads no chest; holding 3 s…`,
+`the map has read no chest for the whole hold (N reads)`).
+
+**Not fixed, still open on the same ticket.** The reader's own misses: `001-wvd-stuck.jpeg` (a fully
+drawn farm-floor map) is refused `no-chevron`, and `003-wvd-stuck.jpeg` parses with six teleports and
+zero template glyphs while a harken-scale glyph is drawn. The hold keeps the floor while those frames
+are unreadable, but a frame that never draws the glyph stays lost.
+
+Tests: `tests/chest-sight.test.ts` (the hold, the span, the read count, the reset on close), and
+`tests/world.test.ts` (no exit on one empty frame; a chest drawn 400 ms later is still taken).

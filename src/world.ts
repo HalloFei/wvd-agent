@@ -78,6 +78,13 @@ import { createTrust } from './policy/trust.ts';
 import { HealSession, type HealFacts } from './policy/heal-session.ts';
 import { HealSchedule } from './policy/heal-schedule.ts';
 import { CHEST_PROBE_MS, nextChestProbe } from './policy/chest-probe.ts';
+import {
+  CHEST_SIGHT_HOLD_MS,
+  NO_CHEST_SIGHT,
+  nextChestSight,
+  type ChestSight,
+  type ChestSightBook,
+} from './policy/chest-sight.ts';
 import { isExpectedFloor } from './tasks/steps.ts';
 import { OPERATION_PACE_MS, Pacer, STABLE_FRAMES } from './policy/pacing.ts';
 import { BattleSequence } from './policy/battle-sequence.ts';
@@ -942,6 +949,15 @@ export class WvdWorld implements World {
   #willpower: readonly number[] = [];
   #chestsRemaining = INITIAL_CHEST_BUDGET;
   /**
+   * The map's chest sight (policy/chest-sight.ts, operator rule 2026-11-14): one frame may not be the
+   * answer to "is this floor empty". The book is the run of empty reads the current map-open has
+   * produced, and the sight is what that run currently earns — a drawn chest at once, "empty" only
+   * after the hold. The World holds the book because it is the only thing that sees every tick; the
+   * rules are the module's.
+   */
+  #chestSightBook: ChestSightBook = NO_CHEST_SIGHT;
+  #chestSight: ChestSight = { kind: 'unconfirmed' };
+  /**
    * The cells whose walk was given up on this cycle: no 自動移動 element, no movement, no path
    * (operator rule 2026-11-02). The route skips them and exits once none is left; a new cycle
    * clears the list, so a chest that failed once is attempted again on the next visit.
@@ -1554,7 +1570,7 @@ export class WvdWorld implements World {
     // the pacer there keeps a loop that starts on a static screen from spending a tick proving it.
     if (this.#ticks === 1) this.#pacer.observe(observation.screen);
     this.#pacer.observe(observation.screen);
-    this.#track(observation);
+    this.#track(observation, now);
     this.#measureProgress(observation, now);
     // The run's own log (operator, 2026-11-07): one interval per chest and per battle, from the game's
     // mode — which holds a modal mode through the frames that do not name it.
@@ -2238,6 +2254,17 @@ export class WvdWorld implements World {
     if (intent.kind === 'open-map' && (observation.screen === 'character-page' || this.#stableCount < 2)) {
       return;
     }
+    // The same rule for the other command this frame derives, and the measured one (2026-11-14: two of
+    // thirteen cycles left the farm floor at the doorstep on one empty map frame while the floor had a
+    // chest). An empty map is a sight, not a frame: until the hold has published it the route's exit is
+    // what the last read *failed* to disprove, so it is not sent. The leave, once started, is its own
+    // owner and is not held — it re-opens the map on the way out and may not stall there.
+    if (intent.kind === 'exit'
+      && !this.#leaveStarted
+      && observation.screen === 'dungeonmap'
+      && this.#chestSight.kind === 'unconfirmed') {
+      return;
+    }
     if (COMMAND_KINDS.has(intent.kind) && this.#failed.has(intent.kind)) {
       // A blind retry is not a decision: `openMap` presses `G` once now, but a `G` on an already-open map is
       // 移动至目的地. It is not a life sentence either — see `COMMAND_REARM_MS`.
@@ -2297,7 +2324,7 @@ export class WvdWorld implements World {
   }
 
   /** The two counts the route's `RouteState` needs, from the observation that carries them. */
-  #track(observation: Observation): void {
+  #track(observation: Observation, now: number): void {
     // The floor's way out, remembered for the exit fallback (see #lastStairDoor).
     if (observation.screen === 'dungeonmap') {
       const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door');
@@ -2367,9 +2394,28 @@ export class WvdWorld implements World {
         .map((member) => member.willpower)
         .filter((willpower): willpower is number => willpower !== null && Number.isFinite(willpower));
     }
-    if (observation.screen === 'dungeonmap') {
-      // The map is the only chest count the loop has: what the map still shows is the budget.
-      this.#chestsRemaining = observation.map.icons.filter((icon) => icon.kind === 'chest').length;
+    // The map is the only chest count the loop has, and one frame of it is not the answer (operator
+    // rule 2026-11-14, policy/chest-sight.ts): a drawn chest counts at once, "no chest" has to hold
+    // for CHEST_SIGHT_HOLD_MS across reads before the budget may spend the floor on it.
+    const chestsOnMap = observation.screen === 'dungeonmap'
+      ? observation.map.icons.filter((icon) => icon.kind === 'chest').length
+      : null;
+    const sight = nextChestSight(this.#chestSightBook, chestsOnMap === null ? null : { chests: chestsOnMap }, now);
+    this.#chestSightBook = sight.book;
+    const wasHeld = this.#chestSight.kind;
+    this.#chestSight = sight.sight;
+    if (sight.sight.kind !== 'unconfirmed') {
+      this.#chestsRemaining = sight.sight.kind === 'chests' ? sight.sight.count : 0;
+    }
+    if (sight.book.emptyReads === 1) {
+      this.#host?.log.info(
+        `wvd: the map reads no chest; holding ${Math.round(CHEST_SIGHT_HOLD_MS / 1000)} s of reads before the exit may act on it`,
+      );
+    }
+    if (sight.sight.kind === 'empty' && wasHeld !== 'empty') {
+      this.#host?.log.info(
+        `wvd: the map has read no chest for the whole hold (${sight.book.emptyReads} reads); the floor is spent`,
+      );
     }
   }
 
@@ -3000,6 +3046,8 @@ export class WvdWorld implements World {
    */
   #resetCycle(): void {
     this.#chestsRemaining = INITIAL_CHEST_BUDGET;
+    this.#chestSightBook = NO_CHEST_SIGHT;
+    this.#chestSight = { kind: 'unconfirmed' };
     this.#unreachable = [];
     this.#walkFailures = new Map();
     this.#lastMapRead = null;

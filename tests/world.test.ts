@@ -46,6 +46,7 @@ import { tileOnScreen } from '../src/perception/map.ts';
 import { classify } from '../src/policy/session.ts';
 import { chooseOpener } from '../src/policy/chest.ts';
 import { LEAVE_DEADLINE_MS, WvdWorld, type WvdSession } from '../src/world.ts';
+import { CHEST_SIGHT_HOLD_MS } from '../src/policy/chest-sight.ts';
 import { PARTY_PANEL_COLLAPSE } from '../src/policy/recover.ts';
 
 /**
@@ -2058,7 +2059,11 @@ describe('the command gates', () => {
     const { world, host, perceiver, actuator, clock } = makeWorld({ observation: emptyMap });
     await started(world, host);
 
-    // On the map, F is 移動至出口: the one screen where the exit command is valid.
+    // On the map, F is 移動至出口: the one screen where the exit command is valid — but an empty map is
+    // a sight, not a frame (policy/chest-sight.ts), so the hold has to pass before F may go.
+    await world.tick();
+    expect(actuator.calls).toEqual([]);
+    clock.advance(CHEST_SIGHT_HOLD_MS);
     await world.tick();
     expect(actuator.calls).toEqual([`key ${SCAN.EXIT} 60`]);
 
@@ -2076,6 +2081,44 @@ describe('the command gates', () => {
       `key ${SCAN.EXIT} 60`,
       `key ${SCAN.G} 60`,
     ]);
+  });
+
+  it('does not leave the farm floor on one empty map frame', async () => {
+    // Measured 2026-11-14 on a 13-cycle soak: cycles 8 and 10 opened the map at the doorstep, read no
+    // chest and ordered the exit inside the same second — and cycle 8's own exit walk put a
+    // chest-opening screen up nine seconds later, so the floor had a chest the read missed. One frame
+    // may not be the answer (operator rule 2026-11-14, policy/chest-sight.ts).
+    const { world, host, actuator, clock } = makeWorld({ observation: emptyMap });
+    await started(world, host);
+
+    await world.tick();
+    expect(actuator.calls).toEqual([]);
+    expect(host.logRecords.some((line) => line.message.includes('the map reads no chest; holding'))).toBe(true);
+
+    // Still inside the hold: the reads pile up and the exit stays unsent.
+    clock.advance(CHEST_SIGHT_HOLD_MS - 200);
+    await world.tick();
+    expect(actuator.calls).toEqual([]);
+
+    // The hold is spent: now the empty read is the floor's answer and F may go.
+    clock.advance(200);
+    await world.tick();
+    expect(actuator.calls).toEqual([`key ${SCAN.EXIT} 60`]);
+    expect(host.logRecords.some((line) => line.message.includes('the map has read no chest for the whole hold'))).toBe(true);
+  });
+
+  it('takes a chest the map draws a moment later, instead of having left the floor', async () => {
+    // The point of the hold: the floor is kept while the empty read is unconfirmed, so a chest icon
+    // that lands on a later frame is still the farm's — a drawn chest is evidence at once.
+    const { world, host, perceiver, actuator, clock } = makeWorld({ observation: emptyMap });
+    await started(world, host);
+    await world.tick();
+    expect(actuator.calls).toEqual([]);
+
+    clock.advance(400);
+    perceiver.observation = dungeonMap;
+    await world.tick();
+    expect(actuator.calls).toEqual(walkOne());
   });
 
   it('refuses to open the map from the map: G there is 移動至目的地', async () => {
@@ -5399,6 +5442,9 @@ describe('the exit frame record (WVD_EXIT_FRAME)', () => {
   async function exitOnce(): Promise<{ world: WvdWorld; host: FakeHost; actuator: ScriptedActuator }> {
     const built = makeWorld({ observation: emptyMap });
     await started(built.world, built.host);
+    // One empty frame is not the answer: the map is read across the hold, then F may go.
+    await built.world.tick();
+    built.clock.advance(CHEST_SIGHT_HOLD_MS);
     await built.world.tick();
     return built;
   }
