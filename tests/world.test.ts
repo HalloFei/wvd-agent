@@ -1942,6 +1942,54 @@ describe('a walk stays in flight through the screens it produces', () => {
     expect(starts()).toBe(2);
   });
 
+  it('does not read a long heal as a stall: the heal\'s own steps are progress', async () => {
+    // Live 2026-11-14: every `wvd.stuck` of the run fired 3-10 s after "healed the party". The heal is
+    // the farm working, so its own steps are progress exactly like a rest under way (world.ts
+    // `#advanceRestGate`, "a rest under way is a known pause, not a stall"). A heal that really hangs
+    // is still bounded by the episode's own 90 s deadline.
+    const { world, host, perceiver, clock, healSteps } = makeWorld({
+      observation: dungeonView,
+      // The question's own timeout, so a RED run does not wait out the shipped 90 s question.
+      cfg: { escalateTimeoutMs: 25 },
+    });
+    await started(world, host);
+
+    // A battle owes the heal.
+    perceiver.observation = combatView;
+    clock.advance(100);
+    await world.tick();
+    perceiver.observation = dungeonView;
+    await tickUntilLogged(world, host, clock, 'the heal starts');
+    const healStartAt = clock.at;
+    clock.advance(1_000);
+    await world.tick();                                   // the card, from the settled view
+    expect(healSteps).toEqual(['card']);
+
+    // The episode sends its steps from the frames that name each one, and the clock moves well past
+    // the stall-escalate threshold (a quarter of `stallStopSeconds`, 30 s at the shipped default)
+    // while it does. One frame per tick is the heal's own pace.
+    const frames: ReadonlyArray<readonly [Observation, number]> = [
+      [characterPageView, 2], [quickHealView, 2], [characterPageView, 2], [dungeonView, 3],
+    ];
+    for (const [screen, count] of frames) {
+      perceiver.observation = screen;
+      for (let index = 0; index < count; index += 1) { clock.advance(8_000); await world.tick(); }
+    }
+    const thresholdMs = (WVD_DEFAULTS.stallStopSeconds * 1_000) / 4;
+    expect(clock.at - healStartAt).toBeGreaterThan(thresholdMs);
+    expect(healSteps.length).toBeGreaterThanOrEqual(2);
+
+    // The heal ended, and the loop never asked about a heal that was working.
+    expect(host.logRecords.some((record) => record.message.includes('healed the party'))).toBe(true);
+    expect(host.pushed.filter((pushed) => pushed.event.type === 'wvd.stuck')).toHaveLength(0);
+
+    // And the tick after it is the route's: the run carries on, not stopped by the stall clock.
+    clock.advance(500);
+    await world.tick();
+    expect(world.isRunning()).toBe(true);
+    expect(host.pushed.filter((pushed) => pushed.event.type === 'wvd.stuck')).toHaveLength(0);
+  });
+
   it('answers a walk with the chest prompt, whose animation defeats the stillness rule', async () => {
     // The live failure of 2026-11-01: the prompt appeared 4 s into the walk, its highlight animates
     // (two captures 0.5 s apart differed on 394k pixels), the scene never stood still, the walk

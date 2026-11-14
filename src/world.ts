@@ -1757,6 +1757,10 @@ export class WvdWorld implements World {
         this.#healWaitOn = null;
         this.#uncoverTries = 0;
         this.#leaveHealRefused = false;
+        // The heal is the farm working — a known pause like a rest under way (`#advanceRestGate`),
+        // not a stall. Its steps and their answers restart the stall clock below; a heal that truly
+        // hangs is still bounded by its own `deadlineMs`.
+        this.#lastProgressAtMs = now;
         this.#host?.log.info(
           `wvd: the heal starts (${due.cause})${observation.screen === 'character-page' ? ' on a page already up' : ''}`,
         );
@@ -1781,12 +1785,14 @@ export class WvdWorld implements World {
           break;
         }
         case 'message': {
+          this.#lastProgressAtMs = now;
           const tapped = await this.#commands.tapPoint(decision.at);
           if (tapped.ok) this.#host?.log.info('wvd: the heal: advanced the result box');
           return;
         }
         case 'done': {
           const unverified = decision.unverified;
+          this.#lastProgressAtMs = now;
           this.#heal = null;
           this.#healWaitOn = null;
           this.#uncoverTries = 0;
@@ -1810,6 +1816,7 @@ export class WvdWorld implements World {
           return;
         }
         case 'send': {
+          this.#lastProgressAtMs = now;
           this.#host?.log.info(
             `wvd: heal step ${decision.step} from ${observation.screen} (stable ${this.#stableCount}`
             + `${decision.at === undefined ? '' : `, at ${decision.at.x},${decision.at.y}`})`,
