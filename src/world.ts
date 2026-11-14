@@ -820,6 +820,8 @@ export class WvdWorld implements World {
   #innWarned = false;
   /** This inn visit has committed a rest: the dialogs that follow are backed out of, not restarted. */
   #innRested = false;
+  /** When the last inn row tap was sent: the confirmation's pace, independent of the pacer (2026-11-14). */
+  #innTapAtMs = 0;
 
   /**
    * The cycle's rest (operator rule 2026-11-06). Armed when the exit script returns the party to the
@@ -1901,8 +1903,7 @@ export class WvdWorld implements World {
     // the first room the dialog offers, else 住宿 (into the room list) or 返回 (out of a list with no
     // usable room). One tap per pace; the rest scene itself is the game's, and the town it leaves the
     // party in is the orientation's business.
-    if (!waiting && observation.screen === 'inn') {
-      if (!this.#pacer.ready(now)) return;
+    if (observation.screen === 'inn') {
       const choice = chooseInnRest(observation.rows, this.#cfg.innRoom, this.#innRested);
       if (choice === null) {
         if (!this.#innWarned) {
@@ -1911,6 +1912,22 @@ export class WvdWorld implements World {
         }
         return;
       }
+      // The **confirmation** answers from its own row (2026-11-14). Run H's cycle 3 sat on this dialog
+      // for its whole 90 s bound with neither of the branch's silent gates saying why: the pacer's
+      // two-stable-frames rule and "a command is still in flight". A dialog whose 确定 row the reader
+      // just matched is evidence, not an animation, and the outstanding command cannot be walking
+      // while the party stands at the inn — so the confirmation keeps only the pace. Every other row
+      // keeps both gates.
+      if (choice.kind === 'confirm') {
+        if (now - this.#innTapAtMs < OPERATION_PACE_MS) return;
+        if (waiting) {
+          this.#host?.log.info('wvd: the inn: answering the confirmation while a command is still in flight');
+        }
+      } else {
+        if (waiting) return;
+        if (!this.#pacer.ready(now)) return;
+      }
+      this.#innTapAtMs = now;
       this.#pacer.act(now);
       const tapped = await this.#commands.restAtInn(choice.at);
       if (tapped.ok) {
@@ -1924,6 +1941,11 @@ export class WvdWorld implements World {
         // A start-of-run visit (the game is already on the inn page) has no cycle rest gate. The
         // simplified loop owns it too, but it only returns to the orientation; it must not count a
         // cycle. A cycle's own rest gate was armed by #finishCycle and is left alone.
+        //
+        // The gate opens in its **inn phase**, not straight into the centre-tap loop (2026-11-14:
+        // run H sat on the confirmation dialog for 10 min while the gate blind-tapped the frame
+        // centre, because the confirm's tap had not taken). The inn branch keeps answering 确定 until
+        // the page actually leaves; only then do the centre taps begin.
         if (this.#cfg.simplifiedRest
           && this.#restGate === null
           && choice.kind === 'confirm') {
@@ -1931,12 +1953,12 @@ export class WvdWorld implements World {
             sinceMs: now,
             timeoutMs: this.#task?.rest?.timeoutMs ?? 90_000,
             seenInn: true,
-            phase: 'rest',
-            restTapAtMs: now,
+            phase: 'inn',
+            restTapAtMs: 0,
             leftInn: false,
             finishCycle: false,
           };
-          this.#host?.log.info('wvd: the start-of-run inn rest: entering the simplified centre-tap loop');
+          this.#host?.log.info('wvd: the start-of-run inn rest: the inn keeps the page until the confirmation leaves it');
         }
         this.#host?.log.info(`wvd: the inn: ${choice.kind} at ${choice.label} (${choice.at.x},${choice.at.y})`);
       } else {
@@ -3122,6 +3144,11 @@ export class WvdWorld implements World {
         return false;
       }
       if (!gate.seenInn) return true;
+      // The confirmation is the visit's commitment (2026-11-14): a frame that is not the inn while the
+      // confirmation is unanswered is a transition, not the rest scene. Stay in the inn phase so the
+      // inn branch can answer the dialog when it returns (run G flicked to `unknown` on exactly that
+      // frame); the bound above is the backstop.
+      if (!this.#innRested && (observation.screen === 'unknown' || observation.screen === 'loading')) return true;
       gate.phase = 'rest';
       gate.restTapAtMs = now;
       return true;
