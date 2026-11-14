@@ -496,8 +496,16 @@ function makeWorld(options: {
   // The settle window is pinned to 0 here: most tests are about what the loop does *with* a verdict,
   // and a 1 s window would make every one of them model a transition first. The tests that pin the
   // window itself pass `escalateSettleMs` explicitly.
+  // The chest sight's hold is pinned to 0 for the same reason: these tests are about what the loop does
+  // with a read, and a 3 s hold would make every exit model the wait first. The tests that pin the hold
+  // itself pass `chestSightHoldMs` explicitly (policy/chest-sight.ts, operator rule 2026-11-14).
   const cfg: WvdConfigSection = {
-    ...structuredClone(WVD_DEFAULTS), enabled: false, tickMs: 50, escalateSettleMs: 0, ...options.cfg,
+    ...structuredClone(WVD_DEFAULTS),
+    enabled: false,
+    tickMs: 50,
+    escalateSettleMs: 0,
+    chestSightHoldMs: 0,
+    ...options.cfg,
   };
   const host = options.host ?? new FakeHost();
   const clock = new TestClock();
@@ -2059,11 +2067,8 @@ describe('the command gates', () => {
     const { world, host, perceiver, actuator, clock } = makeWorld({ observation: emptyMap });
     await started(world, host);
 
-    // On the map, F is 移動至出口: the one screen where the exit command is valid — but an empty map is
-    // a sight, not a frame (policy/chest-sight.ts), so the hold has to pass before F may go.
-    await world.tick();
-    expect(actuator.calls).toEqual([]);
-    clock.advance(CHEST_SIGHT_HOLD_MS);
+    // On the map, F is 移動至出口: the one screen where the exit command is valid. The harness pins the
+    // chest sight's hold to 0, so the first empty read is the answer here; the hold has its own tests.
     await world.tick();
     expect(actuator.calls).toEqual([`key ${SCAN.EXIT} 60`]);
 
@@ -2088,7 +2093,9 @@ describe('the command gates', () => {
     // chest and ordered the exit inside the same second — and cycle 8's own exit walk put a
     // chest-opening screen up nine seconds later, so the floor had a chest the read missed. One frame
     // may not be the answer (operator rule 2026-11-14, policy/chest-sight.ts).
-    const { world, host, actuator, clock } = makeWorld({ observation: emptyMap });
+    const { world, host, actuator, clock } = makeWorld({
+      observation: emptyMap, cfg: { chestSightHoldMs: CHEST_SIGHT_HOLD_MS },
+    });
     await started(world, host);
 
     await world.tick();
@@ -2110,7 +2117,9 @@ describe('the command gates', () => {
   it('takes a chest the map draws a moment later, instead of having left the floor', async () => {
     // The point of the hold: the floor is kept while the empty read is unconfirmed, so a chest icon
     // that lands on a later frame is still the farm's — a drawn chest is evidence at once.
-    const { world, host, perceiver, actuator, clock } = makeWorld({ observation: emptyMap });
+    const { world, host, perceiver, actuator, clock } = makeWorld({
+      observation: emptyMap, cfg: { chestSightHoldMs: CHEST_SIGHT_HOLD_MS },
+    });
     await started(world, host);
     await world.tick();
     expect(actuator.calls).toEqual([]);
@@ -4030,6 +4039,21 @@ describe('the exit goal', () => {
     await loop.world.tick();
   }
 
+  it('holds the exit the task script asks for while the empty read is unconfirmed', async () => {
+    // The leave reaches the floor by two roads, and the task's exit script is the one the run uses: the
+    // hold has to cover it too (live 2026-11-14 23:18 — the first arrival ordered F through it while the
+    // first empty map read was still unconfirmed).
+    const loop = makeExitWorld({ cfg: { chestSightHoldMs: CHEST_SIGHT_HOLD_MS } });
+    await started(loop.world, loop.host);
+
+    await loop.world.tick();
+    expect(loop.actuator.calls).toEqual([]);
+
+    loop.clock.advance(CHEST_SIGHT_HOLD_MS);
+    await loop.world.tick();
+    expect(loop.actuator.calls).toEqual([`key ${CHEST_SCAN} 60`]);
+  });
+
   it('issues the exit when nothing is owed: no heal debt, no chest on the map', async () => {
     // The P1 gate withholds only a heal the party owes on a frame it can be paid from. With no debt
     // and no chest, the leave claims and acts on the first frame it can: the E check, then F.
@@ -5461,9 +5485,6 @@ describe('the exit frame record (WVD_EXIT_FRAME)', () => {
   async function exitOnce(): Promise<{ world: WvdWorld; host: FakeHost; actuator: ScriptedActuator }> {
     const built = makeWorld({ observation: emptyMap });
     await started(built.world, built.host);
-    // One empty frame is not the answer: the map is read across the hold, then F may go.
-    await built.world.tick();
-    built.clock.advance(CHEST_SIGHT_HOLD_MS);
     await built.world.tick();
     return built;
   }

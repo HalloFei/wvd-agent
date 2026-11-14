@@ -2267,7 +2267,10 @@ export class WvdWorld implements World {
     // chest). An empty map is a sight, not a frame: until the hold has published it the route's exit is
     // what the last read *failed* to disprove, so it is not sent. The leave, once started, is its own
     // owner and is not held — it re-opens the map on the way out and may not stall there.
-    if (intent.kind === 'exit'
+    // The leave reaches the floor by two roads: the route's own `exit` and the task's exit script, which
+    // the task policy wraps into a `run-script` intent named 'exit' (tasks/policy.ts). Both are held.
+    const leaving = intent.kind === 'exit' || (intent.kind === 'run-script' && intent.name === 'exit');
+    if (leaving
       && !this.#leaveStarted
       && observation.screen === 'dungeonmap'
       && this.#chestSight.kind === 'unconfirmed') {
@@ -2408,7 +2411,8 @@ export class WvdWorld implements World {
     const chestsOnMap = observation.screen === 'dungeonmap'
       ? observation.map.icons.filter((icon) => icon.kind === 'chest').length
       : null;
-    const sight = nextChestSight(this.#chestSightBook, chestsOnMap === null ? null : { chests: chestsOnMap }, now);
+    const holdMs = Math.max(0, this.#cfg.chestSightHoldMs);
+    const sight = nextChestSight(this.#chestSightBook, chestsOnMap === null ? null : { chests: chestsOnMap }, now, holdMs);
     this.#chestSightBook = sight.book;
     const wasHeld = this.#chestSight.kind;
     this.#chestSight = sight.sight;
@@ -2417,7 +2421,7 @@ export class WvdWorld implements World {
     }
     if (sight.book.emptyReads === 1) {
       this.#host?.log.info(
-        `wvd: the map reads no chest; holding ${Math.round(CHEST_SIGHT_HOLD_MS / 1000)} s of reads before the exit may act on it`,
+        `wvd: the map reads no chest; holding ${Math.round(holdMs / 1000)} s of reads before the exit may act on it`,
       );
     }
     if (sight.sight.kind === 'empty' && wasHeld !== 'empty') {

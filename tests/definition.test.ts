@@ -111,8 +111,8 @@ describe('WVD World definition', () => {
           : [`${at}${key}`]
       ));
     const defaults = defaultPaths(WVD_DEFAULTS as unknown as Record<string, unknown>);
-    expect(Object.keys(properties)).toHaveLength(45);
-    expect(defaults).toHaveLength(45);
+    expect(Object.keys(properties)).toHaveLength(46);
+    expect(defaults).toHaveLength(46);
     for (const path of Object.keys(properties)) {
       expect(path.startsWith(prefix)).toBe(true);
       expect(defaults).toContain(path.slice(prefix.length));

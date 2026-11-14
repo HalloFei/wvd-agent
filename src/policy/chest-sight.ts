@@ -63,11 +63,15 @@ export function nextChestSight(
   book: ChestSightBook,
   read: { readonly chests: number } | null,
   nowMs: number,
+  holdMs: number = CHEST_SIGHT_HOLD_MS,
 ): { readonly book: ChestSightBook; readonly sight: ChestSight } {
   if (read === null) return { book: NO_CHEST_SIGHT, sight: { kind: 'unconfirmed' } };
   if (read.chests > 0) return { book: NO_CHEST_SIGHT, sight: { kind: 'chests', count: read.chests } };
   const emptySinceMs = book.emptySinceMs ?? nowMs;
   const emptyReads = book.emptyReads + 1;
-  const held = emptyReads >= CHEST_SIGHT_MIN_READS && nowMs - emptySinceMs >= CHEST_SIGHT_HOLD_MS;
+  // A zero hold is the old behaviour on purpose (tests that are about anything else, and the config's
+  // own `chestSightHoldMs: 0`): one read publishes, as the loop did before 2026-11-14.
+  const minReads = holdMs <= 0 ? 1 : CHEST_SIGHT_MIN_READS;
+  const held = emptyReads >= minReads && nowMs - emptySinceMs >= holdMs;
   return { book: { emptySinceMs, emptyReads }, sight: held ? { kind: 'empty' } : { kind: 'unconfirmed' } };
 }

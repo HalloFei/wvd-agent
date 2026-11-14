@@ -591,6 +591,7 @@ object (§0 rule 3).
 | `tickMs` | integer 50–1000 | `100` | World | loop period |
 | `sessionMaxMinutes` | integer | `120` | World | hard stop for one session |
 | `stallStopSeconds` | integer | `120` | World | no progress this long ends the session |
+| `chestSightHoldMs` | integer | `3000` | World | an empty map read must hold this long, and across reads, before the farm may leave the floor on it; `0` publishes the first empty frame |
 | `stopOnDeath` | boolean | `false` | World | a death (main character or party member) ends the session instead of asking Coo |
 | `innRoom` | string | `标准房` | World | the room the party takes at an inn; a room the dialog lacks falls back to 标准房 |
 

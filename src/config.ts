@@ -39,6 +39,12 @@ export interface WvdConfigSection extends WorldSection {
   /** Task file for the location to farm; empty keeps the built-in route (contracts §10). */
   taskFile: string;
   stallStopSeconds: number;
+  /**
+   * How long an empty map read must hold before the farm may leave the floor on it, ms
+   * (policy/chest-sight.ts, operator rule 2026-11-14: "over 3s span or so"). 0 publishes the first
+   * empty frame at once, which is what a test about anything else wants and what the loop did before.
+   */
+  chestSightHoldMs: number;
   gameWindowTitle: string;
   jpegQuality: number;
   engineTimeoutMs: number;
@@ -109,6 +115,7 @@ export const WVD_DEFAULTS: WvdConfigSection = {
   healAfterRest: false,
   taskFile: '',
   stallStopSeconds: 120,
+  chestSightHoldMs: 3_000,
   gameWindowTitle: 'WizardryVariantsDaphne',
   jpegQuality: 75,
   engineTimeoutMs: 5000,
@@ -204,6 +211,9 @@ export const WVD_CONFIG_GROUP: ConfigGroup = {
       },
       'worlds.wvd.stallStopSeconds': {
         type: 'integer', title: '停滞上限', description: '这么久没有进展就结束会话，秒。',
+      },
+      'worlds.wvd.chestSightHoldMs': {
+        type: 'integer', title: '空图确认', description: '地图读到没有宝箱要持续这么久才可以结束本层，毫秒；0 表示第一帧即算。',
       },
       'worlds.wvd.gameWindowTitle': {
         type: 'string', title: '游戏窗口标题', description: '要捕获和操作的窗口。',
