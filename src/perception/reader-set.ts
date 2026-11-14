@@ -113,6 +113,13 @@ export function screenRecognisers(readers: {
     // mark. It must be named before the chest-opening perceiver, whose gates it used to pass (blurred
     // inn = no HUD text, warm interior = the chest's warm mass), stalling the cycle's rest.
     { perceiver: new InnRestPerceiver(), floor },
+    // The inn's **dialogs** — the service menu, the room list, the confirmation — named for the same
+    // measured reason as the rest scene above (2026-11-14 18:17: with the inn page flipping between
+    // `inn` and `chest-opening` 0.60, the pacer never saw two stable frames, the inn branch never
+    // tapped, and the cycle's rest froze for 6.5 min). A bright dialog page passes the opening's gates
+    // (no HUD text, warm interior); the row library at 0.75 does not match the lid. Order is the
+    // priority mechanism this chain already uses for exactly this class of conflict.
+    { perceiver: new InnPerceiver(), floor },
     // The opening is named after the prompt: both draw no HUD, and only the prompt's own recogniser
     // can tell the 打开 menu from the lid lifting.
     { perceiver: new ChestOpeningPerceiver(), floor },
@@ -138,9 +145,7 @@ export function screenRecognisers(readers: {
     // process on a frame no cheap screen already stands on.
     { perceiver: new HarkenPagePerceiver(), floor },
     { perceiver: new HarkenMenuPerceiver(), floor },
-    // The rest town's inn dialog (2026-11-06): its own rows are the evidence, and it must be named
-    // before the HUD or the town, or the room rows are walked around instead of pressed.
-    { perceiver: new InnPerceiver(), floor },
+    // (The inn dialog now sits before the chest-opening reader, beside the rest scene.)
     // The knowledge base's other pages (2026-11-06): a page whose title the reader knows, named before
     // the HUD so the loop closes it instead of steering the scene behind it. Its own perceiver answers
     // with the catalog's exit, so the World's branch for it is one tap.

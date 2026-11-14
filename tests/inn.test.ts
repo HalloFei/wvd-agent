@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Frame, RgbaImage } from '../src/contracts.ts';
 import { CompositePerceiver } from '../src/perception/composite.ts';
 import { findInn, InnPerceiver } from '../src/perception/inn.ts';
+import { createScreenReaders } from '../src/perception/reader-set.ts';
 import { chooseInnRest, INN_DEFAULT_ROOM } from '../src/policy/inn.ts';
 
 const INN = new URL('../testdata/screens/2026-11-06-inn/', import.meta.url);
@@ -13,6 +14,20 @@ const DEATH = new URL('../testdata/screens/2026-11-05-main-character-death/', im
 const NAV = new URL('../testdata/nav-2026-10-24-ffxi4f/', import.meta.url);
 const CHEST = new URL('../testdata/chest/2026-10-24-opener/', import.meta.url);
 const LIST = new URL('../testdata/screens/2026-10-24-ffxi/', import.meta.url);
+
+describe('the reader chain', () => {
+  it('asks the inn before the chest opening: a bright dialog is never a chest', () => {
+    // 2026-11-14 18:17 (run F): the inn page flipped between `inn` and `chest-opening` 0.60, the
+    // pacer never saw two stable frames and the cycle's rest froze for 6.5 min. The rest scene was
+    // already ordered ahead of the opening; the dialogs were not. Order is this chain's priority rule.
+    const { recognisers } = createScreenReaders({});
+    const order = recognisers.map(({ perceiver }) => (perceiver as { constructor: { name: string } }).constructor.name);
+    expect(order).toContain('InnPerceiver');
+    expect(order).toContain('ChestOpeningPerceiver');
+    expect(order.indexOf('InnPerceiver')).toBeLessThan(order.indexOf('ChestOpeningPerceiver'));
+    expect(order.indexOf('InnRestPerceiver')).toBeLessThan(order.indexOf('ChestOpeningPerceiver'));
+  });
+});
 
 async function imageAt(dir: URL, name: string): Promise<RgbaImage> {
   const decoded = jpeg.decode(await readFile(new URL(name, dir)), { useTArray: true });

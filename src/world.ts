@@ -3096,7 +3096,25 @@ export class WvdWorld implements World {
   async #advanceSimplifiedRestGate(observation: Observation, now: number): Promise<boolean> {
     const gate = this.#restGate;
     if (gate === null) return false;
+    // The visit is over when the initial inn page comes back after the rest's own frames. Success is
+    // decided first so it still wins on the tick the bound would fire (operator 2026-11-13: that page
+    // is the stop marker).
+    if (gate.phase === 'rest' && observation.screen === 'inn' && gate.leftInn) {
+      this.#restGate = null;
+      if (gate.finishCycle) {
+        this.#host?.log.info('wvd: the simplified rest is over; the cycle ends here');
+        await this.#finishCycle(true);
+      } else {
+        this.#host?.log.info('wvd: the simplified rest is over; back to the town');
+      }
+      return true;
+    }
     if (gate.phase === 'inn') {
+      // The bound holds here too (2026-11-14): while the inn page kept being named, this branch
+      // returned before the timeout test below and a stalled visit — rows that stopped reading — held
+      // cycle 3 for 6.5 minutes with nothing escalated. The visit's edges are the inn page and the
+      // rest scene, so a page that answers neither is given up on at the task's own bound.
+      if (await this.#restGateOverdue(gate, now)) return true;
       // The inn route owns the service page and the confirmation. The first non-inn frame after them
       // is the rest itself.
       if (observation.screen === 'inn') {
@@ -3108,43 +3126,41 @@ export class WvdWorld implements World {
       gate.restTapAtMs = now;
       return true;
     }
-    if (observation.screen === 'inn') {
-      // The inn page right after the confirmation is that same page with its dialog closing — the
-      // party has not left it yet. Only an inn page **after** the rest's own frames is the visit's
-      // end (operator 2026-11-13: the initial inn page is the stop marker).
-      if (!gate.leftInn) return true;
-      this.#restGate = null;
-      if (gate.finishCycle) {
-        this.#host?.log.info('wvd: the simplified rest is over; the cycle ends here');
-        await this.#finishCycle(true);
-      } else {
-        this.#host?.log.info('wvd: the simplified rest is over; back to the town');
-      }
-      return true;
-    }
+    // The inn page right after the confirmation is that same page with its dialog closing — the party
+    // has not left it yet.
+    if (observation.screen === 'inn') return true;
     gate.leftInn = true;
     if (now - gate.restTapAtMs >= 1_500) {
       gate.restTapAtMs = now;
       await this.#tapRestCentre();
     }
-    if (now - gate.sinceMs >= gate.timeoutMs) {
-      this.#restGate = null;
-      if (gate.finishCycle) {
-        this.#host?.log.warn(
-          `wvd: the simplified rest did not return to the inn within ${Math.round(gate.timeoutMs / 1000)} s; the cycle ends unrested`,
-        );
-        await this.#finishCycle(false);
-      } else {
-        // A start-of-run visit is not a cycle: giving up on it must not count one.
-        this.#host?.log.warn(
-          `wvd: the start-of-run rest did not return to the inn within ${Math.round(gate.timeoutMs / 1000)} s; the run continues`,
-        );
-      }
-      return true;
-    }
+    if (await this.#restGateOverdue(gate, now)) return true;
     return true;
   }
 
+  /**
+   * The visit's bound: `rest.timeoutMs` past the gate's arm time ends the visit unrested. True when it
+   * ended. Shared by the two phases so a page that stops answering cannot hold the cycle (2026-11-14).
+   */
+  async #restGateOverdue(
+    gate: { readonly sinceMs: number; readonly timeoutMs: number; readonly finishCycle: boolean },
+    now: number,
+  ): Promise<boolean> {
+    if (now - gate.sinceMs < gate.timeoutMs) return false;
+    this.#restGate = null;
+    if (gate.finishCycle) {
+      this.#host?.log.warn(
+        `wvd: the simplified rest did not return to the inn within ${Math.round(gate.timeoutMs / 1000)} s; the cycle ends unrested`,
+      );
+      await this.#finishCycle(false);
+    } else {
+      // A start-of-run visit is not a cycle: giving up on it must not count one.
+      this.#host?.log.warn(
+        `wvd: the start-of-run rest did not return to the inn within ${Math.round(gate.timeoutMs / 1000)} s; the run continues`,
+      );
+    }
+    return true;
+  }
   /** One blind centre tap of the simplified rest. */
   async #tapRestCentre(): Promise<void> {
     const tapped = await this.#commands.tapPoint({ x: 960, y: 540 });

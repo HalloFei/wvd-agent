@@ -79,7 +79,9 @@ describe('the automove command chain (navigation §3d)', () => {
     expect(SCAN).toEqual({
       destination: 0x22, // G — 移动至目的地
       mark: 0x10,        // Q — 移动至标记
-      exit: 0x21,        // F — 移动至出口
+      // Shift — 移动至出口. The operator changed the game's key setting on 2026-11-14: the legend now
+      // prints Shift (it printed Shift+F earlier that evening and plain F before it).
+      exit: 0x2a,
       chest: 0x12,       // E — 移动至宝箱 (measured live 2026-11-09)
       chestLegacy: 0x26, // L — the old mobility-era 移动至宝箱 (inert on this build)
       pointer: 0x13,     // R — 切换指针模式

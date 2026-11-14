@@ -4818,6 +4818,32 @@ describe("the cycle's rest", () => {
     expect(actuator.calls.includes('tap 960,540')).toBe(true);
   });
 
+  it('gives up on an inn page that stops reading, at the task bound', async () => {
+    // Live 2026-11-14 18:17 (run F): one 住宿 tap, then the inn page kept being named for 6.5 minutes
+    // with no readable room rows. The phase-'inn' branch returned before the bound, so nothing ended
+    // the visit and the gate fed the stall clock every tick.
+    const { task, definition } = restTask(5_000);
+    const { world, host, perceiver, clock } = makeWorld({
+      observation: farmMap,
+      task,
+      policy: createTaskPolicy(() => definition, routePolicy),
+      cfg: { cycles: 1 },
+    });
+    await started(world, host);
+    await world.tick();                                  // the gate arms and taps the inn control
+    expect(host.logRecords.some((line) => line.message.includes('tapping the town inn control'))).toBe(true);
+
+    // The page stays the inn; its rows never read again.
+    perceiver.observation = { screen: 'inn', atMs: 200, confidence: 0.9, rows: [] };
+    clock.advance(100);
+    await world.tick();
+    clock.advance(5_100);
+    await world.tick();
+
+    expect(host.logRecords.some((line) => line.message.includes('the cycle ends unrested'))).toBe(true);
+    expect(world.isRunning()).toBe(false);
+  });
+
   it('arms the simplified loop when the run starts on the inn page, without finishing a cycle', async () => {
     const { task, definition } = restTask(90_000);
     const inn: Observation = {

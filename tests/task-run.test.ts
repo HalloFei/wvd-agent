@@ -271,7 +271,10 @@ describe('runSteps', () => {
     // against the old L still names the old code.
     expect(TASK_KEYS.e).toBe(SCAN.chest);
     expect(TASK_KEYS.l).toBe(SCAN.chestLegacy);
-    expect(TASK_KEYS.f).toBe(SCAN.exit);
+    // The task step's `f` is still the F key itself (a task file names keys, not commands). The exit
+    // command no longer rides it: since the operator's 2026-11-14 key change SCAN.exit is Shift, so
+    // the two tables share every key but this one.
+    expect(TASK_KEYS.f).toBe(0x21);
     expect(TASK_KEYS.q).toBe(SCAN.mark);
   });
 
