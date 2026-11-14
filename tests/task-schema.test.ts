@@ -43,8 +43,9 @@ describe('parseTask', () => {
     expect(task.leave).toEqual({ to: 'vnh' });
 
     // The cycle ends asleep at the inn (operator rule 2026-11-06): the rest town's 旅店 control,
-    // measured 2026-11-06, and the visit's bound (the whole visit measured 23 s).
-    expect(task.rest).toEqual({ at: { x: 916, y: 488 }, timeoutMs: 90000 });
+    // measured 2026-11-06, and the visit's bound (the whole visit measured 23 s). The operator's
+    // cadence is one rest per three cycles (2026-11-14): the other two end at the Dungeon Select page.
+    expect(task.rest).toEqual({ at: { x: 916, y: 488 }, timeoutMs: 90000, every: 3 });
   });
 
   it('parses a leave goal, and refuses the two exit forms at once', () => {
@@ -262,6 +263,38 @@ describe('parseTask', () => {
       .toMatchObject({ ok: false, reason: 'bad-coordinate' });
     expect(parseTask(text({ ...goalTask, rest: { at: [916, 488], timeoutMs: 1, label: '旅店' } }), TRAVEL_IDS))
       .toMatchObject({ ok: false, reason: 'unknown-field' });
+  });
+
+  it('parses the rest\'s cadence: one rest every N cycles, every cycle when the file is silent', () => {
+    // exit-to-town is a rest cycle's errand (operator, 2026-11-14): with `every: 3` the cycle count
+    // decides, and two cycles in three end at the Dungeon Select page instead.
+    const loaded = parseTask(text({ ...goalTask, rest: { at: [916, 488], timeoutMs: 90_000, every: 3 } }), TRAVEL_IDS);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.task.rest).toEqual({ at: { x: 916, y: 488 }, timeoutMs: 90_000, every: 3 });
+
+    // Silence is today's behaviour — one rest per cycle — and the field stays absent, not written
+    // as 1: nothing that reads a parsed task has to know the default exists.
+    const silent = parseTask(text({ ...goalTask, rest: { at: [916, 488], timeoutMs: 90_000 } }), TRAVEL_IDS);
+    expect(silent.ok).toBe(true);
+    if (silent.ok) expect(silent.task.rest).toEqual({ at: { x: 916, y: 488 }, timeoutMs: 90_000 });
+
+    // The two ends of the range the schema accepts.
+    for (const every of [1, 100]) {
+      expect(parseTask(text({ ...goalTask, rest: { at: [916, 488], timeoutMs: 1, every } }), TRAVEL_IDS), String(every))
+        .toMatchObject({ ok: true });
+    }
+  });
+
+  it('refuses a cadence that is not whole cycles between 1 and 100', () => {
+    // A cadence of 0, half a cycle, or more cycles than a run could ever finish is a cycle that
+    // neither rests nor says why: refused at load, the detail naming the field. The reason is the
+    // nearest the Problem shape has for a bound that is not a legal positive integer.
+    for (const every of [0, -1, 1.5, 101, null, '3', true]) {
+      const loaded = parseTask(text({ ...goalTask, rest: { at: [916, 488], timeoutMs: 1, every } }), TRAVEL_IDS);
+      expect(loaded, String(every)).toMatchObject({ ok: false, reason: 'bad-timeout' });
+      if (!loaded.ok) expect(loaded.detail).toBe('rest: every');
+    }
   });
 
   it('refuses a malformed climb key and a bad step inside the climb script', () => {

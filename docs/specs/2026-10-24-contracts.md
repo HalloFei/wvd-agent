@@ -829,10 +829,17 @@ export interface TaskClimb {
  * the cycle once the party is back on the town's own screen; the dialogs are the inn plug-in's.
  * A visit that has not taken the party by `timeoutMs` is given up on with a warning, so one missed
  * tap cannot wedge an unattended run.
+ *
+ * `every` is the cadence (operator, 2026-11-14): one rest every this many cycles. Absent means 1 —
+ * every cycle, the rule as first written. The rest is due **after** a finished cycle whose count is
+ * a multiple of `every`, so with 3 the cycles 3, 6 and 9 rest and every other cycle ends at the
+ * Dungeon Select page instead of walking out to the town.
  */
 export interface TaskRest {
   readonly at: Point;
   readonly timeoutMs: number;
+  /** One rest every this many cycles; absent = 1 (every cycle, the operator's rule of 2026-11-06). */
+  readonly every?: number;
 }
 
 /**
@@ -976,12 +983,25 @@ a blind tile. The design and the live measurements are in
 `2026-11-02-orient-goal-design.md`.
 
 **The leave goal has no cursor.** Every tick the World asks `nextLeaveStep(observation, leave)`
-and sends the one order that frame and floor allow: `town` → arrived (the rest gate); `worldmap` /
-`dungeon-select` → travel to `leave.to`; `dungeon` → open the map; `dungeonmap` on the farm floor or
-on another floor of the site → F (移動至出口) — the floor, not a step number, says where F leads; a
-map off the site's floors → a stop (no measured way off it); `harken-menu` → tap the **matched**
-归还 row, never a fixed coordinate, and only when the floor the party stands on is not the farm floor
-(on the farm floor the page is backed out: the floor the farm works may not take 归还); `loading` /
-`unknown` → wait; every other screen → yield to the loop. A leave is never "resumed": an interrupted
-attempt re-enters at whatever frame the game is actually on.
+and sends the one order that frame and floor allow: `town` → arrived (the rest gate); `worldmap` →
+travel to `leave.to`; `dungeon-select` → arrived when **this cycle's** leave ends there, else travel
+to `leave.to`; `dungeon` → open the map; `dungeonmap` on the farm floor or on another floor of the
+site → F (移動至出口) — the floor, not a step number, says where F leads; a map off the site's floors →
+a stop (no measured way off it); `harken-menu` → tap the **matched** 归还 row, never a fixed
+coordinate, and only when the floor the party stands on is not the farm floor (on the farm floor the
+page is backed out: the floor the farm works may not take 归还); `loading` / `unknown` → wait; every
+other screen → yield to the loop. A leave is never "resumed": an interrupted attempt re-enters at
+whatever frame the game is actually on.
+
+**Where a cycle's leave ends is the cycle's, not the leave's** (contracts, 2026-11-14). The policy's
+context carries `arrivedAt: 'town' | 'dungeon-select'`; `leave.to` stays the town site, used only by a
+rest cycle. The World decides it from the cycle count and the rest's cadence (`rest.every`, absent =
+1), so one task serves both cycle kinds. The three exits, in the operator's words:
+
+- **exit-to-harken** — farm floor → F (the floor's exit) → entry floor → F → the harken page.
+- **exit-to-floor-select** — the harken's 归还 → the Dungeon Select page. This is the cycle boundary
+  of a non-rest cycle: the cycle is counted here, no inn is tapped, and the orientation re-enters the
+  zone from the page (`policy/orient.ts`).
+- **exit-to-town** — Dungeon Select → the world map → the town site → the inn. A rest cycle only:
+  it is due after a finished cycle whose count is a multiple of `rest.every`.
 

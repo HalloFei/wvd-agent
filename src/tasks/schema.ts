@@ -25,6 +25,9 @@ export const DEFAULT_SCRIPT_TIMEOUT_MS = 120_000;
 
 const MAX_COORDINATE = 16_383;
 
+/** How many cycles a rest's cadence may span. Above this a rest-out-of-N is not a farm, it is a typo. */
+const MAX_REST_EVERY = 100;
+
 /** A floor title fingerprint: 32 lowercase hex, the shape `map.ts` measures (R27a). */
 const TITLE_KEY = /^[0-9a-f]{32}$/;
 
@@ -149,18 +152,34 @@ function parsePoint(raw: unknown, where: string): Point | Problem {
  * The cycle's rest (operator rule 2026-11-06). `rest.at` is the town's inn control and
  * `rest.timeoutMs` the bound on the whole visit; both are required, because a rest with a
  * guessed bound is a cycle that can end unrested without saying so.
+ *
+ * `rest.every` is the cadence (2026-11-14): one rest every that many cycles, absent meaning every
+ * cycle — today's behaviour — so a file that never heard of the cadence parses to the same task it
+ * always did. Written, it must be a whole number of cycles in 1..100: a cadence of 0, of half a
+ * cycle, or of more cycles than a run has is a cycle that neither rests nor says why, and the load
+ * refuses it. The reason is `bad-timeout` — the nearest the Problem shape has for a bound that is
+ * not a legal positive integer — and the detail names the field.
  */
 function parseRest(raw: unknown): TaskRest | Problem {
   if (!isObject(raw)) return problem('missing-field', 'rest');
   for (const field of Object.keys(raw)) {
-    if (field !== 'at' && field !== 'timeoutMs') return problem('unknown-field', `rest: ${field}`);
+    if (field !== 'at' && field !== 'timeoutMs' && field !== 'every') return problem('unknown-field', `rest: ${field}`);
   }
   const at = parsePoint(raw.at, 'rest.at');
   if (!('x' in at)) return at;
   if (!Number.isInteger(raw.timeoutMs) || (raw.timeoutMs as number) < 1) {
     return problem('bad-timeout', 'rest: timeoutMs');
   }
-  return { at, timeoutMs: raw.timeoutMs as number };
+  const every = raw.every;
+  if (every !== undefined
+    && (!Number.isInteger(every) || (every as number) < 1 || (every as number) > MAX_REST_EVERY)) {
+    return problem('bad-timeout', 'rest: every');
+  }
+  return {
+    at,
+    timeoutMs: raw.timeoutMs as number,
+    ...(every === undefined ? {} : { every: every as number }),
+  };
 }
 
 function parseScript(raw: unknown, name: string, knownLocations?: ReadonlySet<string>): TaskScript | Problem {

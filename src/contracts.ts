@@ -501,10 +501,17 @@ export interface TaskClimb {
  * the dialogue's own evidence). `timeoutMs` bounds the visit: the whole thing — the three dialogs,
  * the rest scene, the after-rest box and the way out — measured 23 s, and a visit that has not
  * taken the party by then is given up on so an unattended run cannot wedge on one missed tap.
+ *
+ * `every` is the cadence (operator, 2026-11-14): one rest every this many cycles. Absent means 1 —
+ * every cycle, the rule as first written. The rest is due **after** a finished cycle whose count is
+ * a multiple of `every`, so with 3 the cycles 3, 6 and 9 rest and every other cycle ends at the
+ * Dungeon Select page instead of walking out to the town.
  */
 export interface TaskRest {
   readonly at: Point;
   readonly timeoutMs: number;
+  /** One rest every this many cycles; absent = 1 (every cycle, the operator's rule of 2026-11-06). */
+  readonly every?: number;
 }
 
 /**

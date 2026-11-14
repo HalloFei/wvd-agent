@@ -16,6 +16,7 @@
       916,
       488
     ],
-    "timeoutMs": 90000
+    "timeoutMs": 90000,
+    "every": 3
   }
 }
