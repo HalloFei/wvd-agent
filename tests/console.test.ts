@@ -168,10 +168,10 @@ const dungeonMap: Observation = {
     floorTitle: 'B1F',
     titleKey: '0001c00003e6c00003efe00003874000',
     player: { x: 19, y: 21 },
-    origin: { x: 960, y: 540 },
+    anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' },
     icons: [
-      { kind: 'chest', at: { x: 14, y: 18 } },
-      { kind: 'hazard', at: { x: 10, y: 10 } },
+      { kind: 'chest', at: { x: 14, y: 18 }, screen: { x: 780, y: 648 } },
+      { kind: 'hazard', at: { x: 10, y: 10 }, screen: { x: 636, y: 936 } },
     ],
   },
 };

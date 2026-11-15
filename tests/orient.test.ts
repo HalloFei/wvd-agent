@@ -28,7 +28,7 @@ const mapOf = (titleKey: string): Observation => ({
     floorTitle: 'B1F',
     titleKey,
     player: { x: 10, y: 10 },
-    origin: { x: 960, y: 540 },
+    anchor: { at: { x: 960, y: 540 }, cell: { x: 10, y: 10 }, kind: 'chevron' },
     icons: [],
   } as MapState,
 });
@@ -52,8 +52,8 @@ describe('nextOrientStep', () => {
       map: {
         ...base.map,
         icons: [
-          { kind: 'chest', at: { x: 12, y: 12 } },
-          { kind: 'stair-door', at: { x: 13, y: 12 } },
+          { kind: 'chest', at: { x: 12, y: 12 }, screen: { x: 1_032, y: 468 } },
+          { kind: 'stair-door', at: { x: 13, y: 12 }, screen: { x: 1_068, y: 468 } },
         ],
       },
     } as Observation;

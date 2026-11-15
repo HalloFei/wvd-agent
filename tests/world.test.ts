@@ -239,10 +239,10 @@ const dungeonMap: Observation = {
     titleKey: '0001c00003e6c00003efe00003874000',
     player: { x: 19, y: 21 },
     // The chevron. The fixtures put it at the screen's centre so a walk's tap point is arithmetic.
-    origin: { x: 960, y: 540 },
+    anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' },
     icons: [
-      { kind: 'chest', at: { x: 14, y: 18 } },
-      { kind: 'hazard', at: { x: 10, y: 10 } },
+      { kind: 'chest', at: { x: 14, y: 18 }, screen: { x: 780, y: 648 } },
+      { kind: 'hazard', at: { x: 10, y: 10 }, screen: { x: 636, y: 936 } },
     ],
   },
 };
@@ -259,8 +259,8 @@ const emptyMap: Observation = {
     floorTitle: 'B1F',
     titleKey: '0001c00003e6c00003efe00003874000',
     player: { x: 19, y: 21 },
-    origin: { x: 960, y: 540 },
-    icons: [{ kind: 'hazard', at: { x: 10, y: 10 } }],
+    anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' },
+    icons: [{ kind: 'hazard', at: { x: 10, y: 10 }, screen: { x: 636, y: 936 } }],
   },
 };
 
@@ -278,7 +278,7 @@ const POPUP_RISE = 81;
 
 /** The three calls a pointer-mode walk to `target` makes, as the fake actuator records them. */
 function walkCalls(map: MapState, target: Point = CHEST, holdMs = 60): string[] {
-  const at = tileOnScreen(map, target);
+  const at = tileOnScreen(map, target)!;
   return [`key ${SCAN.R} ${holdMs}`, `tap ${at.x},${at.y}`, `tap ${at.x},${at.y - POPUP_RISE}`];
 }
 
@@ -3509,7 +3509,7 @@ describe('the orientation', () => {
     screen: 'dungeonmap',
     atMs: 100,
     confidence: 0.9,
-    map: { floorTitle: 'B1F', titleKey, player: { x: 19, y: 21 }, origin: { x: 960, y: 540 }, icons },
+    map: { floorTitle: 'B1F', titleKey, player: { x: 19, y: 21 }, anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' }, icons },
   });
   const townView: Observation = { screen: 'town', atMs: 100, confidence: 0.9 };
 
@@ -3692,7 +3692,7 @@ describe('the orientation', () => {
 
   it('farms as soon as the map shows the farm floor', async () => {
     const { task } = goalTask();
-    const farm = mapWith(FARM, [{ kind: 'chest', at: CHEST }]);
+    const farm = mapWith(FARM, [{ kind: 'chest', at: CHEST, screen: { x: 848, y: 584 } }]);
     const { world, host, actuator, travelCalls } = makeWorld({ observation: farm, task });
     await started(world, host);
 
@@ -3719,7 +3719,7 @@ describe('the orientation', () => {
     expect(actuator.calls).toEqual([]);
 
     clock.advance(5_100);
-    const farm = mapWith(FARM, [{ kind: 'chest', at: CHEST }]);
+    const farm = mapWith(FARM, [{ kind: 'chest', at: CHEST, screen: { x: 848, y: 584 } }]);
     perceiver.observation = farm;
     await world.tick();
     // The farm floor's first frame is a transition to the pacer; the next one may walk (2026-11-07).
@@ -4042,7 +4042,7 @@ describe('the exit goal', () => {
     screen: 'dungeonmap',
     atMs: 100,
     confidence: 0.9,
-    map: { floorTitle, titleKey, player: { x: 19, y: 21 }, origin: { x: 960, y: 540 }, icons: [] },
+    map: { floorTitle, titleKey, player: { x: 19, y: 21 }, anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' }, icons: [] },
   });
   /** The farm floor's map with no chest drawn: the route's exit, and the E check's start. */
   const farmMap = (): Observation => onFloor(FARM, 'B1F');
@@ -4157,7 +4157,7 @@ describe('the exit goal', () => {
     if (base.screen !== 'dungeonmap') throw new Error('the fixture must be the farm map');
     const withStairDoor: Observation = {
       ...base,
-      map: { ...base.map, icons: [{ kind: 'stair-door', at: { x: 16, y: 26 } }] },
+      map: { ...base.map, icons: [{ kind: 'stair-door', at: { x: 16, y: 26 }, screen: { x: 852, y: 360 } }] },
     };
     const { task } = leaveTask();
     // This harness has no frame source for the walk's popup, so the walk itself is scripted to succeed;
@@ -4197,7 +4197,7 @@ describe('the exit goal', () => {
     if (base.screen !== 'dungeonmap') throw new Error('the fixture must be the farm map');
     const withStairDoor: Observation = {
       ...base,
-      map: { ...base.map, icons: [{ kind: 'stair-door', at: { x: 16, y: 26 } }] },
+      map: { ...base.map, icons: [{ kind: 'stair-door', at: { x: 16, y: 26 }, screen: { x: 852, y: 360 } }] },
     };
     const iconless: Observation = { ...base, map: { ...base.map, icons: [] } };
     const { task } = leaveTask();
@@ -4468,7 +4468,7 @@ describe('the cycle boundary', () => {
     screen: 'dungeonmap',
     atMs: 100,
     confidence: 0.9,
-    map: { floorTitle: 'B1F', titleKey: FARM, player: { x: 19, y: 21 }, origin: { x: 960, y: 540 }, icons: [] },
+    map: { floorTitle: 'B1F', titleKey: FARM, player: { x: 19, y: 21 }, anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' }, icons: [] },
   });
 
   /** The harken page: the four measured rows, 归还 last. */
@@ -4738,7 +4738,7 @@ describe('the stage bounds', () => {
       screen: 'dungeonmap',
       atMs: 100,
       confidence: 0.9,
-      map: { floorTitle: 'B1F', titleKey: FARM, player: { x: 19, y: 21 }, origin: { x: 960, y: 540 }, icons: [] },
+      map: { floorTitle: 'B1F', titleKey: FARM, player: { x: 19, y: 21 }, anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' }, icons: [] },
     };
     const { world, host, actuator, clock } = makeWorld({
       observation: farm,
@@ -4786,8 +4786,8 @@ describe('a chest the party cannot walk to', () => {
       floorTitle: 'B1F',
       titleKey: '0001c00003e6c00003efe00003874000',
       player: { x: 19, y: 21 },
-      origin: { x: 960, y: 540 },
-      icons: [{ kind: 'chest', at: near }, { kind: 'chest', at: far }],
+      anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' },
+      icons: [{ kind: 'chest', at: near, screen: near }, { kind: 'chest', at: far, screen: far }],
     },
   };
 
@@ -4872,7 +4872,7 @@ describe("the cycle's rest", () => {
     screen: 'dungeonmap',
     atMs: 100,
     confidence: 0.9,
-    map: { floorTitle: 'B1F', titleKey: FARM, player: { x: 19, y: 21 }, origin: { x: 960, y: 540 }, icons: [] },
+    map: { floorTitle: 'B1F', titleKey: FARM, player: { x: 19, y: 21 }, anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' }, icons: [] },
   };
 
   function restTask(

@@ -36,7 +36,10 @@ const mapOf = (titleKey: string): Observation => ({
   screen: 'dungeonmap',
   atMs: 0,
   confidence: 0.85,
-  map: { floorTitle: '', titleKey, player: { x: 10, y: 10 }, origin: { x: 960, y: 540 }, icons: [] } as MapState,
+  map: {
+    floorTitle: '', titleKey, player: { x: 10, y: 10 },
+    anchor: { at: { x: 960, y: 540 }, cell: { x: 10, y: 10 }, kind: 'chevron' }, icons: [],
+  } as MapState,
 });
 
 const harken = (rows: readonly { at: Point; label: string | null }[]): Observation => ({

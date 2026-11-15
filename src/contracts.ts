@@ -82,17 +82,45 @@ export interface Point { readonly x: number; readonly y: number }
  */
 export interface MapIcon {
   readonly kind: 'chest' | 'stairs' | 'stair-door' | 'hazard' | 'teleport' | 'hole' | 'harken';
+  /**
+   * The icon's **screen** point in the frame's own pixels: where the glyph is drawn, measured from the
+   * frame and never from a cell. A chest is a place on the screen, so tapping it needs this and only
+   * this — the coordinate pair is a convenience the map draws, not the identity of the glyph.
+   */
+  readonly screen: Point;
+  /**
+   * The glyph's grid cell, or null when this frame carries no anchor to index the grid with. Null is
+   * not a failure: the map is still the map, its title, floor and glyphs are all read.
+   */
+  readonly at: Point | null;
+}
+
+/**
+ * The pixel↔cell anchor a map read publishes: where a known point is on this frame, and which cell it
+ * is. `kind` names the evidence, so a caller can tell a party-relative read from a floor-fixed one.
+ */
+export interface MapAnchor {
   readonly at: Point;
+  readonly cell: Point;
+  readonly kind: 'chevron' | 'stair-door' | 'harken' | 'teleport';
 }
 
 export interface MapState {
   readonly floorTitle: string;          // the Latin token (`B1F`), or '' when the title is not Latin
   readonly titleKey: string;            // §3 R27a: the floor's 32-hex title fingerprint
   readonly player: Point;               // grid coordinates, e.g. {x:19,y:21}
-  /** The party chevron's screen point, in the frame's own pixels: the origin of the map's grid.
-   *  The canvas scrolls, so this is measured per frame; a consumer converts a grid target with
-   *  `origin + ((x−player.x)·36, −(y−player.y)·36)` and nothing re-derives the canvas. */
-  readonly origin: Point;
+  /**
+   * The map's grid anchor: a point the frame draws, and the cell it is the centre of. The canvas
+   * scrolls, so the anchor is measured per frame; a consumer converts a grid target with
+   * `anchor.at + ((x−anchor.cell.x)·36, −(y−anchor.cell.y)·36)`.
+   *
+   * **The party is one anchor, not the anchor** (operator rule 2026-11-15): every grid reference used
+   * to be the party chevron, so a frame that hid the chevron — a selection pill drawn over it — was
+   * refused and the whole drawn map became `unknown`. The map is static; the party moves. Any fixed
+   * feature on the floor (the 楼梯-门, a harken, a teleport ring) anchors the same grid, and `null`
+   * means this frame offers none — the map is still read, only grid targets are unavailable.
+   */
+  readonly anchor: MapAnchor | null;
   readonly icons: readonly MapIcon[];
 }
 

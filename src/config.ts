@@ -45,6 +45,18 @@ export interface WvdConfigSection extends WorldSection {
    * empty frame at once, which is what a test about anything else wants and what the loop did before.
    */
   chestSightHoldMs: number;
+  /**
+   * Which evidence indexes the dungeon map's cell grid (operator rule 2026-11-15):
+   *
+   * - `chevron` — the party's own marker, as the reader always did. The map is static, so this is the
+   *   reading that breaks the moment the game draws something over the marker.
+   * - `static` — a floor-fixed glyph (the 楼梯-门, a harken, a teleport ring) whose cell the reader has
+   *   already seen on this floor, so the party's marker is never needed to place a tap.
+   *
+   * Either mode falls back to the other evidence and then to "no anchor" (the map is still read, grid
+   * targets are unavailable); this switch only decides which one is asked first.
+   */
+  mapAnchor: 'chevron' | 'static';
   gameWindowTitle: string;
   jpegQuality: number;
   engineTimeoutMs: number;
@@ -116,6 +128,7 @@ export const WVD_DEFAULTS: WvdConfigSection = {
   taskFile: '',
   stallStopSeconds: 120,
   chestSightHoldMs: 3_000,
+  mapAnchor: 'chevron',
   gameWindowTitle: 'WizardryVariantsDaphne',
   jpegQuality: 75,
   engineTimeoutMs: 5000,
@@ -214,6 +227,10 @@ export const WVD_CONFIG_GROUP: ConfigGroup = {
       },
       'worlds.wvd.chestSightHoldMs': {
         type: 'integer', title: '空图确认', description: '地图读到没有宝箱要持续这么久才可以结束本层，毫秒；0 表示第一帧即算。',
+      },
+      'worlds.wvd.mapAnchor': {
+        type: 'string', enum: ['chevron', 'static'], title: '地图锚点',
+        description: '地图格子以什么为基准：chevron 为队伍箭头，static 为楼层固定图标（楼梯-门等）。两种都会互相兜底。',
       },
       'worlds.wvd.gameWindowTitle': {
         type: 'string', title: '游戏窗口标题', description: '要捕获和操作的窗口。',

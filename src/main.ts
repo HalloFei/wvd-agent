@@ -188,6 +188,10 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       ? { python: ocrPython, script: ocrScript, timeoutMs: 20_000 }
       : undefined,
     FFXI_GCN,
+    // Which evidence anchors the map's grid (contracts §8): the party's chevron, or a floor-fixed
+    // glyph. The reader keeps the floors it has seen anchored, so the second mode costs one read to
+    // learn and then never needs the party's marker again.
+    cfg.mapAnchor,
   );
   // The opener panel is a **fixed slot** in production (plan 2026-11-13): `ChestPerceiver` names the
   // 由谁打开? screen by its gate and the configured card's border, answers `chest-open` with no
@@ -321,10 +325,15 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
               const observation = await mapReader.observe(frame);
               if (observation.screen !== 'dungeonmap') return null;
               const map = observation.map;
-              const icon = map.icons.find((one) => one.at.x === cell.x && one.at.y === cell.y);
-              // The located marker's own cell; a frame that reads the cell without its glyph (the
-              // reader misses one now and then) still has that cell's place on it.
-              return tileOnScreen(map, icon === undefined ? cell : icon.at);
+              // The glyph's own pixel is what the tap needs; the cell is only the identity the
+              // caller asked by (operator rule 2026-11-15: a chest is a place on the screen, and it
+              // needs no coordinate pair to be found). A frame that reads the cell without its glyph
+              // (the reader misses one now and then) falls back to that cell's place on the frame,
+              // and a map with no anchor at all answers null rather than a guess.
+              const icon = map.icons.find(
+                (one) => one.at !== null && one.at.x === cell.x && one.at.y === cell.y,
+              );
+              return icon === undefined ? tileOnScreen(map, cell) : icon.screen;
             } catch {
               return null;
             }

@@ -16,8 +16,8 @@ const map = (chests: { x: number; y: number }[], titleKey = FARM): Observation =
     floorTitle: '',
     titleKey,
     player: { x: 1, y: 1 },
-    origin: { x: 0, y: 0 },
-    icons: chests.map((at) => ({ kind: 'chest' as const, at })),
+    anchor: { at: { x: 0, y: 0 }, cell: { x: 1, y: 1 }, kind: 'chevron' as const },
+    icons: chests.map((at) => ({ kind: 'chest' as const, at, screen: { x: 0, y: 0 } })),
   },
 });
 

@@ -2354,8 +2354,12 @@ export class WvdWorld implements World {
   #track(observation: Observation, now: number): void {
     // The floor's way out, remembered for the exit fallback (see #lastStairDoor).
     if (observation.screen === 'dungeonmap') {
-      const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door');
-      if (stairDoor !== undefined) this.#lastStairDoor = { floor: observation.map.titleKey, at: stairDoor.at };
+      const stairDoor = observation.map.icons.find(
+        (icon) => icon.kind === 'stair-door' && icon.at !== null,
+      );
+      if (stairDoor !== undefined && stairDoor.at !== null) {
+        this.#lastStairDoor = { floor: observation.map.titleKey, at: stairDoor.at };
+      }
     }
     if (observation.screen === this.#stableScreen) this.#stableCount += 1;
     else { this.#stableScreen = observation.screen; this.#stableCount = 1; }
@@ -2469,7 +2473,8 @@ export class WvdWorld implements World {
         const read: MapRead = {
           floor: observation.map.floorTitle,
           player: observation.map.player,
-          chests: observation.map.icons.filter((icon) => icon.kind === 'chest').map((icon) => icon.at),
+          chests: observation.map.icons.flatMap((icon) =>
+            icon.kind === 'chest' && icon.at !== null ? [icon.at] : []),
         };
         const previous = this.#lastMapRead;
         const changed = previous === null
@@ -2781,20 +2786,22 @@ export class WvdWorld implements World {
   async #exitIconFallback(inFlight: InFlight, observation: Observation, now: number): Promise<boolean> {
     if (inFlight.kind !== 'exit' || inFlight.triedFallback) return false;
     if (observation.screen !== 'dungeonmap') return false;
-    const named = observation.map.icons.find((icon) => icon.kind === 'stair-door');
-    // The give-up frame does not always carry the icons; the floor's own remembered one is the same
-    // way out (the floor cannot change inside a cycle).
+    // The glyph's cell, plus the floor's remembered one for a frame that draws no glyph: a map read
+    // without an anchor publishes its icons with no cell at all, which is not a way out.
+    const named = observation.map.icons.find(
+      (icon) => icon.kind === 'stair-door' && icon.at !== null,
+    );
     const remembered = this.#lastStairDoor !== null
       && isExpectedFloor(this.#lastStairDoor.floor, observation.map.titleKey)
       ? this.#lastStairDoor : null;
-    const stairDoor = named ?? remembered;
+    const stairDoor = named?.at ?? remembered?.at ?? null;
     if (stairDoor === null) {
       this.#host?.log.warn('wvd: exit changed nothing and this floor has named no 楼梯-门 to walk to');
       return false;
     }
     inFlight.triedFallback = true;
     if (this.#cfg.dryRun) return false;
-    const walked = await this.#commands.automoveToTile(stairDoor.at, this.#pointerMode);
+    const walked = await this.#commands.automoveToTile(stairDoor, this.#pointerMode);
     if (!walked.ok) {
       this.#host?.log.warn(`wvd: the 楼梯-门 walk was refused (${walked.reason}); the exit key's failure stands`);
       return false;
@@ -2805,7 +2812,7 @@ export class WvdWorld implements World {
     inFlight.signature = null;
     this.#lastProgressAtMs = now;
     this.#host?.log.info(
-      `wvd: exit: the key changed nothing; walking to the 楼梯-门 at ${stairDoor.at.x},${stairDoor.at.y}`,
+      `wvd: exit: the key changed nothing; walking to the 楼梯-门 at ${stairDoor.x},${stairDoor.y}`,
     );
     return true;
   }
@@ -4738,8 +4745,7 @@ export class WvdWorld implements World {
     if (observation === null || session === null) return;
     const map = observation.screen === 'dungeonmap' ? observation.map : null;
     const chests = (map?.icons ?? [])
-      .filter((icon) => icon.kind === 'chest')
-      .map((icon) => `${icon.at.x},${icon.at.y}`);
+      .flatMap((icon) => (icon.kind === 'chest' && icon.at !== null ? [`${icon.at.x},${icon.at.y}`] : []));
     const unreachable = this.#unreachable.map((cell) => `${cell.x},${cell.y}`);
     const detail = map === null
       ? `screen ${observation.screen}`

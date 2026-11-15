@@ -93,7 +93,9 @@ describe('the 楼梯-门 icon (operator name, 2026-11-03)', () => {
     });
     expect(map).not.toBeNull();
     expect(map!.player).toEqual({ x: 13, y: 25 });
-    const stairs = map!.icons.filter((icon) => icon.kind === 'stair-door');
+    const stairs = map!.icons
+      .filter((icon) => icon.kind === 'stair-door')
+      .map(({ kind, at }) => ({ kind, at }));
     expect(stairs).toEqual([{ kind: 'stair-door', at: { x: 13, y: 26 } }]);
   });
 
@@ -137,12 +139,12 @@ describe('readMap', () => {
 
     const chests = map!.icons
       .filter((icon) => icon.kind === 'chest')
-      .map((icon) => cell(icon.at))
+      .map((icon) => cell(icon.at!))
       .sort();
     expect(chests).toEqual(['18,9', '23,13', '8,8']);
 
     // The hazard is the cell directly north of the party (research §6).
-    expect(map!.icons.filter((icon) => icon.kind === 'hazard').map((icon) => cell(icon.at))).toEqual([
+    expect(map!.icons.filter((icon) => icon.kind === 'hazard').map((icon) => cell(icon.at!))).toEqual([
       '20,15',
     ]);
 
@@ -152,13 +154,14 @@ describe('readMap', () => {
 
     // The harken: the white sparkle the operator changes floor by, matched at two drawn sizes
     // (12 px here, 16 px on 第三区) — cell (20,21), the floor's only one.
-    expect(map!.icons.filter((icon) => icon.kind === 'harken').map((icon) => cell(icon.at))).toEqual(['20,21']);
+    expect(map!.icons.filter((icon) => icon.kind === 'harken').map((icon) => cell(icon.at!))).toEqual(['20,21']);
 
     // contracts §3 `origin`: the chevron's own screen point, the anchor every tile click is placed
     // from. The canvas scrolls, so this is the only absolute position a walk may use. It is a blob
     // centroid, hence fractional: a half pixel is nothing against a 36 px cell.
-    expect(map!.origin.x).toBeCloseTo(1_212.7, 0);
-    expect(map!.origin.y).toBeCloseTo(569.3, 0);
+    expect(map!.anchor!.at.x).toBeCloseTo(1_212.7, 0);
+    expect(map!.anchor!.at.y).toBeCloseTo(569.3, 0);
+    expect(map!.anchor!.cell).toEqual(map!.player);
   });
 
   it('reads the map behind the automove banner', async () => {
@@ -343,7 +346,7 @@ describe('the lit-wall map of 2026-11-09 (live run 8)', () => {
     expect(floorKeyDistance(map!.titleKey, '000000007f3ffe007ffeff00220bb600')).toBe(32);
 
     const of = (kind: MapIcon['kind']): string[] =>
-      map!.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at)).sort();
+      map!.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at!)).sort();
     // The floor's own markers, at the cells the 2026-10-25 capture of it reads from the same party
     // cell: the harken and the holes are fixed features on this floor, the chests are the session's
     // spawn (this one draws 9,11 and 23,9 where that session spawned 25,8). The glyphs are placed
@@ -396,7 +399,7 @@ describe('the second map the support selection recovers (2026-11-03 stair-door p
     // party cell — the same three the lit-wall case pins. The count alone would pass a one-cell phase
     // shift that kept five glyphs, which is the failure this frame's recovery could hide.
     const of = (kind: MapIcon['kind']): string[] =>
-      map!.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at)).sort();
+      map!.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at!)).sort();
     expect(of('harken')).toEqual(['6,24']);
     expect(of('hole')).toEqual(['1,17', '20,8']);
     expect(of('stair-door')).toEqual(['13,26']);
@@ -741,11 +744,12 @@ describe('readMap — the FFXI third floor', () => {
 
     expect(map).not.toBeNull();
     expect(map!.player).toEqual({ x: 13, y: 23 });
-    const chests = map!.icons.filter((icon) => icon.kind === 'chest').map((icon) => cell(icon.at)).sort();
+    const chests = map!.icons.filter((icon) => icon.kind === 'chest').map((icon) => cell(icon.at!)).sort();
     expect(chests).toEqual(['5,16', '6,17', '9,13']);
     // The floor the route farms: its chevron is what a tile walk is aimed from.
-    expect(map!.origin.x).toBeCloseTo(959.5, 0);
-    expect(map!.origin.y).toBeCloseTo(264.7, 0);
+    expect(map!.anchor!.at.x).toBeCloseTo(959.5, 0);
+    expect(map!.anchor!.at.y).toBeCloseTo(264.7, 0);
+    expect(map!.anchor!.cell).toEqual(map!.player);
   });
 
   it('keeps the floor key under the harken glow, within the gate tolerance', async () => {
@@ -767,7 +771,7 @@ describe('readMap — the FFXI third floor', () => {
     // this frame used to read its harken and nothing else, because the icon cells were placed from
     // the lattice fit's phase (2 px off in Y on this translucent frame) instead of the chevron.
     const of = (map: MapState, kind: MapIcon['kind']): string[] =>
-      map.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at)).sort();
+      map.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at!)).sort();
     expect(of(glow!, 'chest')).toEqual(of(clean!, 'chest'));
     expect(of(glow!, 'hole')).toEqual(of(clean!, 'hole'));
     expect(of(glow!, 'harken')).toEqual(of(clean!, 'harken'));
@@ -800,7 +804,7 @@ describe('readMap — the live 第三区 capture the glow refused (2026-10-25)',
     expect(map!.player).toEqual({ x: 7, y: 24 });
 
     const of = (kind: MapIcon['kind']): string[] =>
-      map!.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at)).sort();
+      map!.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at!)).sort();
     // The same cells the clean capture of this floor carries (the tests above): a glow moves no mark.
     expect(of('harken')).toEqual(['6,24']);
     expect(of('hole')).toEqual(['1,17', '20,8']);
@@ -846,7 +850,7 @@ describe('readMap — the live 第四区 capture (2026-10-31)', () => {
     expect(map!.titleKey).toBe('000000007f3ffe007ffeff00220bb600');
 
     const of = (kind: MapIcon['kind']): string[] =>
-      map!.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at)).sort();
+      map!.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at!)).sort();
 
     // The two chests the operator pointed at, plus the third the canvas draws south of the party:
     // the chest glyphs are cell-centred, so the cells are the answer a tile walk consumes.
@@ -870,7 +874,7 @@ describe('tileOnScreen', () => {
     floorTitle: 'B1F',
     titleKey: '0000',
     player: { x: 20, y: 14 },
-    origin: { x: 1_213, y: 569 },
+    anchor: { at: { x: 1_213, y: 569 }, cell: { x: 20, y: 14 }, kind: 'chevron' },
     icons: [],
   };
 
@@ -883,10 +887,13 @@ describe('tileOnScreen', () => {
     expect(tileOnScreen(map, { x: 21, y: 14 })).toEqual({ x: 1_249, y: 569 });
     expect(tileOnScreen(map, { x: 20, y: 15 })).toEqual({ x: 1_213, y: 533 });
     expect(tileOnScreen(map, { x: 18, y: 9 })).toEqual({ x: 1_141, y: 749 });
+    // No anchor, no aim: a map read without one is still a map, and a tap nobody can aim is null.
+    expect(tileOnScreen({ ...map, anchor: null }, map.player)).toBeNull();
   });
 
   it('rounds to a pixel, because the chevron is a centroid and a tap has no fractions', () => {
-    expect(tileOnScreen({ ...map, origin: { x: 1_212.7, y: 569.3 } }, map.player)).toEqual({ x: 1_213, y: 569 });
+    const centred = { ...map, anchor: { at: { x: 1_212.7, y: 569.3 }, cell: map.player, kind: 'chevron' as const } };
+    expect(tileOnScreen(centred, map.player)).toEqual({ x: 1_213, y: 569 });
   });
 
   it("aims the FFXI third floor's nearest chest inside the map panel", () => {
@@ -897,10 +904,10 @@ describe('tileOnScreen', () => {
       floorTitle: '',
       titleKey: '000000007f3ffe007f7efe00220ba600',
       player: { x: 13, y: 23 },
-      origin: { x: 959.476, y: 264.726 },
+      anchor: { at: { x: 959.476, y: 264.726 }, cell: { x: 13, y: 23 }, kind: 'chevron' },
       icons: [],
     };
-    const aim = tileOnScreen(ffxi, { x: 6, y: 17 });
+    const aim = tileOnScreen(ffxi, { x: 6, y: 17 })!;
     expect(aim).toEqual({ x: 707, y: 481 });
     expect(aim.x).toBeGreaterThan(460);
     expect(aim.x).toBeLessThan(1_710);
@@ -925,7 +932,7 @@ describe('readMap — floor-transition markers', () => {
   }
 
   const of = (map: MapState, kind: MapIcon['kind']): string[] =>
-    map.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at)).sort();
+    map.icons.filter((icon) => icon.kind === kind).map((icon) => cell(icon.at!)).sort();
 
   it('reads the two holes on the FFXI third floor and nothing else that crosses', async () => {
     const map = await readMap(await frame('third-floor.jpg'));
@@ -966,13 +973,15 @@ describe('readMap — floor-transition markers', () => {
 
   it('aims a walk at the ring it identified: the identified cell is the cell a tap would hit', async () => {
     const map = await readMap(await frame('map.jpg'));
-    const ring = map!.icons.find((icon) => icon.kind === 'teleport' && icon.at.x === 12 && icon.at.y === 18);
+    const ring = map!.icons.find(
+      (icon) => icon.kind === 'teleport' && icon.at !== null && icon.at.x === 12 && icon.at.y === 18,
+    );
     expect(ring).toBeDefined();
 
     // contracts §3: a consumer converts the published cell once, with `origin` and `tileOnScreen`,
     // and hands `automoveToTile` a screen point. The ring's measured centre is (923.5, 449), so the
     // transform lands inside the glyph — identification and initiation meet at one cell.
-    const aim = tileOnScreen(map!, ring!.at);
+    const aim = tileOnScreen(map!, ring!.at!)!;
     expect(aim).toEqual({ x: 925, y: 446 });
     expect(Math.abs(aim.x - 923.5)).toBeLessThanOrEqual(3);
     expect(Math.abs(aim.y - 449)).toBeLessThanOrEqual(4);

@@ -73,8 +73,10 @@ export function nextOrientStep(observation: Observation, orient: TaskOrient): Or
       // door-with-arrow icon (楼梯-门) — while the harken teleports somewhere far from the farm. So the
       // way up is the icon: tap it and the game walks the party to the stairs from wherever it stands.
       // The task's own climb script stays as the fallback for a floor without that icon.
-      const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door');
-      if (stairDoor !== undefined) {
+      const stairDoor = observation.map.icons.find(
+        (icon) => icon.kind === 'stair-door' && icon.at !== null,
+      );
+      if (stairDoor !== undefined && stairDoor.at !== null) {
         return { kind: 'command', command: { kind: 'stairs', at: stairDoor.at } };
       }
       const climb = orient.goal.climb;

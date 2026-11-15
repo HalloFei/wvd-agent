@@ -68,6 +68,12 @@ export interface ScreenReadersOptions {
   readonly floor?: number;
   /** Verification by action (policy/trust.ts): the per-screen floor multiplier. */
   readonly floorFactor?: (screen: ScreenId) => number;
+  /**
+   * Which evidence indexes the map's grid (contracts §8 `worlds.wvd.mapAnchor`): the party's chevron,
+   * or a floor-fixed glyph the reader learned on this floor. Absent is `chevron`, the behaviour of the
+   * day; either mode falls back to the other and then to no anchor at all.
+   */
+  readonly mapAnchor?: 'chevron' | 'static';
 }
 
 /** The chain, plus the two instances the loop needs by name (the map aims, the chest reads the panel). */
@@ -170,7 +176,7 @@ export function screenRecognisers(readers: {
  * in what the caller can supply (a site, an OCR tier, a trust book).
  */
 export function createScreenReaders(options: ScreenReadersOptions = {}): ScreenReaders {
-  const map = new MapPerceiver(options.readoutOcr, options.site);
+  const map = new MapPerceiver(options.readoutOcr, options.site, options.mapAnchor ?? 'chevron');
   const chest = new ChestPerceiver(options.opener);
   const floor = options.floor ?? ACTING_CONFIDENCE_FLOOR;
   const recognisers = screenRecognisers({ map, chest }, floor);

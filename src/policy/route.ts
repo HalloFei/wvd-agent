@@ -60,9 +60,11 @@ export function nextIntent(state: RouteState): Intent {
       // 自动移動 element and the party never moved, so the game has no path there (operator rule
       // 2026-11-02). Skipping it is what turns one unreachable chest from a wedge into a detour.
       const unreachable = new Set(state.unreachable.map((cell) => `${cell.x},${cell.y}`));
+      // A chest is a cell here only because the route picks by distance: its glyph's screen point
+      // (`icon.screen`) is what a tap uses, and a map read without an anchor publishes no cells at
+      // all — such a frame has no chest the route can name, so it falls through to the exit.
       const chests = observation.map.icons
-        .filter((icon) => icon.kind === 'chest')
-        .map((icon) => icon.at)
+        .flatMap((icon) => (icon.kind === 'chest' && icon.at !== null ? [icon.at] : []))
         .filter((at) => !unreachable.has(`${at.x},${at.y}`));
       if (chests.length > 0) return { kind: 'move', target: nearest(observation.map.player, chests) };
       // No reachable chest left — the floor shows none, or every one it shows is unreachable: the

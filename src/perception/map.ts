@@ -29,6 +29,7 @@
  */
 import type {
   Frame,
+  MapAnchor,
   MapIcon,
   MapState,
   Observation,
@@ -37,6 +38,7 @@ import type {
   RgbaImage,
 } from '../contracts.ts';
 import { anchor, settle, type AnchorResult, type Evidence } from './evidence.ts';
+import { MapAtlas, STATIC_KINDS } from './map-atlas.ts';
 import { readNumbersViaOcr, type OcrReadout } from './readout-ocr.ts';
 import type { SiteDescriptor } from './site.ts';
 
@@ -595,7 +597,7 @@ export type MapRefusalGate =
   | 'no-title'
   | 'no-lattice'
   | 'lattice-support'
-  | 'no-chevron';
+  | 'no-map-structure';
 
 /** The parser's whole answer: the map it read, or the gate that refused the frame. */
 export type MapParse =
@@ -629,10 +631,14 @@ export async function readMap(frame: Frame): Promise<MapState | null> {
  * is 36.0 px square on both axes with y counted **upward** in the grid and downward on the screen.
  * The result is rounded because a tap is a pixel.
  */
-export function tileOnScreen(map: MapState, tile: Point): Point {
+export function tileOnScreen(map: MapState, tile: Point): Point | null {
+  const anchorAt = map.anchor;
+  // A map read without an anchor is still a map (its title, floor and glyphs are read): only the grid
+  // direction is missing, and a tap nobody could aim is `null`, never a guess.
+  if (anchorAt === null) return null;
   return {
-    x: Math.round(map.origin.x + (tile.x - map.player.x) * TILE_PX),
-    y: Math.round(map.origin.y - (tile.y - map.player.y) * TILE_PX),
+    x: Math.round(anchorAt.at.x + (tile.x - anchorAt.cell.x) * TILE_PX),
+    y: Math.round(anchorAt.at.y - (tile.y - anchorAt.cell.y) * TILE_PX),
   };
 }
 
@@ -643,10 +649,15 @@ export class MapPerceiver implements Perceiver {
    * classified but the line is there, the band is handed to an OCR package and its numbers are fed
    * back into the same parse. Off is the default — it costs a process, and only a refused frame pays.
    */
+  /** The floors' fixed glyphs, learned by this perceiver's anchored reads (map-atlas.ts). */
+  readonly #atlas = new MapAtlas();
+
   constructor(
     private readonly ocr?: OcrReadout,
     /** The site's evidence policy: the ink band is a per-site measurement (site.ts). */
     private readonly site?: SiteDescriptor,
+    /** Which anchor evidence is asked first (contracts §8 `worlds.wvd.mapAnchor`), default chevron. */
+    private readonly anchorMode: 'chevron' | 'static' = 'chevron',
   ) {}
 
   async observe(frame: Frame): Promise<Observation> {
@@ -673,16 +684,17 @@ export class MapPerceiver implements Perceiver {
     } catch {
       return { ok: false, gate: 'decode-failed' };
     }
-    const first = parseImage(image);
+    const options = { anchor: this.anchorMode, atlas: this.#atlas } as const;
+    const first = parseImage(image, options);
     if (first.ok || this.ocr === undefined || !isReadoutGate(first.gate)) return first;
     // The readout refused — it is the first gate a full-size, non-blank frame reaches, and the one
     // every measured non-map screen fails — so ask the *rest* of the parse whether the frame is a map
     // before paying for the process. A screen that is not a map fails a structural gate here and never
     // spawns; a real map with unreadable digits passes and escalates as before.
-    if (!parseImage(image, { readout: STRUCTURAL_PROBE }).ok) return first;
+    if (!parseImage(image, { ...options, readout: STRUCTURAL_PROBE, structural: true }).ok) return first;
     const numbers = await readNumbersViaOcr(image, READOUT_BAND, this.ocr);
     if (numbers === null) return first;
-    return parseImage(image, { readout: numbers });
+    return parseImage(image, { ...options, readout: numbers });
   }
 }
 
@@ -698,7 +710,23 @@ async function parse(frame: Frame): Promise<MapParse> {
   return parseImage(image);
 }
 
-function parseImage(image: RgbaImage, options?: { readonly readout?: Point }): MapParse {
+function parseImage(
+  image: RgbaImage,
+  options?: {
+    readonly readout?: Point;
+    /** Which anchor evidence is asked first (contracts §8 `worlds.wvd.mapAnchor`). */
+    readonly anchor?: 'chevron' | 'static';
+    /**
+     * Answer only "is this frame structurally a map?", for the OCR escalation's own decision. A frame
+     * with neither an anchor nor a single glyph is a page that merely looks like one (the Dungeon
+     * Select screen passed the readout probe's injected numbers once the chevron stopped vetoing), so
+     * this stricter question is asked before a process is spawned — and only there.
+     */
+    readonly structural?: boolean;
+    /** The floors' fixed glyphs, learned by earlier anchored reads (map-atlas.ts). */
+    readonly atlas?: MapAtlas;
+  },
+): MapParse {
   const { data, width, height } = image;
 
   // The frame's facts, in the order they are asked. |Anchors veto; metrics weigh (evidence.ts).|
@@ -763,32 +791,52 @@ function parseImage(image: RgbaImage, options?: { readonly readout?: Point }): M
   if (latticeX.support < LATTICE_SUPPORT_MIN) return veto('lattice-support', latticeX.support);
   pass('lattice-support', latticeX.support);
 
-  // 6. G5: the chevron (the click origin) ----------------------------------------------------
-  //    An anchor, not a metric (2026-11-08): without the party's marker the click transform has no
-  //    origin, so a map whose marker is replaced (the destination cursor, live 12:12) cannot be
-  //    clicked safely — it is another screen state, not a less certain one.
+  // 6. The grid anchor: the party's marker, or a floor-fixed glyph ---------------------------
+  //    The chevron is an **anchor, not a metric** (2026-11-08) — but it is not the map's identity, and
+  //    it is not the only anchor (operator rule 2026-11-15). The map is static and the party moves, so
+  //    a frame that draws no chevron (a selection pill over it, the destination cursor) is still the
+  //    map, with its title, its floor and its glyphs. It used to be vetoed as `no-chevron`, which
+  //    turned a fully drawn floor into `unknown` and stalled a 99-cycle run; now it parses with
+  //    `anchor: null`, and only grid targets are unavailable. `worlds.wvd.mapAnchor` says which
+  //    evidence is asked first — `chevron` (the party) or `static` (a 楼梯-门 / harken / teleport
+  //    ring whose cell this floor's atlas learned) — and each falls back to the other.
   const chevron = findChevron(panel.yellow, width, latticeX.phase, latticeY.phase);
-  if (!chevron) return veto('no-chevron');
-  pass('chevron', Math.round(Math.max(chevron.residualX, chevron.residualY) * 100));
+  if (chevron) pass('chevron', Math.round(Math.max(chevron.residualX, chevron.residualY) * 100));
 
   // 7. Icons, enumerated on the **map's own cell grid**. -------------------------------------
-  // The chevron is the anchor the *click* transform is defined from (contracts §3 `origin`), but it
-  // is not the icon grid: the chevron moves with the party on a fixed map panel, so anchoring the
-  // search on it leaves the glyphs of a floor between cells whenever the party's pixel is off the
-  // grid. Measured 2026-11-03: the 楼梯-门 glyph sat 4.7 px from the chevron-anchored cell and the
-  // ±3 px template window missed it (the chest/hole/harken glyphs happened to sit closer and read);
-  // enumerating from the fitted lattice phase puts every glyph back on a cell centre. The phase can
-  // be a couple px off on a translucent floor (2026-10-31 第四区: 3.1 px) — the ±3 window absorbs it.
-  const icons = findIcons(data, width, panel, readout, chevron);
+  // The chevron is an anchor the *click* transform can be defined from, but it is not the icon grid:
+  // the chevron moves with the party on a fixed map panel, so anchoring the search on it leaves the
+  // glyphs of a floor between cells whenever the party's pixel is off the grid. Measured 2026-11-03:
+  // the 楼梯-门 glyph sat 4.7 px from the chevron-anchored cell and the ±3 px template window missed
+  // it (the chest/hole/harken glyphs happened to sit closer and read). The fitted lattice phase puts
+  // every glyph back on a cell centre and needs no party at all; the phase can be a couple px off on
+  // a translucent floor (2026-10-31 第四区: 3.1 px) — the ±3 window absorbs it. A frame that does
+  // carry a chevron keeps enumerating from it, which is the same grid the phase fits.
+  const blobs = findIconBlobs(data, width, panel, chevron?.x ?? latticeX.phase, chevron?.y ?? latticeY.phase);
+  const fromChevron: MapAnchor | null = chevron === null
+    ? null
+    : { at: { x: chevron.x, y: chevron.y }, cell: { x: readout.x, y: readout.y }, kind: 'chevron' };
+  const atlas = options?.atlas;
+  // The fixed glyph is looked for in the atlas **as the previous frames left it**: this frame's own
+  // chevron must not be what re-anchors it, or the mode would be self-fulfilling.
+  const fromStatic = staticAnchorFor(title.key, blobs, atlas);
+  // A read that could place the glyphs on cells then teaches the floor's fixed glyphs, which is what a
+  // later frame without a chevron is anchored by.
+  if (fromChevron !== null) atlas?.learn(title.key, labelIcons(blobs, fromChevron));
+  if (fromStatic !== null) pass('anchor-static', 0);
+  const preferStatic = options?.anchor === 'static';
+  const gridAnchor = preferStatic ? fromStatic ?? fromChevron : fromChevron ?? fromStatic;
+  if (gridAnchor === null) pass('anchor-none');
+  if (options?.structural === true && gridAnchor === null && blobs.length === 0) {
+    return veto('no-map-structure');
+  }
 
   const map: MapState = {
     floorTitle: title.text,
     titleKey: title.key,
     player: { x: readout.x, y: readout.y },
-    // The chevron *is* the anchor the icons were placed from (toGrid): publishing it is what lets
-    // a consumer invert that transform without re-measuring the canvas.
-    origin: { x: chevron.x, y: chevron.y },
-    icons,
+    anchor: gridAnchor,
+    icons: labelIcons(blobs, gridAnchor),
   };
 
   // The parse's own reductions: the one number the screen's confidence is. The anchors prove identity;
@@ -802,7 +850,9 @@ function parseImage(image: RgbaImage, options?: { readonly readout?: Point }): M
   if (Math.max(latticeX.populationRms, latticeY.populationRms) > LATTICE_CLEAN_RMS) {
     confidence = Math.min(confidence, 0.8);
   }
-  if (Math.max(chevron.residualX, chevron.residualY) > 1) confidence = Math.min(confidence, 0.9);
+  if (chevron !== null && Math.max(chevron.residualX, chevron.residualY) > 1) {
+    confidence = Math.min(confidence, 0.9);
+  }
   if (title.minNcc < 0.9) confidence = Math.min(confidence, 0.85);
   // An unnamed (non-Latin) title is a weaker gate than three matched glyphs, never a stronger one.
   if (title.text === '') confidence = Math.min(confidence, 0.85);
@@ -1508,32 +1558,36 @@ function cellResidual(value: number, cellPhase: number): number {
 // Icons
 // ---------------------------------------------------------------------------------------------
 
-function findIcons(
+/** One glyph this frame draws: what it is, and where on the frame — never a cell. */
+export interface IconBlob {
+  readonly kind: MapIcon['kind'];
+  readonly screen: Point;
+}
+
+/**
+ * The glyphs on this frame, in the frame's own pixels. The cell lattice they sit on is enumerated from
+ * `cellPhase` — the fitted lattice, or the chevron when the frame draws one (it sits on a cell centre
+ * and is the same grid) — and **never from the party's cell number**. Measured 2026-11-03: anchoring
+ * the search on a chevron 4.7 px off the grid made the ±3 template window miss the 楼梯-门, so the
+ * reference is the grid itself. A glyph's pixel is what a tap needs (operator rule 2026-11-15: a chest
+ * is a place on the screen, no coordinate pair required); its cell is `labelIcons`'s job, and only
+ * when the frame has an anchor to index with.
+ */
+function findIconBlobs(
   data: Uint8Array,
   width: number,
   panel: Panel,
-  readout: Readout,
-  chevron: Chevron,
-): MapIcon[] {
-  const icons: MapIcon[] = [];
+  cellPhaseX: number,
+  cellPhaseY: number,
+): IconBlob[] {
+  const icons: IconBlob[] = [];
   const seen = new Set<string>();
-  // The chevron is the party's cell centre — the one screen point this floor's click transform is
-  // anchored at — so the cell lattice the glyphs sit on is enumerated from it. It rides with the party,
-  // so a glyph can fall between cells (measured 2026-11-03: the 楼梯-门 sat 4.7 px from the nearest
-  // cell, outside the ±3 template window); the stair-door therefore gets a wider *refined* search —
-  // its coarse score at the cell centre says whether a glyph is near before the expensive sweep.
-  const cellPhaseX = chevron.x;
-  const cellPhaseY = chevron.y;
-
-  const toGrid = (x: number, y: number): Point => ({
-    x: readout.x + Math.round((x - chevron.x) / TILE_PX),
-    y: readout.y - Math.round((y - chevron.y) / TILE_PX),
-  });
-  const push = (kind: MapIcon['kind'], at: Point): void => {
-    const key = `${kind}:${at.x},${at.y}`;
+  const at = (x: number, y: number): Point => ({ x: Math.round(x), y: Math.round(y) });
+  const push = (kind: MapIcon['kind'], screen: Point): void => {
+    const key = `${kind}:${screen.x},${screen.y}`;
     if (seen.has(key)) return;
     seen.add(key);
-    icons.push({ kind, at });
+    icons.push({ kind, screen });
   };
 
   const firstX = Math.ceil((ICON_X_MIN - cellPhaseX) / TILE_PX);
@@ -1558,7 +1612,7 @@ function findIcons(
       if (coarseDoor >= STAIR_DOOR_COARSE_FLOOR) {
         const stairDoor = bestNcc(data, width, STAIR_DOOR_TEMPLATE, cx, cy, STAIR_DOOR_OFFSET);
         if (stairDoor.score >= STAIR_DOOR_NCC_FLOOR) {
-          push('stair-door', toGrid(cx + stairDoor.dx, cy + stairDoor.dy));
+          push('stair-door', at(cx + stairDoor.dx, cy + stairDoor.dy));
         }
       }
 
@@ -1566,13 +1620,13 @@ function findIcons(
       if (bright < ICON_BRIGHT_MIN) continue;
 
       const chest = bestNcc(data, width, CHEST_TEMPLATE, cx, cy);
-      if (chest.score >= CHEST_NCC_FLOOR) push('chest', toGrid(cx + chest.dx, cy + chest.dy));
+      if (chest.score >= CHEST_NCC_FLOOR) push('chest', at(cx + chest.dx, cy + chest.dy));
 
       const stairs = bestNcc(data, width, STAIRS_TEMPLATE, cx, cy);
-      if (stairs.score >= STAIRS_NCC_FLOOR) push('stairs', toGrid(cx + stairs.dx, cy + stairs.dy));
+      if (stairs.score >= STAIRS_NCC_FLOOR) push('stairs', at(cx + stairs.dx, cy + stairs.dy));
 
       const hole = bestNcc(data, width, HOLE_TEMPLATE, cx, cy);
-      if (hole.score >= HOLE_NCC_FLOOR) push('hole', toGrid(cx + hole.dx, cy + hole.dy));
+      if (hole.score >= HOLE_NCC_FLOOR) push('hole', at(cx + hole.dx, cy + hole.dy));
 
 
       // The harken is cell-centred on every instance and drawn at two sizes, so both scales are
@@ -1583,7 +1637,7 @@ function findIcons(
           const match = bestNcc(data, width, template, cx, cy);
           if (match.score > harken.score) harken = match;
         }
-        if (harken.score >= HARKEN_NCC_FLOOR) push('harken', toGrid(cx + harken.dx, cy + harken.dy));
+        if (harken.score >= HARKEN_NCC_FLOOR) push('harken', at(cx + harken.dx, cy + harken.dy));
       }
     }
   }
@@ -1592,17 +1646,60 @@ function findIcons(
     const w = blob.maxX - blob.minX + 1;
     const h = blob.maxY - blob.minY + 1;
     if (w < HAZARD_WIDTH_MIN || h < HAZARD_HEIGHT_MIN) continue;
-    push('hazard', toGrid(blob.sumX / blob.area, blob.sumY / blob.area));
+    push('hazard', at(blob.sumX / blob.area, blob.sumY / blob.area));
   }
 
   // The orchid ring is a colour rule, not a template: its core is saturated and nothing else on the
   // map is, so the area gate is all the precision it needs.
   for (const blob of blobs(panel.orchid, width, REFERENCE_HEIGHT)) {
     if (blob.area < TELEPORT_AREA_MIN) continue;
-    push('teleport', toGrid(blob.sumX / blob.area, blob.sumY / blob.area));
+    push('teleport', at(blob.sumX / blob.area, blob.sumY / blob.area));
   }
 
   return icons;
+}
+
+/**
+ * Put cells on the glyphs, from the frame's anchor — or leave them null.
+ *
+ * A glyph's pixel is measured; a cell only ever exists as `anchor.cell + (pixel − anchor.at)/36`. A
+ * frame with no anchor therefore publishes no cells and still publishes its glyphs, which is what lets
+ * a chest be tapped by the place it is drawn at (operator rule 2026-11-15).
+ */
+export function labelIcons(blobs: readonly IconBlob[], anchor: MapAnchor | null): MapIcon[] {
+  const anchorAt = anchor;
+  return blobs.map((blob) => ({
+    kind: blob.kind,
+    screen: blob.screen,
+    at: anchorAt === null
+      ? null
+      : {
+        x: anchorAt.cell.x + Math.round((blob.screen.x - anchorAt.at.x) / TILE_PX),
+        y: anchorAt.cell.y - Math.round((blob.screen.y - anchorAt.at.y) / TILE_PX),
+      },
+  }));
+}
+
+/**
+ * The floor's fixed glyph as this frame's anchor: the atlas's cell for a kind the frame draws exactly
+ * once. A kind drawn twice (an in door and an out door) is not told apart here and is skipped — a wrong
+ * cell index aims every later tap at the wrong place, which is worse than no grid at all.
+ */
+function staticAnchorFor(
+  titleKey: string,
+  blobs: readonly IconBlob[],
+  atlas: MapAtlas | undefined,
+): MapAnchor | null {
+  if (atlas === undefined) return null;
+  const learned = atlas.features(titleKey);
+  for (const kind of STATIC_KINDS) {
+    const feature = learned.find((one) => one.kind === kind);
+    if (feature === undefined) continue;
+    const same = blobs.filter((blob) => blob.kind === kind);
+    if (same.length !== 1) continue;
+    return { at: same[0].screen, cell: feature.cell, kind };
+  }
+  return null;
 }
 
 /** Lit low-saturation pixels in the template-sized box at a cell centre; a cheap prefilter. */

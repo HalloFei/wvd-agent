@@ -238,7 +238,19 @@ export interface Point { readonly x: number; readonly y: number }
  *  Direction is not published: no committed frame carries the mirrored `stair_down` orientation. */
 export interface MapIcon {
   readonly kind: 'chest' | 'stairs' | 'stair-door' | 'hazard' | 'teleport' | 'hole' | 'harken';
+  /** The glyph's screen point in the frame's pixels: what a tap uses (operator rule 2026-11-15 —
+   *  a chest is a place on the screen, it needs no coordinate pair to be found). */
+  readonly screen: Point;
+  /** The glyph's cell, or null on a frame that carries no anchor to index the grid with. Null is not
+   *  a failure: the map is still the map, its title, floor and glyphs are all read. */
+  readonly at: Point | null;
+}
+
+/** The pixel↔cell anchor a read publishes: where a known point is on this frame, and which cell it is. */
+export interface MapAnchor {
   readonly at: Point;
+  readonly cell: Point;
+  readonly kind: 'chevron' | 'stair-door' | 'harken' | 'teleport';
 }
 
 export interface MapState {
@@ -249,10 +261,12 @@ export interface MapState {
    *  Latin, and the field a task's floor gate compares. */
   readonly titleKey: string;
   readonly player: Point;               // grid coordinates, e.g. {x:19,y:21}
-  /** The party chevron's screen point, in the frame's own pixels: the origin of the map's grid.
-   *  The canvas scrolls, so this is measured per frame; a consumer converts a grid target with
-   *  `origin + ((x−player.x)·36, −(y−player.y)·36)` and nothing re-derives the canvas. */
-  readonly origin: Point;
+  /** The map's grid anchor, measured per frame (the canvas scrolls). A consumer converts a grid
+   *  target with `anchor.at + ((x−anchor.cell.x)·36, −(y−anchor.cell.y)·36)` and nothing re-derives
+   *  the canvas. The party is **one** anchor, not **the** anchor (operator rule 2026-11-15): the map
+   *  is static and the party moves, so a floor-fixed glyph indexes the same grid. `null` means this
+   *  frame offered no anchor — the map is read, only grid targets are unavailable. */
+  readonly anchor: MapAnchor | null;
   readonly icons: readonly MapIcon[];
 }
 
@@ -343,8 +357,14 @@ A standing's `support` is ordinal: the strongest evidence measured for a screen 
 "this frame says nothing either way". It is not a calibrated posterior — the labelled corpus is
 about twenty screens — so `ruledOut`, not the number, is what the classifier acts on.
 
-**`origin` is what makes a tile clickable.** The map's canvas scrolls, so no absolute origin is a
-constant; the chevron sits at the centre of the party's cell and is measured per frame. The
+**`anchor` is what makes a tile clickable.** The map's canvas scrolls, so no absolute origin is a
+constant; the anchor is a point the frame draws and the cell it is the centre of, measured per frame.
+It used to be the party's chevron and only the party's chevron, which made a fully drawn floor
+`unknown` whenever the game hid the marker (a 自動移動 pill over it stalled the 99-cycle run of
+2026-11-15). A floor-fixed glyph — the 楼梯-門, a harken, a teleport ring — is an anchor of the same
+grid, and a floor's fixed glyphs are learned by the first read that had a chevron to place them
+(`src/perception/map-atlas.ts`). `worlds.wvd.mapAnchor` picks which evidence is asked first, and
+either mode falls back to the other and then to no anchor at all. The
 conversion is done with `tileOnScreen(map, tile)` (`src/perception/map.ts`), which is the exact
 inverse of the transform that placed `icons`. A walk intent carries a grid cell (`§6`), never a
 screen point: the policy must not know where the canvas happens to sit. The cell is pose-free and
@@ -591,6 +611,7 @@ object (§0 rule 3).
 | `tickMs` | integer 50–1000 | `100` | World | loop period |
 | `sessionMaxMinutes` | integer | `120` | World | hard stop for one session |
 | `stallStopSeconds` | integer | `120` | World | no progress this long ends the session |
+| `mapAnchor` | `chevron` \| `static` | `chevron` | World | which evidence indexes the map's cell grid: the party's chevron, or a floor-fixed glyph the reader learned on this floor. Each falls back to the other, then to `anchor: null` (the map is still read; only grid targets are unavailable) |
 | `chestSightHoldMs` | integer | `3000` | World | an empty map read must hold this long, and across reads, before the farm may leave the floor on it; `0` publishes the first empty frame |
 | `stopOnDeath` | boolean | `false` | World | a death (main character or party member) ends the session instead of asking Coo |
 | `innRoom` | string | `标准房` | World | the room the party takes at an inn; a room the dialog lacks falls back to 标准房 |

@@ -27,7 +27,7 @@ function map(player: Point, icons: MapIcon[], confidence = CONFIDENCE): Observat
       titleKey: '000000007f3ffe007f7efe00220ba600',
       player,
       // The chevron; the route only ever reasons in grid cells, so any point will do here.
-      origin: { x: 960, y: 540 },
+      anchor: { at: { x: 960, y: 540 }, cell: player, kind: 'chevron' },
       icons,
     },
   };
@@ -46,7 +46,7 @@ const chestQte: Observation = {
   confidence: CONFIDENCE,
   qte: { zones: [], markerX: 0, button: { x: 0, y: 0 }, attempts: null },
 };
-const chest: MapIcon = { kind: 'chest', at: { x: 19, y: 21 } };
+const chest: MapIcon = { kind: 'chest', at: { x: 19, y: 21 }, screen: { x: 960, y: 540 } };
 const WAIT_SLOW = { kind: 'wait', ms: 250 };
 const WAIT_SETTLE = { kind: 'wait', ms: 100 };
 
@@ -87,15 +87,15 @@ describe('the FFXI 4F route state machine', () => {
   it('breaks a distance tie by the lowest x, then the lowest y', () => {
     // equal distance 2: (12,10) and (10,12) -> lowest x wins
     const equalDistance = [
-      { kind: 'chest', at: { x: 12, y: 10 } } as const,
-      { kind: 'chest', at: { x: 10, y: 12 } } as const,
+      { kind: 'chest', at: { x: 12, y: 10 }, screen: { x: 1_032, y: 396 } } as const,
+      { kind: 'chest', at: { x: 10, y: 12 }, screen: { x: 960, y: 468 } } as const,
     ];
     expect(nextIntent(routeState(map({ x: 10, y: 10 }, equalDistance), [80], 2)))
       .toEqual({ kind: 'move', target: { x: 10, y: 12 } });
     // equal distance 4 and equal x 8: (8,12) and (8,8) -> lowest y wins
     const equalX = [
-      { kind: 'chest', at: { x: 8, y: 12 } } as const,
-      { kind: 'chest', at: { x: 8, y: 8 } } as const,
+      { kind: 'chest', at: { x: 8, y: 12 }, screen: { x: 888, y: 468 } } as const,
+      { kind: 'chest', at: { x: 8, y: 8 }, screen: { x: 888, y: 612 } } as const,
     ];
     expect(nextIntent(routeState(map({ x: 10, y: 10 }, equalX), [80], 2)))
       .toEqual({ kind: 'move', target: { x: 8, y: 8 } });
@@ -114,23 +114,23 @@ describe('the FFXI 4F route state machine', () => {
   // --- a chest the party cannot walk to (operator rule, 2026-11-02) -----------------------
 
   it('never aims at a chest the farm found unreachable', () => {
-    const near = { kind: 'chest', at: { x: 11, y: 11 } } as const;
-    const far = { kind: 'chest', at: { x: 19, y: 21 } } as const;
+    const near = { kind: 'chest', at: { x: 11, y: 11 }, screen: { x: 996, y: 504 } } as const;
+    const far = { kind: 'chest', at: { x: 19, y: 21 }, screen: { x: 960, y: 540 } } as const;
     // The nearer one is on the skip list, so the walk is aimed at the other.
     expect(nextIntent(routeState(map({ x: 10, y: 10 }, [far, near]), [80], 2, [near.at])))
       .toEqual({ kind: 'move', target: far.at });
   });
 
   it('leaves by the exit once every chest the map shows is unreachable', () => {
-    const a = { kind: 'chest', at: { x: 11, y: 11 } } as const;
-    const b = { kind: 'chest', at: { x: 19, y: 21 } } as const;
+    const a = { kind: 'chest', at: { x: 11, y: 11 }, screen: { x: 996, y: 504 } } as const;
+    const b = { kind: 'chest', at: { x: 19, y: 21 }, screen: { x: 960, y: 540 } } as const;
     expect(nextIntent(routeState(map({ x: 10, y: 10 }, [a, b]), [80], 2, [a.at, b.at])))
       .toEqual({ kind: 'exit' });
   });
 
   it('keeps the skip list to cells: one blocked chest does not hide another cell', () => {
-    const a = { kind: 'chest', at: { x: 11, y: 11 } } as const;
-    const b = { kind: 'chest', at: { x: 11, y: 12 } } as const;
+    const a = { kind: 'chest', at: { x: 11, y: 11 }, screen: { x: 996, y: 504 } } as const;
+    const b = { kind: 'chest', at: { x: 11, y: 12 }, screen: { x: 996, y: 540 } } as const;
     expect(nextIntent(routeState(map({ x: 10, y: 10 }, [a, b]), [80], 2, [a.at])))
       .toEqual({ kind: 'move', target: b.at });
   });

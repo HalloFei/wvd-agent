@@ -29,7 +29,7 @@ function dungeonMap(confidence = CONFIDENT): Observation {
     atMs: AT,
     confidence,
     map: { floorTitle: 'B1F',
-    titleKey: '0001c00003e6c00003efe00003874000', player: { x: 20, y: 14 }, origin: { x: 960, y: 540 }, icons: [] },
+    titleKey: '0001c00003e6c00003efe00003874000', player: { x: 20, y: 14 }, anchor: { at: { x: 960, y: 540 }, cell: { x: 20, y: 14 }, kind: 'chevron' }, icons: [] },
   };
 }
 
