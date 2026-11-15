@@ -2246,3 +2246,28 @@ branch and `recoverStep` do the rest — one paced tap, logged, on any frame tha
 The still is `testdata/screens/2026-11-15-level-up/level-up-1920.jpeg` and `tests/ui-menu.test.ts`
 names the page from it. No frame in the recorded run corpus false-positives: the map, town and inn
 frames answer null.
+
+### 2026-11-15 — a spent bar is poked blind, and the bar's book lives with the QTE
+
+Operator rule: *if the press budget is all spent, do a blind tap — regardless of state, just press the
+bottom, to get over the chest QTE; waste no more time on it.*
+
+The 13:07 hang of the 99-cycle run is the reason. A bar took one press (a probe, `tau=0.0686`); the
+press did not disarm it; the button went dimmed; five `resolved` readings took the pass counter from 1
+to 6 inside 1.2 s; the loop then pressed nothing for 180 s and the stall clock ended the session. The
+comparison of all 34 recorded presses (33 resolved, 1 did not) is in this run's notes: the failure's
+speed, delay, round trip, landing error (−11 px) and `tau` all sit inside the successful distribution,
+so the miss is a rare sampling event on a 39 px zone at ~900 px/s, not a tuning error — and the loop's
+handling of that miss is what cost the run.
+
+**The bar's own book now lives in `src/policy/qte.ts`**, not in the World: `QteBarBook` records the
+presses actually fired, whether the second attempt was spent, and when the last blind poke went out;
+`nextQteBarStep` answers `press`, `click` (second attempt or spent, with the point) or `wait`. The World
+carries the book and executes the step, the way it carries `chest-probe` and `chest-sight`.
+
+Once the presses are spent, `解除` is tapped **blind once a second** — at the frame's own located point
+when the parse placed it, otherwise at the measured (960,662) — until the screen moves. A tap on a
+disabled button costs nothing; doing nothing cost a run.
+
+Tests: `tests/qte-bar.test.ts` (presses counted, one second attempt, the paced blind poke, the measured
+fallback point) and `tests/world.test.ts` (the spin guard now ends in the poke, not the stall clock).

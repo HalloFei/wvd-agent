@@ -45,7 +45,8 @@ import { createTaskPolicy } from '../src/tasks/policy.ts';
 import { tileOnScreen } from '../src/perception/map.ts';
 import { classify } from '../src/policy/session.ts';
 import { chooseOpener } from '../src/policy/chest.ts';
-import { LEAVE_DEADLINE_MS, QTE_FALLBACK_AFTER, QTE_MAX_TRIES_PER_BAR, WvdWorld, type WvdSession } from '../src/world.ts';
+import { LEAVE_DEADLINE_MS, WvdWorld, type WvdSession } from '../src/world.ts';
+import { NEW_QTE_BAR, nextQteBarStep, QTE_BLIND_TAP_MS, QTE_FALLBACK_AFTER, QTE_MAX_TRIES_PER_BAR } from '../src/policy/qte.ts';
 import { CHEST_SIGHT_HOLD_MS } from '../src/policy/chest-sight.ts';
 import { PARTY_PANEL_COLLAPSE } from '../src/policy/recover.ts';
 
@@ -922,10 +923,30 @@ describe('the chest QTE', () => {
     await world.tick();                                  // one click per bar, not a tap loop
     expect(actuator.calls.filter((call) => call === 'tap 958,662')).toHaveLength(1);
 
-    // A bar that ignores the click still gets its passes, and the spin guard still ends it.
+    // A bar that ignores the click still gets its passes; the spent budget then pokes 解除 blind.
     for (let index = 0; index < QTE_MAX_TRIES_PER_BAR; index += 1) await world.tick();
-    expect(host.logRecords.some((line) => line.message.includes('leaving it to the stall clock'))).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('poking 解除 blind until it goes'))).toBe(true);
+    expect(actuator.calls.filter((call) => call === 'tap 958,662')).toHaveLength(2);
+  });
+
+  it('pokes 解除 blind once a second when the budget is spent, until the screen moves', async () => {
+    // Operator rule 2026-11-15: when the passes are gone, stop analysing the bar and tap the control
+    // blind, once a pace. The 13:07 hang was a bar where nothing at all was tapped for 180 s.
+    const timing: QteTimer = async () => ({ ok: false, reason: 'bar-gone' });
+    const { world, host, actuator, clock } = makeWorld({ observation: qteBar, timing });
+    await started(world, host);
+
+    // Six passes with no press in any of them: the budget is spent by readings alone.
+    for (let index = 0; index < QTE_MAX_TRIES_PER_BAR; index += 1) await world.tick();
     expect(actuator.calls.filter((call) => call === 'tap 958,662')).toHaveLength(1);
+
+    await world.tick();                                   // inside the pace: nothing more this tick
+    expect(actuator.calls.filter((call) => call === 'tap 958,662')).toHaveLength(1);
+
+    clock.advance(1_000);
+    await world.tick();                                   // a second later: poke it again
+    expect(actuator.calls.filter((call) => call === 'tap 958,662')).toHaveLength(2);
+    expect(world.isRunning()).toBe(true);
   });
 
   it('taps the loot card at its measured point, once per pace', async () => {
@@ -1123,9 +1144,10 @@ describe('the chest QTE', () => {
 
     for (let tick = 0; tick < 10; tick += 1) await world.tick();
 
-    // QTE_MAX_TRIES_PER_BAR: six sub-loops on one bar, then the stall clock's.
+    // QTE_MAX_TRIES_PER_BAR: six presses on one bar, then the blind poke (operator rule 2026-11-15 —
+    // a spent bar is poked until it goes rather than left to the stall clock).
     expect(seen).toHaveLength(6);
-    const warned = host.logRecords.filter((line) => line.message.includes('leaving it to the stall clock'));
+    const warned = host.logRecords.filter((line) => line.message.includes('poking 解除 blind until it goes'));
     expect(warned).toHaveLength(1);
     expect(world.isRunning()).toBe(true);
   });

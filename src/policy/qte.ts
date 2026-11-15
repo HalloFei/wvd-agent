@@ -21,7 +21,7 @@
  * §3). A planner that clamps at the zone edges (694 / 1224, as measurements.json says) schedules taps
  * into a reversal it does not model.
  */
-import type { QteZone, TapPlan } from '../contracts.ts';
+import type { Point, QteZone, TapPlan } from '../contracts.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Measured constants
@@ -226,4 +226,81 @@ export function qteVelocity(previous: QteSample, last: QteSample, now: QteSample
   if (Math.abs(second) / secondS < VELOCITY_EASED_FLOOR_PX_PER_S) return null;
 
   return (now.markerX - previous.markerX) / (firstS + secondS);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The bar's own book: presses, the second attempt, and the blind poke
+// ---------------------------------------------------------------------------------------------
+//
+// Operator rule 2026-11-15: *if the press budget is all spent, do a blind tap — regardless of state,
+// just press the 解除 control, to get over the chest QTE; waste no more time on it.* The book below is
+// the whole of that policy, and it lives here rather than in the loop: what a bar has spent, when the
+// control is clicked instead of pressed, and when a spent bar is poked blind are facts about the QTE,
+// not about the farm. The World carries the book and executes the step it names.
+
+/**
+ * Presses a bar may take before the loop stops timing it (the spin guard, 2026-11-06): a bar that
+ * resolves takes one; only a bar that stays on screen reaches this.
+ */
+export const QTE_MAX_TRIES_PER_BAR = 6;
+
+/**
+ * Presses before the 解除 control is clicked rather than waited on (operator, 2026-11-15). A press
+ * resolved 34 of 46 chests over a 15-cycle run; clicking once two passes were spent changed nothing
+ * measurable, but it costs nothing either.
+ */
+export const QTE_FALLBACK_AFTER = 2;
+
+/**
+ * How often a spent bar's 解除 control is poked blind, ms. The 2026-11-15 13:07 hang was a bar whose
+ * single press missed: six passes went on dim readings in 1.2 s, nothing was ever tapped again, and
+ * the stall clock ended the session 180 s later. A tap on a disabled button costs nothing; doing
+ * nothing costs a run.
+ */
+export const QTE_BLIND_TAP_MS = 1_000;
+
+/** Where 解除 sits when the frame's own parse could not place it (measured: 960,662 at 1920x1080). */
+export const QTE_BLIND_TAP_AT: Point = { x: 960, y: 662 };
+
+/** One bar, as the loop has spent it. Replaced, never mutated: a step answers with the next book. */
+export interface QteBarBook {
+  /** Sub-loops that actually pressed; a dimmed reading is not a press. */
+  readonly presses: number;
+  /** The 解除 click has been spent on this bar. */
+  readonly fallbackDone: boolean;
+  /** When the last blind poke went out, or null before the first. */
+  readonly blindAtMs: number | null;
+}
+
+/** A bar nothing has been spent on yet. */
+export const NEW_QTE_BAR: QteBarBook = { presses: 0, fallbackDone: false, blindAtMs: null };
+
+/** What this tick does with the bar. */
+export type QteBarStep =
+  /** Send the disarm press: the bar is live and has budget left. */
+  | { readonly kind: 'press'; readonly book: QteBarBook }
+  /** Tap 解除 at a point: the second attempt, or the blind poke of a spent bar. */
+  | {
+    readonly kind: 'click';
+    readonly at: Point;
+    readonly why: 'second-attempt' | 'spent';
+    readonly book: QteBarBook;
+  }
+  /** Nothing this tick: a poke went out less than one pace ago. */
+  | { readonly kind: 'wait'; readonly book: QteBarBook };
+
+/**
+ * The next thing to do with the bar, from its own book. `button` is the point the frame's parse put
+ * 解除 on, or null when it could not; the blind poke falls back to the measured (960,662).
+ */
+export function nextQteBarStep(book: QteBarBook, button: Point | null, nowMs: number): QteBarStep {
+  const at = button ?? QTE_BLIND_TAP_AT;
+  if (book.presses >= QTE_MAX_TRIES_PER_BAR) {
+    if (book.blindAtMs !== null && nowMs - book.blindAtMs < QTE_BLIND_TAP_MS) return { kind: 'wait', book };
+    return { kind: 'click', at, why: 'spent', book: { ...book, blindAtMs: nowMs } };
+  }
+  if (book.presses >= QTE_FALLBACK_AFTER && !book.fallbackDone) {
+    return { kind: 'click', at, why: 'second-attempt', book: { ...book, fallbackDone: true } };
+  }
+  return { kind: 'press', book: { ...book, presses: book.presses + 1 } };
 }

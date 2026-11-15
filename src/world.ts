@@ -86,6 +86,7 @@ import {
   type ChestSightBook,
 } from './policy/chest-sight.ts';
 import { isExpectedFloor } from './tasks/steps.ts';
+import { NEW_QTE_BAR, nextQteBarStep, type QteBarBook } from './policy/qte.ts';
 import { OPERATION_PACE_MS, Pacer, STABLE_FRAMES } from './policy/pacing.ts';
 import { BattleSequence } from './policy/battle-sequence.ts';
 import {
@@ -445,15 +446,7 @@ const BATTLE_STABLE_READS = 2;
  * that resolves takes one pass; a reroll ends the screen and resets the count, so this only bounds a
  * bar that stays.
  */
-export const QTE_MAX_TRIES_PER_BAR = 6;
-/**
- * Passes a bar gets before the 解除 control is clicked (operator rule 2026-11-15). The press is the
- * intended mechanic, but measured over a 15-cycle run it resolved 34 of 46 chests and the click
- * resolved the other 12 — so the click is the **second attempt**, not the last: after this many passes
- * the control is tapped at once instead of spending five more passes first. The trap's damage on a
- * missed pass is accepted (operator, 2026-11-15: \"that's fine if failed\").
- */
-export const QTE_FALLBACK_AFTER = 2;
+/** The QTE bar's own book lives in policy/qte.ts: presses, the second attempt, and the blind poke. */
 /** Frames the revive QTE must stay up: one is a modal still drawing, two is a member down. */
 const PARTY_DOWN_FRAMES = 2;
 /**
@@ -991,12 +984,10 @@ export class WvdWorld implements World {
   #walkFailures = new Map<string, number>();
   /** Rerolls spent on the chest's QTE; reset when a chest starts or ends (operator rule). */
   #qteRerolls = 0;
-  /** Sub-loops spent on the bar now on screen; the spin guard (2026-11-06). */
-  #qteTries = 0;
+  /** The bar now on screen, as this loop has spent it (policy/qte.ts's book). */
+  #qteBar: QteBarBook = NEW_QTE_BAR;
   /** The spin guard's warning has been written for this bar. */
   #qteSpinWarned = false;
-  /** The 解除 click has been spent on this bar: the fallback fires once, not every pass. */
-  #qteFallbackDone = false;
   /**
    * When the party is owed a heal (operator's matrix, 2026-11-09): the events (a completed battle, a
    * completed chest, the entry, a rest) are counted here, and the debt survives a failed attempt —
@@ -2384,9 +2375,8 @@ export class WvdWorld implements World {
     // is a fresh visit, and may rest again.
     if (observation.screen === 'town') this.#innRested = false;
     if (observation.screen !== 'chest-qte') {
-      this.#qteTries = 0;
+      this.#qteBar = NEW_QTE_BAR;
       this.#qteSpinWarned = false;
-      this.#qteFallbackDone = false;
     }
     if (observation.screen !== 'chest-open') this.#openerRefusal = null;
     // The budget is per page episode: a frame the page was not named on does not end it (live
@@ -3334,38 +3324,33 @@ export class WvdWorld implements World {
       );
       return;
     }
-    // The 解除 click (operator rule 2026-11-15: "if the press failed, click 解除"). Measured over a
-    // 15-cycle run: the key press resolved 34 of 46 chests and the click resolved the other 12, so the
-    // click is the **second attempt** and not the last one — after QTE_FALLBACK_AFTER passes the control
-    // the frame's own read located is tapped, instead of spending five more passes first. The tap is
-    // once per bar: a bar that ignores it keeps its passes and the spin guard still ends it.
-    if (this.#qteTries >= QTE_FALLBACK_AFTER && !this.#qteFallbackDone) {
-      this.#qteFallbackDone = true;
-      const button = observation.qte?.button;
-      if (button !== undefined) {
-        const tapped = await this.#commands.tapPoint(button);
+    // What to do with this bar is the QTE's own book (policy/qte.ts, operator rule 2026-11-15): press
+    // while the bar is live, click 解除 as the second attempt, and once the presses are spent **poke it
+    // blind** once a second until the screen moves — the 13:07 hang of 2026-11-15 was a bar whose single
+    // press missed, after which nothing was tapped for 180 s and the stall clock ended the session.
+    const step = nextQteBarStep(this.#qteBar, observation.qte?.button ?? null, this.#now());
+    this.#qteBar = step.book;
+    if (step.kind === 'wait') return;
+    if (step.kind === 'click') {
+      const tapped = await this.#commands.tapPoint(step.at);
+      if (step.why === 'second-attempt') {
         if (tapped.ok) {
           this.#host?.log.info(
-            `wvd: the chest QTE press failed ${this.#qteTries} times; tapping 解除 at ${button.x},${button.y}`,
+            `wvd: the chest QTE press failed ${step.book.presses} times; tapping 解除 at ${step.at.x},${step.at.y}`,
           );
         } else {
           this.#host?.log.warn(`wvd: the 解除 fallback tap was refused (${tapped.reason})`);
         }
-      }
-      return;
-    }
-    // The spin guard: one bar may not eat the loop. A bar that resolves takes one pass; a reroll ends
-    // the screen and clears this; only a bar that stays on screen after the click reaches the cap.
-    if (this.#qteTries >= QTE_MAX_TRIES_PER_BAR) {
-      if (!this.#qteSpinWarned) {
+      } else if (!this.#qteSpinWarned) {
         this.#qteSpinWarned = true;
         this.#host?.log.warn(
-          `wvd: the chest QTE has had ${this.#qteTries} passes on one bar; leaving it to the stall clock`,
+          `wvd: the chest QTE has had ${step.book.presses} passes on one bar; poking 解除 blind until it goes`,
         );
+      } else if (!tapped.ok) {
+        this.#host?.log.warn(`wvd: the blind 解除 tap was refused (${tapped.reason})`);
       }
       return;
     }
-    this.#qteTries += 1;
     const cfg = this.#cfg;
     let outcome: QteOutcome;
     try {
