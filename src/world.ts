@@ -448,6 +448,16 @@ const BATTLE_STABLE_READS = 2;
 export const QTE_MAX_TRIES_PER_BAR = 6;
 /** Frames the revive QTE must stay up: one is a modal still drawing, two is a member down. */
 const PARTY_DOWN_FRAMES = 2;
+/**
+ * Frames the death scene must stay up (operator, 2026-11-15). The rule that names it is the game's own
+ * greyscale treatment (`perception/death.ts`: greyscale, luma 20..140), and a **fade to black passes
+ * through that** on its way down: measured live 2026-11-15 10:32:08, the map closing for a walk dimmed
+ * the frame, the World named `main-character-dead` on it and `stopOnDeath` ended the run, while the game
+ * was in fact walking to a chest (the next frame is nearly black, luma 7.7, and the party was unhurt
+ * when the loop was stopped). The scene itself holds until the player acts, so requiring a few frames
+ * costs the real death ~300 ms and costs the fade nothing.
+ */
+const DEATH_FRAMES = 3;
 
 /** How many X 关闭 taps a character page may take before the loop leaves it to the stall clock. */
 const PAGE_CLOSE_TRIES = 3;
@@ -858,6 +868,8 @@ export class WvdWorld implements World {
     /** True for the cycle's rest; false for a start-of-run visit, which must not finish a cycle. */
     finishCycle: boolean;
   } | null = null;
+  /** Consecutive frames of the death scene: a fade passes through it, the scene stays. */
+  #deathFrames = 0;
   /** Consecutive frames of the revive QTE: the modal has to stay up, not flicker. */
   #reviveFrames = 0;
   /** The revive QTE's close was pressed for this death (one press per death, not per tick). */
@@ -1609,6 +1621,9 @@ export class WvdWorld implements World {
     // World raises the frame to Coo once per death, and Coo decides whether to close the game and the
     // PC. Nothing is pressed here — there is no recovery module.
     if (observation.screen === 'main-character-dead') {
+      this.#deathFrames += 1;
+      // A fade to black is greyscale too: the scene has to stay up before it is acted on.
+      if (this.#deathFrames < DEATH_FRAMES) return;
       // The operator's unattended run wants the session to *end* here, with the frame attached
       // (`stopOnDeath`), instead of waiting for an answer nobody will give (2026-11-05).
       if (this.#cfg.stopOnDeath) {
@@ -2349,6 +2364,7 @@ export class WvdWorld implements World {
       this.#qteLatencyMs = null;
     }
     if (observation.screen !== 'main-character-dead') this.#deathEscalated = false;
+    if (observation.screen !== 'main-character-dead') this.#deathFrames = 0;
     if (observation.screen !== 'revive-qte') {
       this.#reviveFrames = 0;
       this.#reviveAnswered = false;

@@ -2495,6 +2495,11 @@ describe('the escalation exchange', () => {
     const { world, host, actuator } = makeWorld({ observation: dead, cfg: { escalateTimeoutMs: 25 } });
     await started(world, host);
 
+    // One frame of a greyscale scene is a fade to black passing through (DEATH_FRAMES): the question
+    // waits for the scene to hold.
+    await world.tick();
+    expect(host.pushed.filter((pushed) => pushed.event.type === 'wvd.stuck')).toHaveLength(0);
+    await world.tick();
     await world.tick();
     const stuck = host.pushed.filter((pushed) => pushed.event.type === 'wvd.stuck');
     expect(stuck).toHaveLength(1);
@@ -2506,6 +2511,29 @@ describe('the escalation exchange', () => {
     expect(host.pushed.filter((pushed) => pushed.event.type === 'wvd.stuck')).toHaveLength(1);
   });
 
+  it('does not stop on a fade to black that passes through the death rule', async () => {
+    // Measured live 2026-11-15 10:32:08: the map closed for a walk, the frame dimmed, the greyscale
+    // rule named the death scene, and stopOnDeath ended a run whose party was unhurt and walking to a
+    // chest. A fade passes through greyscale for a frame or two; the scene holds until the player acts.
+    const fade: Observation = { screen: 'main-character-dead', atMs: 100, confidence: 0.9 };
+    const { world, host, perceiver, actuator } = makeWorld({ observation: fade, cfg: { stopOnDeath: true } });
+    await started(world, host);
+
+    await world.tick();                        // one dim frame: nothing yet
+    expect(world.isRunning()).toBe(true);
+    expect(actuator.calls).toEqual([]);
+
+    perceiver.observation = dungeonView;       // the fade passes; the party is walking
+    await world.tick();
+    expect(world.isRunning()).toBe(true);
+
+    // The counter is consecutive: a dim frame after a named one starts over, and still does not stop.
+    perceiver.observation = fade;
+    await world.tick();
+    await world.tick();
+    expect(world.isRunning()).toBe(true);
+  });
+
   it('stops the session on a death when stopOnDeath is set (the unattended run)', async () => {
     // The operator's farm run (2026-11-05) wants the stop, not a question nobody answers: the death
     // ends the session with the frame attached, and nothing is pressed.
@@ -2513,6 +2541,8 @@ describe('the escalation exchange', () => {
     const { world, host, actuator } = makeWorld({ observation: dead, cfg: { stopOnDeath: true, escalateTimeoutMs: 25 } });
     await started(world, host);
 
+    await world.tick();
+    await world.tick();
     await world.tick();
 
     expect(world.isRunning()).toBe(false);

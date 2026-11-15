@@ -2196,3 +2196,18 @@ changes nothing (the 楼梯-门 walk). One tap per bar: the warn flag that alrea
 the tap too, and the bar leaving the screen clears both.
 
 Tests: `tests/world.test.ts` (six presses, then `tap 958,662` once; a dry run still sends nothing).
+
+### 2026-11-15 — a fade to black is not the main character's death
+
+The greyscale rule that names the death scene (`perception/death.ts`: greyscale, luma 20-140) is also
+true of **a fade to black on its way down**. Measured live 2026-11-15 10:32:08 in the 6-cycle test: the
+map closed for a walk, the frame dimmed, the World named `main-character-dead` and `stopOnDeath` ended
+the run — while the party was unhurt and the game was walking to a chest (the saved frame a moment
+later is luma 7.7, and the screen after it is a chest prompt). Two cycles of six were lost to it.
+
+The scene must now hold: `DEATH_FRAMES` (3) consecutive `main-character-dead` frames before the World
+escalates or stops, the same shape as the revive QTE's `PARTY_DOWN_FRAMES`. A fade passes through in
+a frame or two at the loop's tick rate; the death scene holds until the player acts.
+
+Tests: `tests/world.test.ts` (the question and the stop wait for the third frame; a fade that passes
+does not stop, and a dim frame after a named one starts the count over).
