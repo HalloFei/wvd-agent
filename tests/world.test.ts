@@ -45,7 +45,7 @@ import { createTaskPolicy } from '../src/tasks/policy.ts';
 import { tileOnScreen } from '../src/perception/map.ts';
 import { classify } from '../src/policy/session.ts';
 import { chooseOpener } from '../src/policy/chest.ts';
-import { LEAVE_DEADLINE_MS, QTE_MAX_TRIES_PER_BAR, WvdWorld, type WvdSession } from '../src/world.ts';
+import { LEAVE_DEADLINE_MS, QTE_FALLBACK_AFTER, QTE_MAX_TRIES_PER_BAR, WvdWorld, type WvdSession } from '../src/world.ts';
 import { CHEST_SIGHT_HOLD_MS } from '../src/policy/chest-sight.ts';
 import { PARTY_PANEL_COLLAPSE } from '../src/policy/recover.ts';
 
@@ -896,11 +896,10 @@ describe('the chest QTE', () => {
     expect(world.isRunning()).toBe(true);
   });
 
-  it('taps 解除 when the key press has spent its passes on one bar', async () => {
-    // Operator rule 2026-11-15: the press is the fast path; when it has failed QTE_MAX_TRIES_PER_BAR
-    // times on the same bar, the control on screen is clicked instead of leaving the bar to the stall
-    // clock. The night of 2026-11-14 died on exactly that hang — six presses, a bar that never
-    // resolved, three minutes of nothing, and the session stopped.
+  it('taps 解除 as the second attempt, not the last', async () => {
+    // Operator rule 2026-11-15, after the 15-cycle run where the press resolved 34 of 46 chests and
+    // the click resolved the other 12: the click is the **second attempt**. Waiting for the cap meant
+    // five extra passes on every one of those twelve.
     const timing: QteTimer = async (options) => {
       await options.press();
       return {
@@ -911,16 +910,21 @@ describe('the chest QTE', () => {
     const { world, host, actuator } = makeWorld({ observation: qteBar, timing });
     await started(world, host);
 
-    for (let index = 0; index < QTE_MAX_TRIES_PER_BAR; index += 1) await world.tick();
-    expect(actuator.calls.filter((call) => call.startsWith('key '))).toHaveLength(QTE_MAX_TRIES_PER_BAR);
+    for (let index = 0; index < QTE_FALLBACK_AFTER; index += 1) await world.tick();
+    expect(actuator.calls.filter((call) => call.startsWith('key '))).toHaveLength(QTE_FALLBACK_AFTER);
     expect(actuator.calls.some((call) => call.startsWith('tap'))).toBe(false);
 
-    await world.tick();                                  // the cap: the button is the fallback
+    await world.tick();                                  // the second attempt: the 解除 click
     expect(actuator.calls.at(-1)).toBe('tap 958,662');
     expect(host.logRecords.some((line) => line.message.includes('tapping 解除 at 958,662'))).toBe(true);
     expect(world.isRunning()).toBe(true);
 
-    await world.tick();                                  // one fallback per bar, not a tap loop
+    await world.tick();                                  // one click per bar, not a tap loop
+    expect(actuator.calls.filter((call) => call === 'tap 958,662')).toHaveLength(1);
+
+    // A bar that ignores the click still gets its passes, and the spin guard still ends it.
+    for (let index = 0; index < QTE_MAX_TRIES_PER_BAR; index += 1) await world.tick();
+    expect(host.logRecords.some((line) => line.message.includes('leaving it to the stall clock'))).toBe(true);
     expect(actuator.calls.filter((call) => call === 'tap 958,662')).toHaveLength(1);
   });
 

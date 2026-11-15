@@ -2211,3 +2211,18 @@ a frame or two at the loop's tick rate; the death scene holds until the player a
 
 Tests: `tests/world.test.ts` (the question and the stop wait for the third frame; a fade that passes
 does not stop, and a dim frame after a named one starts the count over).
+
+### 2026-11-15 — the 解除 click is the second attempt, not the last
+
+Operator rule: *if the press failed, click 解除* — approved to fire earlier after the 15-cycle run
+(.tmp/runs/2026-11-15-qte-15b): the key press resolved 34 of 46 chests and the click resolved the
+other 12, every one of them followed by `collected the loot card` within 2-7 s. Waiting for the six-
+pass cap meant five extra passes on each of those twelve.
+
+`QTE_FALLBACK_AFTER` (2) is now the trigger: after two passes without a resolution the World taps the
+control the frame's own read located, once per bar. A bar that ignores the click keeps its passes, and
+the spin guard (`QTE_MAX_TRIES_PER_BAR`, 6) still ends it with its one warning. The trap's damage on a
+missed pass is accepted (operator: *that's fine if failed*).
+
+Tests: `tests/world.test.ts` (the click after two passes, once per bar; a bar that ignores it still
+reaches the spin guard with one warning).
