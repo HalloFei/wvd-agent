@@ -2181,3 +2181,18 @@ are unreadable, but a frame that never draws the glyph stays lost.
 
 Tests: `tests/chest-sight.test.ts` (the hold, the span, the read count, the reset on close), and
 `tests/world.test.ts` (no exit on one empty frame; a chest drawn 400 ms later is still taken).
+
+### 2026-11-15 — the chest QTE's last resort is the 解除 control
+
+Operator rule: *if the press failed, click the bottom 解除*. The 2026-11-14 night run died on this:
+`chest QTE pressed` twice at 23:29:34-35, `the chest QTE has had 6 passes on one bar` at 23:29:36, and
+the bar then sat on screen until the stall clock stopped the session at 23:32:37 (`nothing changed for
+180 s`, 0 cycles). Nothing else in the loop could move it.
+
+When the spin cap is reached (`QTE_MAX_TRIES_PER_BAR`, 6 passes on one bar) the World now taps the
+**解除 control the frame's own read located** (`QteState.button`, e.g. (958,662) on the recorded bar)
+once, before leaving the bar to the stall clock — the same harmless fallback the exit uses when F
+changes nothing (the 楼梯-门 walk). One tap per bar: the warn flag that already guards the cap guards
+the tap too, and the bar leaving the screen clears both.
+
+Tests: `tests/world.test.ts` (six presses, then `tap 958,662` once; a dry run still sends nothing).

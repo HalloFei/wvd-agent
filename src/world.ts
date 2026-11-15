@@ -445,7 +445,7 @@ const BATTLE_STABLE_READS = 2;
  * that resolves takes one pass; a reroll ends the screen and resets the count, so this only bounds a
  * bar that stays.
  */
-const QTE_MAX_TRIES_PER_BAR = 6;
+export const QTE_MAX_TRIES_PER_BAR = 6;
 /** Frames the revive QTE must stay up: one is a modal still drawing, two is a member down. */
 const PARTY_DOWN_FRAMES = 2;
 
@@ -1661,7 +1661,7 @@ export class WvdWorld implements World {
       if (this.#inFlight?.kind === 'open-chest' && this.#inFlight.answers === undefined) {
         this.#openerClickAnswered(observation.screen, now);
       }
-      if (this.#inFlight?.answers === undefined) await this.#timeQte(session, frame);
+      if (this.#inFlight?.answers === undefined) await this.#timeQte(session, frame, observation);
       return;
     }
 
@@ -3286,7 +3286,11 @@ export class WvdWorld implements World {
    * contracts §0.4), the zone centre, where the marker was, where it parked and whether that read
    * settled. An unsettled `restX` is a moving marker, not a rest, and the fit must be able to tell.
    */
-  async #timeQte(session: WvdSession, frame: Frame): Promise<void> {
+  async #timeQte(
+    session: WvdSession,
+    frame: Frame,
+    observation: Extract<Observation, { screen: 'chest-qte' }>,
+  ): Promise<void> {
     // The reroll budget is spent and nothing beat the baseline: the bar is pressed as the last
     // attempt instead of being left on screen (the p2 card's option b). A miss costs an attempt and
     // the trap still grants the loot, so the chest resolves and the loop moves on.
@@ -3311,6 +3315,22 @@ export class WvdWorld implements World {
         this.#host?.log.warn(
           `wvd: the chest QTE has had ${this.#qteTries} passes on one bar; leaving it to the stall clock`,
         );
+        // The 解除 control is still a click (operator rule 2026-11-15: "if the press failed, click
+        // 解除"). The key press is the fast path; when it has spent its passes on a bar that will not
+        // resolve, one tap on the button the frame's own read located is the same harmless fallback
+        // the exit uses for a dead F (the 楼梯-门 walk). The night of 2026-11-14 died on this hang: six
+        // presses, no resolution, the bar up for three minutes, the session stopped on the stall clock.
+        const button = observation.qte?.button;
+        if (button !== undefined) {
+          const tapped = await this.#commands.tapPoint(button);
+          if (tapped.ok) {
+            this.#host?.log.info(
+              `wvd: the chest QTE press failed ${this.#qteTries} times; tapping 解除 at ${button.x},${button.y}`,
+            );
+          } else {
+            this.#host?.log.warn(`wvd: the 解除 fallback tap was refused (${tapped.reason})`);
+          }
+        }
       }
       return;
     }

@@ -45,7 +45,7 @@ import { createTaskPolicy } from '../src/tasks/policy.ts';
 import { tileOnScreen } from '../src/perception/map.ts';
 import { classify } from '../src/policy/session.ts';
 import { chooseOpener } from '../src/policy/chest.ts';
-import { LEAVE_DEADLINE_MS, WvdWorld, type WvdSession } from '../src/world.ts';
+import { LEAVE_DEADLINE_MS, QTE_MAX_TRIES_PER_BAR, WvdWorld, type WvdSession } from '../src/world.ts';
 import { CHEST_SIGHT_HOLD_MS } from '../src/policy/chest-sight.ts';
 import { PARTY_PANEL_COLLAPSE } from '../src/policy/recover.ts';
 
@@ -894,6 +894,34 @@ describe('the chest QTE', () => {
     expect(host.logRecords.some((record) => record.message.includes('no pass fit a zone to 95 %'))).toBe(true);
     expect(host.logRecords.some((record) => record.message.includes('chest QTE reroll'))).toBe(false);
     expect(world.isRunning()).toBe(true);
+  });
+
+  it('taps 解除 when the key press has spent its passes on one bar', async () => {
+    // Operator rule 2026-11-15: the press is the fast path; when it has failed QTE_MAX_TRIES_PER_BAR
+    // times on the same bar, the control on screen is clicked instead of leaving the bar to the stall
+    // clock. The night of 2026-11-14 died on exactly that hang — six presses, a bar that never
+    // resolved, three minutes of nothing, and the session stopped.
+    const timing: QteTimer = async (options) => {
+      await options.press();
+      return {
+        ok: true, v: 606, atMs: 120, target: 808, tapX: 700, restX: 809, restSettled: true,
+        pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
+      };
+    };
+    const { world, host, actuator } = makeWorld({ observation: qteBar, timing });
+    await started(world, host);
+
+    for (let index = 0; index < QTE_MAX_TRIES_PER_BAR; index += 1) await world.tick();
+    expect(actuator.calls.filter((call) => call.startsWith('key '))).toHaveLength(QTE_MAX_TRIES_PER_BAR);
+    expect(actuator.calls.some((call) => call.startsWith('tap'))).toBe(false);
+
+    await world.tick();                                  // the cap: the button is the fallback
+    expect(actuator.calls.at(-1)).toBe('tap 958,662');
+    expect(host.logRecords.some((line) => line.message.includes('tapping 解除 at 958,662'))).toBe(true);
+    expect(world.isRunning()).toBe(true);
+
+    await world.tick();                                  // one fallback per bar, not a tap loop
+    expect(actuator.calls.filter((call) => call === 'tap 958,662')).toHaveLength(1);
   });
 
   it('taps the loot card at its measured point, once per pace', async () => {
