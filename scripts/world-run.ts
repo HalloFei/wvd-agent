@@ -107,6 +107,19 @@ const OPENER_SLOT = resolveOpenerSlot(process.env.WVD_OPENER_SLOT);
 /** The simplified rest (default true) and the chest-heal frequency (99 = never in practice). */
 const SIMPLIFIED_REST = resolveSimplifiedRest(process.env.WVD_SIMPLIFIED_REST);
 const HEAL_AFTER_CHESTS = resolveHealAfterChests(process.env.WVD_HEAL_AFTER_CHESTS);
+/**
+ * Which evidence indexes the map's grid (contracts §8 `worlds.wvd.mapAnchor`): `chevron` (the party's
+ * marker, the behaviour of the day) or `static` (a floor-fixed glyph the reader learned on this
+ * floor). A value that is neither warns and keeps the default — a typo must not silently run the
+ * other mode.
+ */
+const MAP_ANCHOR = ((): 'chevron' | 'static' => {
+  const raw = process.env.WVD_MAP_ANCHOR;
+  if (raw === undefined || raw === '') return WVD_DEFAULTS.mapAnchor;
+  if (raw === 'chevron' || raw === 'static') return raw;
+  console.warn('WVD_MAP_ANCHOR refused (' + raw + '); keeping ' + WVD_DEFAULTS.mapAnchor);
+  return WVD_DEFAULTS.mapAnchor;
+})();
 
 const cfg = {
   ...WVD_DEFAULTS,
@@ -125,6 +138,7 @@ const cfg = {
   escalateSettleMs: SETTLE_MS,
   escalateMaxPerHour: ESCALATE_MAX,
   escalationImageWidth: ESCALATION_IMAGE_WIDTH,
+  mapAnchor: MAP_ANCHOR,
 };
 const world = createWvdWorld({ cfg, timezone: 'Asia/Shanghai' });
 // Said at start, not discovered at the first chest: the tier's absence is a stall, not a slow read.
@@ -144,6 +158,7 @@ if (OPENER_SLOT.warning !== null) console.warn(OPENER_SLOT.warning);
 if (SIMPLIFIED_REST.warning !== null) console.warn(SIMPLIFIED_REST.warning);
 if (HEAL_AFTER_CHESTS.warning !== null) console.warn(HEAL_AFTER_CHESTS.warning);
 console.log('simplified rest: ' + String(SIMPLIFIED_REST.enabled) + '; heal after chests: ' + String(HEAL_AFTER_CHESTS.count));
+console.log('map anchor: ' + MAP_ANCHOR);
 console.log('opener slot: ' + OPENER_SLOT.slot
   + (OPENER_SLOT.warning === null ? '' : ' (WVD_OPENER_SLOT refused, default kept)'));
 /** Local time of day: the morning reader's clock, not UTC. */
