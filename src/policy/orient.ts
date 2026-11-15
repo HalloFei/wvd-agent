@@ -37,11 +37,13 @@ export type OrientCommand =
   /** Run the task's own climb script: the measured stair-up from the climb floor. */
   | { readonly kind: 'climb' }
   /**
-   * Walk to the map's **楼梯-门** icon (`MapIcon.kind === 'stair-door'`), as the grid cell it stands
-   * on: the stair entrance to the next floor. The operator's rule (2026-11-03): the farm's area is
-   * beside the stair entrance, while the harken teleports far from it — so a climb walks to this glyph,
-   * never to the harken, and never to a measured tile. The cell is the whole decree: the screen point
-   * is read from a frame captured at tap time, because the map's canvas moves (2026-11-06).
+   * Walk to the map's **楼梯-门** icon (`MapIcon.kind === 'stair-door'`): the stair entrance to the
+   * next floor, as the glyph's **screen pixel** on the frame it was read from (operator rule
+   * 2026-11-15 — a glyph is a place on the screen). The operator's rule (2026-11-03): the farm's area
+   * is beside the stair entrance, while the harken teleports far from it — so a climb walks to this
+   * glyph, never to the harken, and never to a measured tile. The pixel is an identity handle: the aim
+   * re-identifies the glyph on a frame captured at tap time, because the map's canvas moves
+   * (2026-11-06).
    */
   | { readonly kind: 'stairs'; readonly at: Point };
 
@@ -73,11 +75,9 @@ export function nextOrientStep(observation: Observation, orient: TaskOrient): Or
       // door-with-arrow icon (楼梯-门) — while the harken teleports somewhere far from the farm. So the
       // way up is the icon: tap it and the game walks the party to the stairs from wherever it stands.
       // The task's own climb script stays as the fallback for a floor without that icon.
-      const stairDoor = observation.map.icons.find(
-        (icon) => icon.kind === 'stair-door' && icon.at !== null,
-      );
-      if (stairDoor !== undefined && stairDoor.at !== null) {
-        return { kind: 'command', command: { kind: 'stairs', at: stairDoor.at } };
+      const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door');
+      if (stairDoor !== undefined) {
+        return { kind: 'command', command: { kind: 'stairs', at: stairDoor.screen } };
       }
       const climb = orient.goal.climb;
       if (climb !== undefined && isExpectedFloor(climb.from, floor)) {

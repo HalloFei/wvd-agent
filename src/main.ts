@@ -22,7 +22,7 @@ import {
   type EngineEvent,
   type Point,
 } from './contracts.ts';
-import { automoveToChest, automoveToExit, automoveToTile, openMap, openMapByMinimap } from './actions/automove.ts';
+import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from './actions/automove.ts';
 import { closeReviveQte } from './actions/revive.ts';
 import { tapOpenerConfirm, tapOpenerSlot } from './actions/battle.ts';
 import { loadBattleOpeners } from './config/battle-openers.ts';
@@ -48,7 +48,7 @@ import { CompositePerceiver } from './perception/composite.ts';
 import { worldMapAtlasFull } from './perception/map-localiser.ts';
 import { ACTING_CONFIDENCE_FLOOR, screenRecognisers } from './perception/reader-set.ts';
 import { TRAVEL_IDS } from './perception/locations.ts';
-import { MapPerceiver, tileOnScreen } from './perception/map.ts';
+import { MapPerceiver } from './perception/map.ts';
 import { FFXI_GCN } from './perception/sites/ffxi-gcn.ts';
 import { routePolicy } from './policy/route.ts';
 import { createTaskPolicy } from './tasks/policy.ts';
@@ -56,6 +56,16 @@ import { createTaskRunner } from './tasks/runner.ts';
 import { parseTask } from './tasks/schema.ts';
 import { classify } from './policy/session.ts';
 import { WvdWorld, type SessionOpen, type WvdSession } from './world.ts';
+
+/**
+ * How far the pixel the decision named may be from the glyph on the frame captured at tap time, in
+ * device pixels, and still be that glyph. The map canvas scrolls between reads (measured 112 px / 3.1
+ * cells in 2026-11-06), and two different glyphs are a lattice step (36 px) or more apart, so 80 px
+ * re-identifies the same glyph on a scrolled frame while a frame with no such glyph that near answers
+ * null. The farm's walk is a chest (operator rule 2026-11-15); the same gesture walks to the floor's
+ * 楼梯-門 in the exit fallback, so both walkable kinds are re-identified — and nothing else is tapped.
+ */
+const GLYPH_AIM_RADIUS_PX = 80;
 
 export interface WvdComposition {
   /** The live `worlds.wvd` section. Keys are read per decision; nothing is copied into a module. */
@@ -175,8 +185,8 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
    * Cheapest decisive gate first (ChestB band, then the map readout, then the wider HUD scan).
    * Each recogniser keeps its own floor; they happen to agree on the route's act floor.
    */
-  // The map reader is also the aim's reader: the walk asks it where a cell is on the frame it taps
-  // (see `automoveToTile` below), so one instance serves the loop and the tap.
+  // The map reader is also the aim's reader: the walk asks it where the chest glyph is on the frame
+  // it taps (see `automoveToScreen` below), so one instance serves the loop and the tap.
   // The readout's OCR escalation (operator, 2026-11-07): a package reads the numbers when the local
   // digit reader refuses them. Off unless the harness names an interpreter that has it.
   const ocrPython = process.env.WVD_OCR_PYTHON;
@@ -309,31 +319,37 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       // The map key the game ignored is asked for once more by the minimap tap (2026-11-14).
       openMapFallback: () => openMapByMinimap(actuator),
       closeRevive: () => closeReviveQte(actuator),
-      // The walk finds the 自動移動 element instead of tapping a fixed 81 px above the cell: near the
-      // panel's top edge that rise lands on the title bar, and a cell with no path raises nothing
+      // The walk finds the 自動移動 element instead of tapping a fixed 81 px above the click: near the
+      // panel's top edge that rise lands on the title bar, and a chest with no path raises nothing
       // (measured 2026-11-02). The frame comes from the live session, like the orientation's travel.
-      // The walk is aimed where the map itself draws the marker, read from a frame captured at tap
-      // time: the World hands the grid cell and the pixel is this binding's business (2026-11-06,
-      // `t-mw3veimb-ppbm9u`). A capture that fails is `null`, never a guess.
-      automoveToTile: (cell, pointerOn) => {
+      // A chest is a pixel (operator rule 2026-11-15): the World hands the glyph's screen point from
+      // the frame the decision was read on, and this binding re-finds the glyph nearest it on a frame
+      // captured at tap time. The map's canvas scrolls — measured 112 px / 3.1 cells between two
+      // reads (2026-11-06, `t-mw3veimb-ppbm9u`) — so a pixel is re-identified, never re-used blind.
+      // No such glyph within a sane radius, or a frame that is not the map: `null`, never a guess.
+      automoveToScreen: (at, pointerOn) => {
         const session = live;
-        if (session === null) return automoveToTile(actuator, cell, pressHoldMs(), undefined, pointerOn);
-        return automoveToTile(actuator, cell, pressHoldMs(), {
-          locate: async () => {
+        if (session === null) return automoveToScreen(actuator, at, pressHoldMs(), undefined, pointerOn);
+        return automoveToScreen(actuator, at, pressHoldMs(), {
+          locate: async (near) => {
             try {
               const frame = await session.source.capture();
               const observation = await mapReader.observe(frame);
               if (observation.screen !== 'dungeonmap') return null;
-              const map = observation.map;
-              // The glyph's own pixel is what the tap needs; the cell is only the identity the
-              // caller asked by (operator rule 2026-11-15: a chest is a place on the screen, and it
-              // needs no coordinate pair to be found). A frame that reads the cell without its glyph
-              // (the reader misses one now and then) falls back to that cell's place on the frame,
-              // and a map with no anchor at all answers null rather than a guess.
-              const icon = map.icons.find(
-                (one) => one.at !== null && one.at.x === cell.x && one.at.y === cell.y,
-              );
-              return icon === undefined ? tileOnScreen(map, cell) : icon.screen;
+              // The farm's walk is a chest; the same command walks to the floor's 楼梯-門 in the exit
+              // fallback. Both are re-identified by one rule — the walkable glyph nearest the
+              // requested pixel — and a frame that drew neither near it answers null.
+              let best: Point | null = null;
+              let bestDistance = Number.POSITIVE_INFINITY;
+              for (const icon of observation.map.icons) {
+                if (icon.kind !== 'chest' && icon.kind !== 'stair-door') continue;
+                const distance = Math.abs(icon.screen.x - near.x) + Math.abs(icon.screen.y - near.y);
+                if (distance < bestDistance) {
+                  best = icon.screen;
+                  bestDistance = distance;
+                }
+              }
+              return bestDistance <= GLYPH_AIM_RADIUS_PX ? best : null;
             } catch {
               return null;
             }

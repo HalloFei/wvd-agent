@@ -8,12 +8,14 @@
  * - out of willpower is a stop: no member can open another chest;
  * - a battle is fought, not avoided;
  * - in the 3D dungeon view, open the map while a chest remains, else leave;
- * - the map is the one movement surface: with it open, walk to the nearest chest shown on it; once
- *   the chest budget is spent, leave by the exit (the cross-floor command, `移动至出口`);
+ * - the map is the one movement surface: with it open, walk to the chest glyph nearest the party —
+ *   chosen by its **screen pixel**, never by a grid cell (operator rule 2026-11-15); once the chest
+ *   budget is spent, leave by the exit (the cross-floor command, `移动至出口`);
  * - every other screen is a wait or a hand-off, never a click. The policy only acts on screens it
  *   has identified: a blind click can silently move the party to another floor (navigation §3c).
  */
 import type { FarmPolicy, Intent, Point, RouteState } from '../contracts.ts';
+import { sameChestAt } from './chest-pixel.ts';
 
 /**
  * Below this the screen is not identified well enough to act on. 0.5, not 0: a parser that is half
@@ -56,20 +58,29 @@ export function nextIntent(state: RouteState): Intent {
       return state.chestsRemaining > 0 ? { kind: 'open-map' } : { kind: 'exit' };
     case 'dungeonmap': {
       if (state.chestsRemaining <= 0) return { kind: 'exit' };
-      // A chest the farm already tried and could not walk to is not a target: the tap raised no
-      // 自动移動 element and the party never moved, so the game has no path there (operator rule
-      // 2026-11-02). Skipping it is what turns one unreachable chest from a wedge into a detour.
-      const unreachable = new Set(state.unreachable.map((cell) => `${cell.x},${cell.y}`));
-      // A chest is a cell here only because the route picks by distance: its glyph's screen point
-      // (`icon.screen`) is what a tap uses, and a map read without an anchor publishes no cells at
-      // all — such a frame has no chest the route can name, so it falls through to the exit.
+      // A chest is a **pixel** (operator rule 2026-11-15): the map is captured, the chest glyphs are
+      // matched, and the chosen glyph is clicked where it is drawn. No cell or grid coordinate is part
+      // of this decision — a read without an anchor publishes none, and its chests are still targets.
+      // A chest the farm already tried and could not walk to is not one: the tap raised no 自動移動
+      // element and the party never moved, so the game has no path there (operator rule 2026-11-02).
+      // The skip list is pixels as well; a glyph within 24 px of one is that chest.
       const chests = observation.map.icons
-        .flatMap((icon) => (icon.kind === 'chest' && icon.at !== null ? [icon.at] : []))
-        .filter((at) => !unreachable.has(`${at.x},${at.y}`));
-      if (chests.length > 0) return { kind: 'move', target: nearest(observation.map.player, chests) };
-      // No reachable chest left — the floor shows none, or every one it shows is unreachable: the
-      // exit is the next stage, exactly as it is when the chest budget is spent.
-      return { kind: 'exit' };
+        .filter((icon) => icon.kind === 'chest')
+        .map((icon) => icon.screen)
+        .filter((at) => !state.unreachable.some((skipped) => sameChestAt(skipped, at)));
+      if (chests.length === 0) {
+        // No reachable chest left — the floor shows none, or every one it shows is unreachable: the
+        // exit is the next stage, exactly as it is when the chest budget is spent.
+        return { kind: 'exit' };
+      }
+      // With the party's chevron on this frame, the nearest chest is the cheapest walk. Without one —
+      // the party's glyph is covered, or the anchor is a floor-fixed glyph — there is no "near" to
+      // speak of: the first in a stable order (y, then x) keeps the same map choosing the same chest.
+      const anchor = observation.map.anchor;
+      const target = anchor !== null && anchor.kind === 'chevron'
+        ? nearest(anchor.at, chests)
+        : firstByYThenX(chests);
+      return { kind: 'move', target };
     }
     case 'town':
       // a dungeon route: nothing in town to farm
@@ -126,6 +137,19 @@ export function nextIntent(state: RouteState): Intent {
 
 /** The contracts §9 binding: Task 10 consumes this, not a free function. */
 export const routePolicy: FarmPolicy = { next: nextIntent };
+
+/**
+ * The first point in a stable order: the lowest y, then the lowest x. Two chests never share a pixel,
+ * so this is deterministic without a distance — which is what a frame with no chevron anchor has to
+ * offer: the map is static, but "nearest the party" names a point the read does not publish.
+ */
+function firstByYThenX(points: readonly Point[]): Point {
+  let best = points[0]!;
+  for (const point of points) {
+    if (point.y < best.y || (point.y === best.y && point.x < best.x)) best = point;
+  }
+  return best;
+}
 
 const manhattan = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 

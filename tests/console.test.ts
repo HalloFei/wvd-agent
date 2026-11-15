@@ -26,11 +26,10 @@ import type {
   Point,
 } from '../src/contracts.ts';
 import { WVD_DEFAULTS, type WvdConfigSection } from '../src/config.ts';
-import { automoveToChest, automoveToExit, automoveToTile, openMap, openMapByMinimap } from '../src/actions/automove.ts';
+import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from '../src/actions/automove.ts';
 import { closeReviveQte } from '../src/actions/revive.ts';
 import { acceptChestPrompt, cancelQte, dismissLoot, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from '../src/actions/chest.ts';
 import { timeQte } from '../src/actions/qte.ts';
-import { tileOnScreen } from '../src/perception/map.ts';
 import { routePolicy } from '../src/policy/route.ts';
 import { classify } from '../src/policy/session.ts';
 import { WvdWorld, type WvdSession } from '../src/world.ts';
@@ -208,11 +207,20 @@ function makeConsole(options: {
       openMap: () => openMap(actuator, cfg.pressHoldMs),
       openMapFallback: () => openMapByMinimap(actuator),
       closeRevive: () => closeReviveQte(actuator),
-      // The aim `main.ts` gives, over this harness's scripted map.
-      automoveToTile: (cell) => automoveToTile(actuator, cell, cfg.pressHoldMs, {
-        locate: async () => {
+      // The aim `main.ts` gives, over this harness's scripted map: the chest glyph nearest the
+      // requested pixel on the frame the map reader would see now (operator rule 2026-11-15).
+      automoveToScreen: (at) => automoveToScreen(actuator, at, cfg.pressHoldMs, {
+        locate: async (near) => {
           const observation = perceiver.observation;
-          return observation.screen === 'dungeonmap' ? tileOnScreen(observation.map, cell) : null;
+          if (observation.screen !== 'dungeonmap') return null;
+          let best: Point | null = null;
+          let bestDistance = Number.POSITIVE_INFINITY;
+          for (const icon of observation.map.icons) {
+            if (icon.kind !== 'chest') continue;
+            const distance = Math.abs(icon.screen.x - near.x) + Math.abs(icon.screen.y - near.y);
+            if (distance < bestDistance) { best = icon.screen; bestDistance = distance; }
+          }
+          return bestDistance <= 80 ? best : null;
         },
       }),
       automoveToExit: () => automoveToExit(actuator, cfg.pressHoldMs),

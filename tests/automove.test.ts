@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import jpeg from 'jpeg-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActionResult, Actuator, Frame, Point } from '../src/contracts.ts';
-import { SCAN, automoveToChest, automoveToExit, automoveToTile, openMap } from '../src/actions/automove.ts';
+import { SCAN, automoveToChest, automoveToExit, automoveToScreen, openMap } from '../src/actions/automove.ts';
 
 /** One `holdKey` call, as the fake actuator saw it. */
 interface Press { readonly scan: number; readonly holdMs: number }
@@ -58,17 +58,21 @@ function fakeActuator(...results: ActionResult[]): Actuator & { readonly presses
 /** A foreground refusal, the failure the chain must never swallow. */
 const REJECTED: ActionResult = { ok: false, reason: 'rejected', detail: 'not-foreground' };
 
-/** The cell the route picked: the decision's whole decree (the pixel is the map's answer). */
-const CELL: Point = { x: 14, y: 18 };
+/**
+ * The chest the route picked: its glyph's **screen pixel** on the frame the decision was read from.
+ * That pixel is the decision's whole decree — no cell travels with it (operator rule 2026-11-15).
+ */
+const CHEST: Point = { x: 780, y: 648 };
 
-/** The screen point the aim reads for that cell, as `tileOnScreen` hands it over at tap time. */
+/** The pixel the aim re-identifies that chest at on a frame captured at tap time — the canvas scrolled. */
 const TILE: Point = { x: 1_000, y: 400 };
 
 /**
  * An aim that answers with one point and cannot look for the popup: the caller has no frame source,
  * so the walk keeps the measured rise (the module's documented blind path).
  */
-const aimAt = (point: Point | null) => ({ locate: async (): Promise<Point | null> => point });
+const aimAt = (point: Point | null) =>
+  ({ locate: async (_near: Point): Promise<Point | null> => point });
 
 afterEach(() => {
   vi.useRealTimers();
@@ -103,12 +107,12 @@ describe('the automove command chain (navigation §3d)', () => {
     expect(actuator.presses).toEqual([{ scan: SCAN.destination, holdMs: PRESS_MS }]);
   });
 
-  it('walks to a tile in pointer mode: R, the tile, then the popup above it', async () => {
+  it('walks to a chest in pointer mode: R, the glyph, then the popup above it', async () => {
     // navigation §3c/§3d, measured 2026-10-24: a tile click does nothing until R toggles pointer
     // mode, and the 自动移动 element it raises is the second, confirming tap.
     vi.useFakeTimers();
     const actuator = fakeActuator();
-    const walking = automoveToTile(actuator, CELL, PRESS_MS, aimAt(TILE));
+    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, aimAt(TILE));
 
     // Pointer mode first: a tile click in the default mode is ignored by the game.
     await vi.advanceTimersByTimeAsync(0);
@@ -125,14 +129,14 @@ describe('the automove command chain (navigation §3d)', () => {
 
   it('stops after R when the pointer toggle is rejected, and returns it unchanged', async () => {
     const actuator = fakeActuator(REJECTED);
-    await expect(automoveToTile(actuator, CELL, PRESS_MS, aimAt(TILE))).resolves.toBe(REJECTED);
+    await expect(automoveToScreen(actuator, CHEST, PRESS_MS, aimAt(TILE))).resolves.toBe(REJECTED);
     expect(actuator.calls).toEqual([{ kind: 'key', scan: SCAN.pointer, holdMs: PRESS_MS }]);
   });
 
-  it('returns a rejected tile tap unchanged and never taps the popup', async () => {
+  it('returns a rejected chest tap unchanged and never taps the popup', async () => {
     vi.useFakeTimers();
     const actuator = fakeActuator({ ok: true }, REJECTED);
-    const walking = automoveToTile(actuator, CELL, PRESS_MS, aimAt(TILE));
+    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, aimAt(TILE));
     await vi.advanceTimersByTimeAsync(5_000);
     await expect(walking).resolves.toBe(REJECTED);
     // One tap only: the popup is not drawn, and a second blind tap would be a different gesture.
@@ -142,7 +146,7 @@ describe('the automove command chain (navigation §3d)', () => {
   it('returns a rejected popup tap unchanged', async () => {
     vi.useFakeTimers();
     const actuator = fakeActuator({ ok: true }, { ok: true }, REJECTED);
-    const walking = automoveToTile(actuator, CELL, PRESS_MS, aimAt(TILE));
+    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, aimAt(TILE));
     await vi.advanceTimersByTimeAsync(5_000);
     await expect(walking).resolves.toBe(REJECTED);
     expect(actuator.taps).toHaveLength(2);
@@ -175,7 +179,7 @@ describe('the automove command chain (navigation §3d)', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     await expect(opening).resolves.toEqual({ ok: true });
     await automoveToExit(actuator, configured);
-    const tileWalk = automoveToTile(actuator, CELL, configured, aimAt(TILE));
+    const tileWalk = automoveToScreen(actuator, CHEST, configured, aimAt(TILE));
     await vi.advanceTimersByTimeAsync(5_000);
     await expect(tileWalk).resolves.toEqual({ ok: true });
 
@@ -207,7 +211,7 @@ describe('the 自動移動 element', () => {
     const actuator = fakeActuator();
     const tile = { x: 1_248, y: 766 };
 
-    const result = await automoveToTile(actuator, CELL, PRESS_MS, {
+    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => tile,
       capture: async () => frame,
     });
@@ -225,7 +229,7 @@ describe('the 自動移動 element', () => {
     const actuator = fakeActuator();
     const tile = { x: 960, y: 158 };
 
-    const result = await automoveToTile(actuator, CELL, PRESS_MS, {
+    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => tile,
       capture: async () => frame,
     });
@@ -242,7 +246,7 @@ describe('the 自動移動 element', () => {
     const actuator = fakeActuator();
     const tile = { x: 1_248, y: 766 };
 
-    const result = await automoveToTile(actuator, CELL, PRESS_MS, {
+    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => tile,
       capture: async () => frame,
     });
@@ -263,7 +267,7 @@ describe('the 自動移動 element', () => {
 describe('aiming the walk', () => {
   it('refuses without a map reader instead of tapping a point it invented', async () => {
     const actuator = fakeActuator();
-    const result = await automoveToTile(actuator, CELL);
+    const result = await automoveToScreen(actuator, CHEST);
     expect(result).toMatchObject({ ok: false, reason: 'unavailable' });
     expect(actuator.calls).toEqual([]);
   });
@@ -272,7 +276,7 @@ describe('aiming the walk', () => {
     // Live 2026-11-06 02:05: a stale read aimed every tap three cells off, the game raised nothing,
     // and two reachable chests went on the unreachable list. An unaimed walk carries no evidence.
     const actuator = fakeActuator();
-    const result = await automoveToTile(actuator, CELL, PRESS_MS, {
+    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => null,
       capture: async () => { throw new Error('capture timeout: stale-frame'); },
     });
@@ -287,38 +291,42 @@ describe('aiming the walk', () => {
     // Pointer mode is a toggle the map remembers: a second R turns it off and the tap selects nothing.
     // Live 2026-11-07 the World pressed it twice inside one walk and the chest was skipped.
     const actuator = fakeActuator();
-    const result = await automoveToTile(actuator, CELL, PRESS_MS, aimAt(TILE), true);
+    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, aimAt(TILE), true);
     expect(result).toEqual({ ok: true });
     expect(actuator.presses).toEqual([]);
     expect(actuator.taps).toEqual([TILE, { x: TILE.x, y: TILE.y - POPUP_RISE }]);
   });
 
-  it('aims exactly once: the point it read is the point it taps', async () => {
+  it('aims exactly once, at the chest the decision named: the point it re-finds is the point it taps', async () => {
     let looks = 0;
+    const asked: Point[] = [];
     const actuator = fakeActuator();
-    const result = await automoveToTile(actuator, CELL, PRESS_MS, {
-      locate: async () => {
+    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
+      locate: async (near) => {
         looks += 1;
+        asked.push(near);
         return TILE;
       },
       capture: async () => { throw new Error('capture timeout: stale-frame'); },
     });
     expect(looks).toBe(1);
+    // The decision's pixel is the identity the aim re-finds — it is never tapped itself.
+    expect(asked).toEqual([CHEST]);
     expect(actuator.taps).toEqual([TILE]);
     expect(result).toMatchObject({ ok: false, reason: 'unavailable' });
   });
 
-  it('never calls a cell unreachable when no frame arrived to look for the element', async () => {
+  it('never calls a chest unreachable when no frame arrived to look for the element', async () => {
     // The engine's stale-frame bursts must not become a "no path" verdict: nothing was looked at.
     const tile = { x: 1_000, y: 400 };
     const actuator = fakeActuator();
-    const result = await automoveToTile(actuator, CELL, PRESS_MS, {
+    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => tile,
       capture: async () => { throw new Error('capture timeout: stale-frame'); },
     });
     expect(result).toMatchObject({ ok: false, reason: 'unavailable' });
     expect((result as { detail?: string }).detail).toContain('could not be read');
-    // The cell is tapped once; no rise is tapped blind, and no second R is pressed.
+    // The chest is tapped once; no rise is tapped blind, and no second R is pressed.
     expect(actuator.taps).toEqual([tile]);
     expect(actuator.presses.filter((press) => press.scan === SCAN.pointer)).toHaveLength(1);
   });

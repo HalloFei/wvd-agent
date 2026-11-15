@@ -8,6 +8,7 @@ const FARM = '000000007f3ffe007ffeff00220bb600';
 /** The site's other floor: not the farm, and the probe never asks there. */
 const OTHER = '0c0280000deff0000d7ffc0008c37000';
 
+/** A map that draws one chest per glyph pixel: the probe counts kinds, and no cell is published. */
 const map = (chests: { x: number; y: number }[], titleKey = FARM): Observation => ({
   screen: 'dungeonmap',
   atMs: 1,
@@ -17,7 +18,7 @@ const map = (chests: { x: number; y: number }[], titleKey = FARM): Observation =
     titleKey,
     player: { x: 1, y: 1 },
     anchor: { at: { x: 0, y: 0 }, cell: { x: 1, y: 1 }, kind: 'chevron' as const },
-    icons: chests.map((at) => ({ kind: 'chest' as const, at, screen: { x: 0, y: 0 } })),
+    icons: chests.map((screen) => ({ kind: 'chest' as const, at: null, screen })),
   },
 });
 

@@ -258,13 +258,16 @@ what makes 第四区 and the glow frames readable at all: they parsed as **zero 
 - Which of a floor's markers the menu actually opens on is unmeasured. This section says what each
   glyph **is** and what the operator says it **does**; it does not claim the pairing.
 
-**Initiating the move.** Identification and initiation meet at one cell. The parser publishes the
-marker's grid cell; `tileOnScreen(map, cell)` turns it into a screen point on a frame captured then;
-`automoveToTile` presses `R`, clicks that point and clicks the 自动移动 element 79–84 px above it
-(§3e). The link is tested, not assumed: 第四区's ring (12,18) maps to (925,446) against a measured
-ring centre of (923.5,449), and the harken's cell is the same cell a walk would be aimed at
-(`tests/map.test.ts`). Since 2026-11-06 the walk takes the **cell**, not the point: the point is read
-from the frame the tap follows, because a stale one lands on another cell.
+**Initiating the move.** Identification and initiation meet at one **glyph pixel** (operator rule
+2026-11-15): the map is captured, the chests are template-matched, each chest's pixel is read off
+`MapIcon.screen`, and `automoveToScreen` presses `R`, clicks that pixel and clicks the 自动移动
+element the click raises (§3e). No cell or grid coordinate is part of that path: the pixel is an
+identity handle, and the aim re-identifies the glyph nearest it on a frame captured at tap time,
+because the canvas scrolls (measured 112 px / 3.1 cells between two reads, 2026-11-06). The exit's
+fallback walks to the floor's 楼梯-门 the same way. `tileOnScreen(map, cell)` remains for callers that
+hold a cell — the map's own tests and `scripts/battle-probe.ts` — which is where the older measured
+link lives: 第四区's ring (12,18) maps to (925,446) against a measured ring centre of (923.5,449)
+(`tests/map.test.ts`).
 
 **Still open:** which entry/exit a floor crosses at (needs one live pairing of a marker with a floor
 change — the p0 FFXI session); and the door-with-arrow drawn at the top edge of both FFXI maps, which

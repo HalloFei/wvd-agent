@@ -11,7 +11,7 @@
 import { writeFileSync } from 'node:fs';
 import jpeg from 'jpeg-js';
 import type { Frame, Observation, Point } from '../src/contracts.ts';
-import { automoveToTile, openMap } from '../src/actions/automove.ts';
+import { automoveToScreen, openMap } from '../src/actions/automove.ts';
 import { connectEngine, startEngine } from '../src/engine/child.ts';
 import { focusGame, sendInput, Win32Capture } from '../src/engine/win32.ts';
 import { MapPerceiver, tileOnScreen } from '../src/perception/map.ts';
@@ -98,7 +98,13 @@ try {
       ];
       let moved = false;
       for (const cell of candidates) {
-        const walked = await automoveToTile(actuator, cell, HOLD_MS, {
+        // This probe walks to a *cell* on purpose (it hunts enemies away from the chests), so it is
+        // the one caller that still converts one: the point is measured from the read in hand and
+        // re-measured on the frame captured at tap time, exactly as the walk did before the chest
+        // path became pixel-only (operator rule 2026-11-15 governs chests, not this probe).
+        const target = tileOnScreen(read.map, cell);
+        if (target === null) continue;
+        const walked = await automoveToScreen(actuator, target, HOLD_MS, {
           locate: async () => {
             const frame = await source.capture();
             const observation = await new MapPerceiver().observe(frame);

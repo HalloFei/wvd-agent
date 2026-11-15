@@ -33,7 +33,7 @@ import type {
   BattleMemberReader,
   BattleOpener,
 } from '../src/contracts.ts';
-import { automoveToChest, automoveToExit, automoveToTile, openMap, openMapByMinimap } from '../src/actions/automove.ts';
+import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from '../src/actions/automove.ts';
 import { closeReviveQte } from '../src/actions/revive.ts';
 import { acceptChestPrompt, cancelQte, DISARM_SCAN, dismissLoot, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from '../src/actions/chest.ts';
 import { closeCharacterPage } from '../src/actions/heal.ts';
@@ -42,7 +42,6 @@ import { WVD_DEFAULTS, type WvdConfigSection } from '../src/config.ts';
 import { MAX_PRESS_HOLD_MS } from '../src/contracts.ts';
 import { routePolicy } from '../src/policy/route.ts';
 import { createTaskPolicy } from '../src/tasks/policy.ts';
-import { tileOnScreen } from '../src/perception/map.ts';
 import { classify } from '../src/policy/session.ts';
 import { chooseOpener } from '../src/policy/chest.ts';
 import { LEAVE_DEADLINE_MS, WvdWorld, type WvdSession } from '../src/world.ts';
@@ -270,15 +269,23 @@ function mapOf(observation: Observation): MapState {
   return observation.map;
 }
 
-/** The chest the route picks on the fixtures' map: the party on (19,21), a chest on (14,18). */
-const CHEST: Point = { x: 14, y: 18 };
+/**
+ * The chest the route picks on the fixtures' map — its **glyph's screen pixel**. The decision carries
+ * that pixel and nothing else (operator rule 2026-11-15): no cell is converted in the walk.
+ */
+const CHEST: Point = { x: 780, y: 648 };
 
-/** How far above the clicked tile the 自动移动 element is drawn (measured 79–84, §3c). */
+/** How far above the clicked point the 自动移动 element is drawn (measured 79–84, §3c). */
 const POPUP_RISE = 81;
 
-/** The three calls a pointer-mode walk to `target` makes, as the fake actuator records them. */
-function walkCalls(map: MapState, target: Point = CHEST, holdMs = 60): string[] {
-  const at = tileOnScreen(map, target)!;
+/**
+ * The three calls a pointer-mode walk makes, as the fake actuator records them. The tapped point is
+ * the chest **glyph's pixel** on the map that is on screen — `target` overrides it for the tests that
+ * choose between two chests. Nothing here computes from a cell.
+ */
+function walkCalls(map: MapState, target?: Point, holdMs = 60): string[] {
+  const at = target ?? map.icons.find((icon) => icon.kind === 'chest')?.screen;
+  if (at === undefined) throw new Error('the fixture map draws no chest');
   return [`key ${SCAN.R} ${holdMs}`, `tap ${at.x},${at.y}`, `tap ${at.x},${at.y - POPUP_RISE}`];
 }
 
@@ -446,7 +453,7 @@ function makeWorld(options: {
   policy?: FarmPolicy;
   /** What the orientation's world-map travel answers. */
   travelResult?: { ok: true } | { ok: false; reason: 'location-not-found' | 'unknown-location'; detail?: string };
-  /** What a tile walk answers, when a test needs the game to refuse it (an unreachable cell). */
+  /** What a chest walk answers, when a test needs the game to refuse it (a chest with no path). */
   moveResult?: ActionResult;
   /** The aim cannot be read on this run: the walk is never given a point (live 2026-11-06). */
   blindAim?: boolean;
@@ -530,13 +537,22 @@ function makeWorld(options: {
       openMap: () => openMap(actuator, cfg.pressHoldMs),
       openMapFallback: () => openMapByMinimap(actuator),
       closeRevive: () => closeReviveQte(actuator),
-      // The aim `main.ts` gives: the tick's own map read, at the marker it placed the cell on. The
-      // harness has no frame source for the popup, so the walk keeps its measured-rise path.
-      automoveToTile: (cell) => Promise.resolve(options.moveResult ?? automoveToTile(actuator, cell, cfg.pressHoldMs, {
-        locate: async () => {
+      // The aim `main.ts` gives: the walkable glyph nearest the pixel the decision named, on the map
+      // the scripted perceiver sees now. The harness has no frame source for the popup, so the walk
+      // keeps its measured-rise path.
+      automoveToScreen: (at) => Promise.resolve(options.moveResult ?? automoveToScreen(actuator, at, cfg.pressHoldMs, {
+        locate: async (near) => {
           if (options.blindAim === true) return null;
           const observation = perceiver.observation;
-          return observation.screen === 'dungeonmap' ? tileOnScreen(mapOf(observation), cell) : null;
+          if (observation.screen !== 'dungeonmap') return null;
+          let best: Point | null = null;
+          let bestDistance = Number.POSITIVE_INFINITY;
+          for (const icon of observation.map.icons) {
+            if (icon.kind !== 'chest' && icon.kind !== 'stair-door') continue;
+            const distance = Math.abs(icon.screen.x - near.x) + Math.abs(icon.screen.y - near.y);
+            if (distance < bestDistance) { best = icon.screen; bestDistance = distance; }
+          }
+          return bestDistance <= 80 ? best : null;
         },
       })),
       automoveToExit: () => automoveToExit(actuator, cfg.pressHoldMs),
@@ -2980,7 +2996,7 @@ describe('the tools', () => {
     await tick;
   });
 
-  it('wvd_resume validates the intent it is given, and aims move at the nearest chest', async () => {
+  it('wvd_resume validates the intent it is given, and aims move at the nearest chest pixel', async () => {
     // The escalation is on a map the route will not act on (below its floor), because `move` is the
     // map's own gesture: the loop refuses to walk to a tile anywhere else (navigation §3d).
     const doubtedMap: Observation = { ...dungeonMap, confidence: 0.3 };
@@ -2998,7 +3014,7 @@ describe('the tools', () => {
     expect(notObject.failed).toBe(true);
     expect(notObject.text).toBe('not resumed: intent must be an object');
 
-    // The model names the verb, not the cell: the tile is the nearest chest of the last map read.
+    // The model names the verb, not a chest: the point is the nearest chest pixel of the last map read.
     const moved = outcome(await resume.handler({ intent: { kind: 'move' }, note: 'walk to the chest' }, CTX));
     expect(moved.failed).toBeUndefined();
     expect(moved.text).toBe('resumed: the loop takes move');
@@ -3698,7 +3714,7 @@ describe('the orientation', () => {
 
     await world.tick();
     expect(travelCalls).toEqual([]);
-    expect(actuator.calls).toEqual(walkCalls(mapOf(farm), CHEST));
+    expect(actuator.calls).toEqual(walkCalls(mapOf(farm)));
   });
 
   it('climbs from the stair floor, then hands the walk to the loop', async () => {
@@ -3725,7 +3741,7 @@ describe('the orientation', () => {
     // The farm floor's first frame is a transition to the pacer; the next one may walk (2026-11-07).
     clock.advance(100);
     await world.tick();
-    expect(actuator.calls).toEqual(walkCalls(mapOf(farm), CHEST));
+    expect(actuator.calls).toEqual(walkCalls(mapOf(farm)));
   });
 
   it('stops on a floor it has no measured way off, after its patience and with the frame attached', async () => {
@@ -4219,7 +4235,9 @@ describe('the exit goal', () => {
     loop.clock.advance(300);
     await loop.world.tick();                       // the bound: the remembered icon is the fallback
 
-    expect(loop.host.logRecords.some((line) => line.message.includes('walking to the 楼梯-门 at 16,26'))).toBe(true);
+    // The remembered target is the glyph's screen pixel — (16,26) was the cell, which this path no
+    // longer reads (operator rule 2026-11-15).
+    expect(loop.host.logRecords.some((line) => line.message.includes('walking to the 楼梯-门 at 852,360'))).toBe(true);
     expect(loop.host.logRecords.some((line) => line.message.includes('exit changed nothing; not sending it again'))).toBe(false);
   });
 
@@ -4776,8 +4794,13 @@ describe('the stage bounds', () => {
 // ---------------------------------------------------------------------------------------------
 
 describe('a chest the party cannot walk to', () => {
-  const near: Point = { x: 14, y: 18 };
-  const far: Point = { x: 10, y: 10 };
+  /**
+   * The two chests' **glyph pixels**, nearest and farthest from the chevron at (960,540). Their cells
+   * are null on purpose: the route and the failure book must work from the pixels alone (operator
+   * rule 2026-11-15).
+   */
+  const near: Point = { x: 780, y: 648 };
+  const far: Point = { x: 636, y: 936 };
   const twoChests: Observation = {
     screen: 'dungeonmap',
     atMs: 100,
@@ -4787,7 +4810,7 @@ describe('a chest the party cannot walk to', () => {
       titleKey: '0001c00003e6c00003efe00003874000',
       player: { x: 19, y: 21 },
       anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' },
-      icons: [{ kind: 'chest', at: near, screen: near }, { kind: 'chest', at: far, screen: far }],
+      icons: [{ kind: 'chest', at: null, screen: near }, { kind: 'chest', at: null, screen: far }],
     },
   };
 
@@ -4805,7 +4828,7 @@ describe('a chest the party cannot walk to', () => {
     await world.tick();
     expect(actuator.calls).toEqual([...walkCalls(mapOf(twoChests), near), ...walkCalls(mapOf(twoChests), near)]);
 
-    // The second refusal makes the cell unreachable in the same tick: the next walk is the other chest.
+    // The second refusal makes that chest (by its pixel) unreachable in the same tick: the next walk is the other chest.
     clock.advance(100);
     await world.tick();
     clock.advance(5_100);

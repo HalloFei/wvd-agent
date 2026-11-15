@@ -52,17 +52,18 @@ describe('nextOrientStep', () => {
       map: {
         ...base.map,
         icons: [
-          { kind: 'chest', at: { x: 12, y: 12 }, screen: { x: 1_032, y: 468 } },
-          { kind: 'stair-door', at: { x: 13, y: 12 }, screen: { x: 1_068, y: 468 } },
+          // The cells are null on purpose: the walk is aimed by the glyph's screen pixel alone.
+          { kind: 'chest', at: null, screen: { x: 1_032, y: 468 } },
+          { kind: 'stair-door', at: null, screen: { x: 1_068, y: 468 } },
         ],
       },
     } as Observation;
     const decision = nextOrientStep(withStairs, orient);
     expect(decision).toMatchObject({ kind: 'command', command: { kind: 'stairs' } });
     if (decision.kind !== 'command' || decision.command.kind !== 'stairs') return;
-    // The cell is the whole decree: the screen point is read at tap time from a frame captured then,
-    // because the map's canvas moves (2026-11-06, t-mw3veimb-ppbm9u).
-    expect(decision.command.at).toEqual({ x: 13, y: 12 });
+    // The glyph's screen pixel is the whole decree; the aim re-identifies it at tap time, because the
+    // map's canvas moves (2026-11-06, t-mw3veimb-ppbm9u). No cell travels with the command.
+    expect(decision.command.at).toEqual({ x: 1_068, y: 468 });
   });
 
   it('climbs from the floor that carries the measured stair-up', () => {

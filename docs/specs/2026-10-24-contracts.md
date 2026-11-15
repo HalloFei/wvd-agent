@@ -526,6 +526,13 @@ export type RecoveryStep =
 
 export type Intent =
   | { kind: 'open-map' }
+  /**
+   * Walk to a chest. `target` is **the chest glyph's screen pixel on the frame this observation was
+   * read from** (operator rule 2026-11-15: a chest is a place on the screen, and it needs no
+   * coordinate pair to be found). It is an identity handle, not a tap point: the map's canvas scrolls
+   * (measured 112 px / 3.1 cells between two reads on 2026-11-06), so the aim re-identifies the chest
+   * glyph nearest this pixel on a frame captured at tap time and never re-uses a pixel blind.
+   */
   | { kind: 'move'; target: Point }
   | { kind: 'open-chest' }
   | { kind: 'loot' }
@@ -546,10 +553,11 @@ export interface RouteState {
   readonly willpower: readonly number[];
   readonly chestsRemaining: number;
   /**
-   * The cells whose walk the farm gave up on this cycle: the tap raised no 自动移動 element and the
-   * party did not move, so the game has no path there. The route never aims at one again, and a map
-   * whose chests are all here is done — the next stage is the exit (rest, then a fresh cycle).
-   * Operator rule, 2026-11-02.
+   * The **screen pixels** of the chests whose walk the farm gave up on this cycle: the tap raised no
+   * 自动移動 element and the party did not move, so the game has no path there. A chest is one of
+   * these when its glyph pixel is within 24 px of an entry (`policy/chest-pixel.ts`). The route
+   * never aims at one again, and a map whose chests are all here is done — the next stage is the
+   * exit (rest, then a fresh cycle). Operator rule, 2026-11-02; pixel identity 2026-11-15.
    */
   readonly unreachable: readonly Point[];
 }

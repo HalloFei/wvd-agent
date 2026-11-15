@@ -75,6 +75,7 @@ import { DISARM_SCAN } from './actions/chest.ts';
 import { advanceMode, INITIAL_MODE, type ModeMemory } from './policy/mode.ts';
 import { nextPageCloseTries } from './policy/page-episode.ts';
 import { createTrust } from './policy/trust.ts';
+import { sameChestAt } from './policy/chest-pixel.ts';
 import { HealSession, type HealFacts } from './policy/heal-session.ts';
 import { HealSchedule } from './policy/heal-schedule.ts';
 import { CHEST_PROBE_MS, nextChestProbe } from './policy/chest-probe.ts';
@@ -148,16 +149,18 @@ export interface RouteCommands {
    */
   closeRevive(): Promise<ActionResult>;
   /**
-   * Walk to one grid cell of the open map. The cell is the route's whole decree: where it is on the
-   * screen is read from a frame captured when the tap is sent (`AutoMoveAim`), because the map's
-   * canvas moves and a point converted from an older frame can land on another cell (2026-11-06).
+   * Walk to a screen point of the open map: the pointer toggle (only when the caller says it is not
+   * already on), that point's tap, then the 自動移動 element the tap raised. `pointerOn` is the
+   * World's pointer-mode state — R is a toggle, so pressing it blindly turns the mode off half the
+   * time (2026-11-07).
+   *
+   * `at` is the **chest glyph's screen pixel** on the frame the decision was read from (operator rule
+   * 2026-11-15): an identity handle, not a tap point. The binding re-identifies the walkable glyph
+   * nearest that point on a frame captured when the tap is sent (`AutoMoveAim`) — a chest here, the
+   * 楼梯-門 in the exit fallback — because the map's canvas moves and a pixel re-used blind lands on
+   * another glyph (2026-11-06).
    */
-  /**
-   * Walk to a map cell: the pointer toggle (only when the caller says it is not already on), the
-   * cell's tap, then the 自動移動 element the tap raised. `pointerOn` is the World's pointer-mode
-   * state — R is a toggle, so pressing it blindly turns the mode off half the time (2026-11-07).
-   */
-  automoveToTile(cell: Point, pointerOn: boolean | null): Promise<ActionResult>;
+  automoveToScreen(at: Point, pointerOn: boolean | null): Promise<ActionResult>;
   automoveToExit(): Promise<ActionResult>;
   /**
    * 移动至宝箱 (**E** on the open map, measured live 2026-11-09): the game walks the party to a chest
@@ -746,8 +749,9 @@ interface InFlight {
   /** The map readout at press time, so a party walking under an open map is not "no effect". */
   readonly readAtPress: MapRead | null;
   /**
-   * The cell a `move` was aimed at. A walk that never started is a chest the game cannot path to,
-   * and this is what lets the loop name it and skip it next time (operator rule 2026-11-02).
+   * The **screen pixel** a `move` was aimed at: the chest glyph's point on the frame the route read.
+   * A walk that never started is a chest the game cannot path to, and this is what lets the loop name
+   * it and skip it next time (operator rule 2026-11-02; pixel identity 2026-11-15).
    */
   readonly target: Point | null;
   /**
@@ -768,10 +772,18 @@ interface InFlight {
   } | undefined;
 }
 
-/** What the last map read said: the loop's only measure of whether the farm advanced. */
+/**
+ * What the last map read said: the loop's only measure of whether the farm advanced.
+ *
+ * `player` is the readout's cell, and the walk's progress is compared in cells — the readout is the
+ * one value that does not move with the canvas. `playerAt` is the party's own screen pixel when the
+ * chevron anchored the read, the point a walk-order is measured from; `chests` are the chest glyphs'
+ * screen pixels, the identity a walk is aimed by and never a cell (operator rule 2026-11-15).
+ */
 interface MapRead {
   readonly floor: string;
   readonly player: Point;
+  readonly playerAt: Point | null;
   readonly chests: readonly Point[];
 }
 
@@ -943,6 +955,10 @@ export class WvdWorld implements World {
    * always carry its icons (live 2026-11-14 17:49: the give-up frame read no `stair-door` at all and
    * the fallback had nothing to walk to). The floor's way out does not move inside a cycle, so the
    * last one named on this floor is the one to walk to.
+   *
+   * `at` is the glyph's **screen pixel** on the frame that named it — the same identity handle a
+   * chest walk carries (operator rule 2026-11-15). It is remembered per floor and re-identified at tap
+   * time, never re-tapped blind.
    */
   #lastStairDoor: { readonly floor: string; readonly at: Point } | null = null;
   #lastIntent: { readonly intent: Intent; readonly atMs: number } | null = null;
@@ -971,17 +987,20 @@ export class WvdWorld implements World {
   #chestSightBook: ChestSightBook = NO_CHEST_SIGHT;
   #chestSight: ChestSight = { kind: 'unconfirmed' };
   /**
-   * The cells whose walk was given up on this cycle: no 自動移動 element, no movement, no path
-   * (operator rule 2026-11-02). The route skips them and exits once none is left; a new cycle
-   * clears the list, so a chest that failed once is attempted again on the next visit.
+   * The **chest pixels** whose walk was given up on this cycle: no 自動移動 element, no movement, no
+   * path (operator rule 2026-11-02). The route skips a chest whose glyph is within 24 px of one and
+   * exits once none is left; a new cycle clears the list, so a chest that failed once is attempted
+   * again on the next visit. Pixel identity, not a cell (operator rule 2026-11-15).
    */
   #unreachable: Point[] = [];
   /**
-   * How many times a walk to a cell has been refused. A tile is only *unreachable* after two: the
-   * first refusal is often the map's own fade eating the pointer gesture (live 2026-11-02), and the
-   * operator's rule is to claim every chest that is available, skip only the ones that are not.
+   * How many times a walk to a chest has been refused, keyed by the chest's pixel: a chest is the one
+   * whose glyph is within 24 px of the entry (`policy/chest-pixel.ts`). A chest is only *unreachable*
+   * after two: the first refusal is often the map's own fade eating the pointer gesture (live
+   * 2026-11-02), and the operator's rule is to claim every chest that is available, skip only the ones
+   * that are not.
    */
-  #walkFailures = new Map<string, number>();
+  #walkFailures: { readonly at: Point; failures: number }[] = [];
   /** Rerolls spent on the chest's QTE; reset when a chest starts or ends (operator rule). */
   #qteRerolls = 0;
   /** The bar now on screen, as this loop has spent it (policy/qte.ts's book). */
@@ -1430,7 +1449,7 @@ export class WvdWorld implements World {
       this.#willpower = [];
       this.#chestsRemaining = INITIAL_CHEST_BUDGET;
       this.#unreachable = [];
-      this.#walkFailures = new Map();
+      this.#walkFailures = [];
       this.#inFlight = null;
       this.#failed = new Set(); this.#failedAtMs = new Map();
       this.#openerRefusal = null;
@@ -2354,11 +2373,11 @@ export class WvdWorld implements World {
   #track(observation: Observation, now: number): void {
     // The floor's way out, remembered for the exit fallback (see #lastStairDoor).
     if (observation.screen === 'dungeonmap') {
-      const stairDoor = observation.map.icons.find(
-        (icon) => icon.kind === 'stair-door' && icon.at !== null,
-      );
-      if (stairDoor !== undefined && stairDoor.at !== null) {
-        this.#lastStairDoor = { floor: observation.map.titleKey, at: stairDoor.at };
+      // The glyph's own pixel, not its cell: a frame with no anchor publishes no cell at all, and the
+      // way out is still drawn (operator rule 2026-11-15).
+      const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door');
+      if (stairDoor !== undefined) {
+        this.#lastStairDoor = { floor: observation.map.titleKey, at: stairDoor.screen };
       }
     }
     if (observation.screen === this.#stableScreen) this.#stableCount += 1;
@@ -2470,11 +2489,15 @@ export class WvdWorld implements World {
     let active = false;
     switch (observation.screen) {
       case 'dungeonmap': {
+        const map = observation.map;
+        const anchor = map.anchor;
         const read: MapRead = {
-          floor: observation.map.floorTitle,
-          player: observation.map.player,
-          chests: observation.map.icons.flatMap((icon) =>
-            icon.kind === 'chest' && icon.at !== null ? [icon.at] : []),
+          floor: map.floorTitle,
+          player: map.player,
+          // The party's own pixel only when its chevron anchored this read: a floor-fixed glyph names
+          // the grid, not where the party stands.
+          playerAt: anchor !== null && anchor.kind === 'chevron' ? anchor.at : null,
+          chests: map.icons.filter((icon) => icon.kind === 'chest').map((icon) => icon.screen),
         };
         const previous = this.#lastMapRead;
         const changed = previous === null
@@ -2780,28 +2803,27 @@ export class WvdWorld implements World {
    * The live map's legend binds 移動至出口 to `Shift` (it was `F` before the operator's 2026-11-14 key
  * change), so an exit key the game ignores is inert on the
    * map (2026-11-14 17:11: F changed nothing, the map stayed up, and the leave deadlocked). The map's
-   * 楼梯-门 icon is the same exit as a clickable cell — the orientation already walks to it this way —
+   * 楼梯-门 icon is the same exit as a clickable glyph — the orientation already walks to it this way —
    * so one failed `exit` gets one mouse walk to that icon before it is called failed.
    */
   async #exitIconFallback(inFlight: InFlight, observation: Observation, now: number): Promise<boolean> {
     if (inFlight.kind !== 'exit' || inFlight.triedFallback) return false;
     if (observation.screen !== 'dungeonmap') return false;
-    // The glyph's cell, plus the floor's remembered one for a frame that draws no glyph: a map read
-    // without an anchor publishes its icons with no cell at all, which is not a way out.
-    const named = observation.map.icons.find(
-      (icon) => icon.kind === 'stair-door' && icon.at !== null,
-    );
+    // The glyph's screen pixel, plus the floor's remembered one for a frame that draws no glyph: a
+    // map read without an anchor publishes its icons with no cell at all, and the way out is still
+    // drawn (operator rule 2026-11-15).
+    const named = observation.map.icons.find((icon) => icon.kind === 'stair-door');
     const remembered = this.#lastStairDoor !== null
       && isExpectedFloor(this.#lastStairDoor.floor, observation.map.titleKey)
       ? this.#lastStairDoor : null;
-    const stairDoor = named?.at ?? remembered?.at ?? null;
+    const stairDoor = named?.screen ?? remembered?.at ?? null;
     if (stairDoor === null) {
       this.#host?.log.warn('wvd: exit changed nothing and this floor has named no 楼梯-门 to walk to');
       return false;
     }
     inFlight.triedFallback = true;
     if (this.#cfg.dryRun) return false;
-    const walked = await this.#commands.automoveToTile(stairDoor, this.#pointerMode);
+    const walked = await this.#commands.automoveToScreen(stairDoor, this.#pointerMode);
     if (!walked.ok) {
       this.#host?.log.warn(`wvd: the 楼梯-门 walk was refused (${walked.reason}); the exit key's failure stands`);
       return false;
@@ -2834,17 +2856,22 @@ export class WvdWorld implements World {
   }
 
   /**
-   * A cell the game will not walk to goes on this cycle's skip list (operator rule, 2026-11-02): the
+   * A chest the game will not walk to goes on this cycle's skip list (operator rule, 2026-11-02): the
    * route aims at the next chest, and a floor whose chests are all here is done — the exit is the next
    * stage. It is not a failed command: the next `move` is a different chest, not a blind retry.
+   *
+   * `target` is the chest glyph's **screen pixel**. A second refusal of the same chest arrives with a
+   * new pixel when the canvas has scrolled, so the book finds it by proximity (`sameChestAt`) instead
+   * of by key: a chest that failed is the chest whose pixel is within 24 px (operator rule 2026-11-15).
    */
   #skip(target: Point, why: string, evidence: Record<string, number> = {}): void {
-    const key = `${target.x},${target.y}`;
-    const failures = (this.#walkFailures.get(key) ?? 0) + 1;
-    this.#walkFailures.set(key, failures);
+    const entry = this.#walkFailures.find((known) => sameChestAt(known.at, target));
+    const failures = (entry?.failures ?? 0) + 1;
+    if (entry === undefined) this.#walkFailures.push({ at: target, failures });
+    else entry.failures = failures;
     // One refusal is often the map's fade eating the pointer gesture (the map is read on its first
     // named frame, the walk follows within ~200 ms). The rule is to claim every chest that is
-    // available and skip only the ones that are not, so a cell is marked unreachable on the second
+    // available and skip only the ones that are not, so a chest is marked unreachable on the second
     // refusal — the retry runs on a settled map and costs one tick.
     if (failures < WALK_RETRIES) {
       this.#host?.log.warn(
@@ -2853,7 +2880,7 @@ export class WvdWorld implements World {
       );
       return;
     }
-    const known = this.#unreachable.some((cell) => cell.x === target.x && cell.y === target.y);
+    const known = this.#unreachable.some((pixel) => sameChestAt(pixel, target));
     if (!known) this.#unreachable.push(target);
     this.#host?.log.warn(
       `wvd: the chest at ${target.x},${target.y} cannot be walked to (${why}); skipping it this cycle`,
@@ -3085,7 +3112,7 @@ export class WvdWorld implements World {
     this.#chestSightBook = NO_CHEST_SIGHT;
     this.#chestSight = { kind: 'unconfirmed' };
     this.#unreachable = [];
-    this.#walkFailures = new Map();
+    this.#walkFailures = [];
     this.#lastMapRead = null;
     this.#lastScreen = null;
     this.#inFlight = null;
@@ -3491,24 +3518,24 @@ export class WvdWorld implements World {
         return;
       case 'move': {
         if (fromScreen !== 'dungeonmap') {
-          // The tile walk is the map's own gesture: pointer mode and a cell mean nothing anywhere
-          // else, and the map has to be open before the game has a cell to walk to.
+          // The walk is the map's own gesture: pointer mode and a chest's pixel mean nothing anywhere
+          // else, and the map has to be open before the game has a glyph to walk to.
           this.#host?.log.warn(
-            `wvd: not walking to a tile from ${fromScreen ?? 'an unknown screen'}: the map is the surface`,
+            `wvd: not walking to a chest from ${fromScreen ?? 'an unknown screen'}: the map is the surface`,
           );
           return;
         }
-        // The route names a grid cell and nothing else: the pixel is read at tap time, from a frame
-        // captured then, by the binding in the composition root. Converting it here — from the frame
-        // the decision came from — is what aimed two reachable chests three cells off (2026-11-06).
-        // The walk is a direct operation like every other: the pacer decides when it may be sent,
-        // and the pointer mode it starts from is state the World keeps (R is a toggle).
+        // The route names the chest glyph's **pixel** on the frame it decided from, and nothing else
+        // (operator rule 2026-11-15). The binding re-identifies that chest on a frame captured at tap
+        // time; re-using the decision's pixel blind is what aimed two reachable chests three cells off
+        // (2026-11-06). The walk is a direct operation like every other: the pacer decides when it may
+        // be sent, and the pointer mode it starts from is state the World keeps (R is a toggle).
         if (!this.#pacer.ready(this.#now())) return;
         this.#pacer.act(this.#now());
         const walked = await this.#press(
           'move',
           fromScreen,
-          () => this.#commands.automoveToTile(intent.target, this.#pointerMode),
+          () => this.#commands.automoveToScreen(intent.target, this.#pointerMode),
           intent.target,
         );
         // A walk that was sent has the map in pointer mode: it pressed R, or was told it was on.
@@ -4517,16 +4544,16 @@ export class WvdWorld implements World {
         return;
       }
       case 'stairs': {
-        // The 楼梯-门 icon the map reader named, as the **cell** it stands on. It is the same interaction
-        // as a chest walk: the tap on the cell raises the 自動移動 prompt and tapping the prompt starts
+        // The 楼梯-门 icon the map reader named, as the **screen pixel** it was drawn at. It is the same
+        // interaction as a chest walk: the tap raises the 自動移動 prompt and tapping the prompt starts
         // the walk (live 2026-11-03 21:45: a bare tap raised the prompt and the screen never changed, so
         // the press looked ignored). The climb therefore goes through the farm's own automove, which
-        // locates the cell on a fresh frame and taps that prompt.
+        // re-identifies the glyph on a fresh frame and taps that prompt.
         this.#lastProgressAtMs = this.#now();
         const climbed = await this.#press(
           'move',
           fromScreen,
-          () => this.#commands.automoveToTile(command.at, this.#pointerMode),
+          () => this.#commands.automoveToScreen(command.at, this.#pointerMode),
         );
         if (climbed !== null && climbed.ok) this.#pointerMode = true;
         return;
@@ -4732,8 +4759,8 @@ export class WvdWorld implements World {
    * "no chest" on a floor that had one, the exit walked at the doorstep, and the run kept no frame of
    * the read - the harness snapshots only when the loop stops. This writes the judged frame (the
    * verdict's own pixels, encoded, not a second capture) plus the read's facts: the floor key and
-   * title text, the party's cell, every chest drawn, the unreachable cells the route is carrying, and
-   * the chest budget.
+   * title text, the party's cell, every chest pixel drawn, the unreachable chest pixels the route is
+   * carrying, and the chest budget.
    *
    * Off by default: two encodes and an event per exit is a diagnostic's price, and an exit is
    * routine. It changes no press - the F is the same F with or without it.
@@ -4744,9 +4771,12 @@ export class WvdWorld implements World {
     const session = context?.session ?? this.#session;
     if (observation === null || session === null) return;
     const map = observation.screen === 'dungeonmap' ? observation.map : null;
+    // Chests and skip entries are screen pixels now (operator rule 2026-11-15): the record is read to
+    // say where the frame drew them, and a cell is not part of that path.
     const chests = (map?.icons ?? [])
-      .flatMap((icon) => (icon.kind === 'chest' && icon.at !== null ? [`${icon.at.x},${icon.at.y}`] : []));
-    const unreachable = this.#unreachable.map((cell) => `${cell.x},${cell.y}`);
+      .filter((icon) => icon.kind === 'chest')
+      .map((icon) => `${icon.screen.x},${icon.screen.y}`);
+    const unreachable = this.#unreachable.map((pixel) => `${pixel.x},${pixel.y}`);
     const detail = map === null
       ? `screen ${observation.screen}`
       : `floor ${map.titleKey === '' ? '(unread)' : map.titleKey} (${map.floorTitle === '' ? 'no title text' : map.floorTitle}), `
@@ -5030,22 +5060,38 @@ export class WvdWorld implements World {
     }
     const parsed = parseIntent(args.intent);
     if (!parsed.ok) return { text: `not resumed: ${parsed.detail}`, failed: true };
-    const intent = parsed.intent === null || parsed.intent.kind !== 'move'
-      ? parsed.intent
-      // A model names the verb, not the cell: the target is the nearest chest the last map read
-      // showed, which is the tile the pointer-mode walk is aimed at.
-      : { kind: 'move' as const, target: this.#moveTarget() };
+    let intent = parsed.intent;
+    if (intent !== null && intent.kind === 'move') {
+      // A model names the verb, not a chest: the target is the nearest chest **pixel** the last map
+      // read showed. A read with no chest has nothing to aim at, and a walk nobody can aim is a wait,
+      // never a tap at an invented point (contracts §6, operator rule 2026-11-15).
+      const target = this.#moveTarget();
+      intent = target === null ? { kind: 'wait', ms: 0 } : { kind: 'move', target };
+    }
     const note = typeof args.note === 'string' ? args.note : null;
     const receipt = this.#supervisor.answer(intent, note);
     return receipt.ok ? { text: receipt.text } : { text: receipt.text, failed: true };
   }
 
-  /** The nearest chest of the last map read, or the party's own tile: the cell a walk is aimed at. */
-  #moveTarget(): Point {
+  /**
+   * The nearest chest **pixel** of the last map read: what a model-named `move` is aimed at. Null
+   * when that read carried no chest — there is then no glyph to aim at, and a wait is the honest
+   * answer (operator rule 2026-11-15: a pixel is the chest; a cell is not part of the path).
+   */
+  #moveTarget(): Point | null {
     const read = this.#lastMapRead;
-    if (read === null || read.chests.length === 0) return read?.player ?? { x: 0, y: 0 };
-    const distance = (point: Point): number => Math.abs(point.x - read.player.x) + Math.abs(point.y - read.player.y);
+    if (read === null || read.chests.length === 0) return null;
     let best = read.chests[0]!;
+    const from = read.playerAt;
+    if (from === null) {
+      // No party pixel on this read (a floor-fixed glyph anchored it): there is no "near" to speak
+      // of, so the first in the stable order keeps the same map choosing the same chest.
+      for (const chest of read.chests) {
+        if (chest.y < best.y || (chest.y === best.y && chest.x < best.x)) best = chest;
+      }
+      return best;
+    }
+    const distance = (point: Point): number => Math.abs(point.x - from.x) + Math.abs(point.y - from.y);
     for (const chest of read.chests) {
       const toChest = distance(chest);
       const toBest = distance(best);

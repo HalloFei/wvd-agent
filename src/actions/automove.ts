@@ -6,20 +6,22 @@
  * - from the 3D view, `G` opens the menu and a second `G` opens the dungeon map;
  * - on the map, the exit key (`Shift`; it was `F` before the operator's 2026-11-14 key change) is a
  *   command and the game does the walking;
- * - on the map, a **tile** is walked to in pointer mode: `R` (切换指针模式), a click on the walkable
- *   cell, and a click on the 自动移动 element that click raises.
+ * - on the map, a **chest** is walked to in pointer mode: `R` (切换指针模式), a click on the chest
+ *   glyph's own pixel, and a click on the 自动移动 element that click raises. The map is captured, the
+ *   chests template-matched, and the chosen glyph clicked where it is drawn (operator rule 2026-11-15):
+ *   no cell or grid coordinate is part of the gesture.
  *
  * `E` (移动至宝箱) is the game's own chest walk, and it **does** answer on the FFXI farm floor:
  * measured live 2026-11-09 (the legend prints E there; one press closed the map and the screen came
- * up `chest-prompt`). It is not the farm's first choice — the route aims at the chest cell it read,
+ * up `chest-prompt`). It is not the farm's first choice — the route clicks the chest glyph it read,
  * because the game picks a chest of its own — but it is the **last** check before the exit: when the
  * map draws no chest, `automoveToChest` asks the game whether one is reachable at all
  * (`policy/chest-probe.ts`). `L` (0x26) was the mobile-era code and is inert on this build.
  *
- * The 自动移动 element the tile click raises is **detected** (`perception/automove.ts`, measured
+ * The 自动移动 element the click raises is **detected** (`perception/automove.ts`, measured
  * 2026-11-02) and tapped where the game drew it; the measured 79–84 px rise is only the fallback for a
- * caller with no frame source. A tile the game cannot walk to raises no element at all — the walk is
- * refused in so many words and the World skips that chest, instead of tapping the map blind.
+ * caller with no frame source. A chest the game cannot walk to raises no element at all — the walk
+ * is refused in so many words and the World skips that chest, instead of tapping the map blind.
  *
  * **How long the element may take.** A tile click is answered by the game's own animation, not by the
  * click: the element is drawn on a later frame, and on a map that has just opened the whole panel is
@@ -72,21 +74,24 @@ const POPUP_SETTLE_MS = 100;
 const POPUP_RISE_PX = 81;
 
 /**
- * How the walk finds its target: **located at the moment of the tap**, never handed in as a pixel by
- * whoever decided to walk.
+ * How the walk finds its target: **re-identified at the moment of the tap**, never re-used as a
+ * pixel from the frame that decided it.
  *
- * Live 2026-11-06 02:05 (`t-mw3veimb-ppbm9u`): the World converted the route's cell with
- * `tileOnScreen` on the frame the decision came from, and by the time the tap landed the map's canvas
- * had moved — the same party cell was read 112 px (3.1 cells) apart in two reads — so two reachable
- * chests were tapped three cells off, raised no element, and went on the unreachable list. The cell is
- * pose-free; the pixel is not, so the pixel is read now, from a frame captured now.
+ * The decision carries the chest glyph's pixel on the frame it was read from (operator rule
+ * 2026-11-15) — an identity handle, not a tap point. Live 2026-11-06 02:05 (`t-mw3veimb-ppbm9u`): the
+ * World converted the route's cell with `tileOnScreen` on that frame, and by the time the tap landed
+ * the map's canvas had moved — the same party cell was read 112 px (3.1 cells) apart in two reads —
+ * so two reachable chests were tapped three cells off, raised no element, and went on the unreachable
+ * list. The cell is pose-free; the pixel is not, so the aim finds the glyph again on a frame captured
+ * now.
  */
 export interface AutoMoveAim {
   /**
-   * The map marker's screen point, read from a frame captured now. `null` is "the map could not be
-   * read" — which is not the same answer as "the cell has no path", and must never become one.
+   * Re-find the glyph nearest `near` on a frame captured now, and answer its screen point; `null` when
+   * it is gone (or the map could not be read) — which is not the same answer as "the chest has no
+   * path", and must never become one.
    */
-  readonly locate: () => Promise<Point | null>;
+  readonly locate: (near: Point) => Promise<Point | null>;
   /**
    * A frame source for the 自動移動 element. Without one the walk taps the measured rise blind: it has
    * no way to look, and that is all it has.
@@ -149,32 +154,34 @@ export async function openMapByMinimap(actuator: Actuator): Promise<ActionResult
 }
 
 /**
- * Walk to one tile of the open dungeon map: `R` (切换指针模式), the marker for `cell` located on a
+ * Walk to a chest on the open dungeon map: `R` (切换指针模式), the chest glyph re-identified on a
  * frame captured **now**, then the 自动移动 element the game raises above it. The map closes and the
  * party walks; the game does the pathing, fights what it meets and never leaves the floor.
  *
- * `cell` is the route's own grid cell — the only thing the decision carries. Where that cell is on the
- * screen is the map's answer, not the decision's, so `aim.locate` is asked after the mode toggle.
+ * `at` is the chest glyph's screen pixel on the frame the decision was read from — an identity handle,
+ * not a tap point (operator rule 2026-11-15). Where that chest is *now* is the map's answer, not the
+ * decision's, so `aim.locate` is asked for the glyph nearest `at` after the mode toggle; a pixel is
+ * never re-used blind (the canvas scrolls: measured 112 px / 3.1 cells between two reads, 2026-11-06).
  * The selection then has to be *verified*: the frame after the tap says whether the game raised the
  * pill, opened a prompt or did nothing — and a frame nobody could read is never "no path".
- * A tile click in the default mode is ignored by the game, so the pointer toggle is not optional;
- * it is also a **toggle**, so the caller says whether it is already on (`pointerOn`) and R is not
- * pressed blindly (2026-11-07).
+ * A click in the default mode is ignored by the game, so the pointer toggle is not optional; it is
+ * also a **toggle**, so the caller says whether it is already on (`pointerOn`) and R is not pressed
+ * blindly (2026-11-07).
  */
-export async function automoveToTile(
+export async function automoveToScreen(
   actuator: Actuator,
-  cell: Point,
+  at: Point,
   holdMs: number = DEFAULT_HOLD_MS,
   aim?: AutoMoveAim,
   pointerOn: boolean | null = null,
 ): Promise<ActionResult> {
   if (aim === undefined) {
-    // Without a map reader there is no point to tap, and a walk nobody aimed must not be read as a
-    // cell the game refuses (2026-11-06). The wiring always hands one in.
-    return unaimed(cell, 'no map reader');
+    // Without a map reader there is no glyph to re-find, and a walk nobody aimed must not be read as
+    // a chest the game refuses (2026-11-06). The wiring always hands one in.
+    return unaimed(at, 'no map reader');
   }
   // Pointer mode is a **toggle**, not a switch: pressing R when it is already on turns it off, and the
-  // tile click then selects nothing (live 2026-11-03 22:04). The caller tracks the state — the World
+  // click then selects nothing (live 2026-11-03 22:04). The caller tracks the state — the World
   // resets it whenever the map closes — so R is pressed only when it is known off or unknown.
   if (pointerOn !== true) {
     const pointer = await press(actuator, SCAN.pointer, holdMs);
@@ -182,24 +189,24 @@ export async function automoveToTile(
     await settle(POINTER_SETTLE_MS);
   }
 
-  const at = await aim.locate();
-  if (at === null) return unaimed(cell, 'the map could not be read');
-  const tile = await actuator.tap(at);
+  const located = await aim.locate(at);
+  if (located === null) return unaimed(at, 'the chest glyph could not be re-identified on this frame');
+  const tile = await actuator.tap(located);
   if (!tile.ok) return tile;
   if (aim.capture === undefined) {
     // A caller that cannot look keeps the measured rise: blind, but it is all it has.
     await settle(POPUP_SETTLE_MS);
-    return actuator.tap({ x: at.x, y: at.y - POPUP_RISE_PX });
+    return actuator.tap({ x: located.x, y: located.y - POPUP_RISE_PX });
   }
   // The selection's own frames answer, in order: the pill, a prompt the tap opened, or nothing. There
   // is **no second R** — the old retry toggled pointer mode off behind a tap that had worked, and a
-  // failed capture during its 1.2 s poll was indistinguishable from "the cell has no path" (live
+  // failed capture during its 1.2 s poll was indistinguishable from "the chest has no path" (live
   // 2026-11-07 00:10: the chest at 11,4 was skipped while the JPEG worker was dying).
-  const first = await lookForElement(aim, at);
+  const first = await lookForElement(aim, located);
   if (first.kind === 'unreadable') return unreadableAfterTap();
   if (first.element !== null) return actuator.tap(first.element);
   await settle(POPUP_LATE_MS);
-  const late = await lookForElement(aim, at);
+  const late = await lookForElement(aim, located);
   if (late.kind === 'unreadable') return unreadableAfterTap();
   if (late.element !== null) return actuator.tap(late.element);
   return { ok: false, reason: 'timeout', detail: 'the selection raised no 自動移動 element' };
@@ -221,14 +228,14 @@ async function lookForElement(
   }
 }
 
-/** A tap whose answer could not be read is **unaimed**, never a cell without a path (2026-11-07). */
+/** A tap whose answer could not be read is **unaimed**, never a chest without a path (2026-11-07). */
 function unreadableAfterTap(): ActionResult {
   return { ok: false, reason: 'unavailable', detail: 'the frame after the tap could not be read' };
 }
 
-/** The typed answer for a walk nobody could aim: never a claim about the cell's path. */
-function unaimed(cell: Point, why: string): ActionResult {
-  return { ok: false, reason: 'unavailable', detail: `${why}; the walk to ${cell.x},${cell.y} was not aimed` };
+/** The typed answer for a walk nobody could aim: never a claim about the chest's path. */
+function unaimed(at: Point, why: string): ActionResult {
+  return { ok: false, reason: 'unavailable', detail: `${why}; the walk to ${at.x},${at.y} was not aimed` };
 }
 
 /**
