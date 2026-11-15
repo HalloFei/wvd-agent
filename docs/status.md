@@ -2226,3 +2226,23 @@ missed pass is accepted (operator: *that's fine if failed*).
 
 Tests: `tests/world.test.ts` (the click after two passes, once per bar; a bar that ignores it still
 reaches the spin guard with one warning).
+
+### 2026-11-15 — the level-up page, the screen that stopped the 99-cycle run
+
+The game puts a **LEVEL UP** panel over whatever was up when the party levels: banner top-left, the
+member's gains beside it, one X 关闭 at the bottom left. The loop had no reader for it, so it was an
+unnamed frame — and it landed in the worst place. Measured on the 99-cycle run (.tmp/runs/
+2026-11-15-99, cycles 1-6 then a stop): the cycle-6 rest levelled 薇薇安娜 (54 -> 55), the panel appeared
+over the inn, the simplified rest blind-tapped the frame centre 40 times, hit its 90 s bound, the
+session escalated three times, Esc closed the panel onto the inn, 离开 returned to town, and the rest
+gate never completed — `nothing changed for 180 s` on the town page, 15 chests farmed of 99 cycles
+asked. The panel itself was on screen for most of a minute across frames 003-005.
+
+It is now a knowledge-base page (`src/ui/pages.ts`): title band top-left (self 1.000, best
+cross-match 0.099 against 选项), exit `X 关闭` at (166, 1003) measured on the saved frame, reachable
+because a battle opens it (`opensFrom: 'combat'`; the inn rest shows it too). The existing `ui-menu`
+branch and `recoverStep` do the rest — one paced tap, logged, on any frame that carries the banner.
+
+The still is `testdata/screens/2026-11-15-level-up/level-up-1920.jpeg` and `tests/ui-menu.test.ts`
+names the page from it. No frame in the recorded run corpus false-positives: the map, town and inn
+frames answer null.

@@ -35,6 +35,9 @@ const TITLES: readonly { readonly page: string; readonly source: string; readonl
   { page: 'blessed-day', source: DIR + 'blessed-day-1280.jpg', region: { x0: 0.45, y0: 0.183, x1: 0.55, y1: 0.235 } },
   // A page with no title: its one control is the evidence (X 关闭 at 960,760 on the 1920 client).
   { page: 'item-detail', source: 'testdata/screens/2026-11-07-item-detail/item-detail-1280.jpeg', region: { x0: 0.455, y0: 0.665, x1: 0.545, y1: 0.74 } },
+  // The level-up banner sits top-left, not centred, and the panel under it changes with the member's
+  // gains: the band is the banner alone (measured 2026-11-15 on the frame the 99-cycle run stalled on).
+  { page: 'level-up', source: 'testdata/screens/2026-11-15-level-up/level-up-1920.jpeg', region: { x0: 0.02, y0: 0.16, x1: 0.19, y1: 0.24 } },
 ];
 
 interface RgbaImage { readonly data: Uint8Array; readonly width: number; readonly height: number }

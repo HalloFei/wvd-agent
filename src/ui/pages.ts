@@ -123,6 +123,17 @@ export const UI_CATALOG: UiCatalog = {
       ],
     },
     {
+      id: 'level-up',
+      title: 'LEVEL UP (the party levelled)',
+      section: 'dungeon',
+      measured: '2026-11-15: the frame the 99-cycle run stalled on (frames/004-005 of .tmp/runs/2026-11-15-99, the same page twice a minute apart); the X 关闭 pill spans x 107-225, y 984-1023 on that 1920 client, its centre (166, 1003) is the tap',
+      note: 'The game puts this over whatever screen was up — after a battle, and after an inn rest, where it ate the simplified rest (40 blind centre taps, the 90 s bound, a cycle that never ended and a session stopped on the stall clock). The banner is top-left, not centred, so it carries its own band in library.ts (self 1.000, best cross-match 0.099). Its content is the member and the gains, so the banner alone is the evidence.',
+      opensFrom: 'combat',
+      rows: [
+        { label: '关闭', kind: 'exit', at: { x: 166, y: 1_003 }, child: 'dungeon' },
+      ],
+    },
+    {
       id: 'town',
       title: '诺森霍洛村 (the rest town, vnh)',
       section: 'town',

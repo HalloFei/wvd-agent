@@ -29,6 +29,9 @@ const PAGES: readonly { readonly page: string; readonly file: string }[] = [
   // A page with no title: recognised by its one control (the item detail panel that stopped the
   // 99-cycle run's second attempt).
   { page: 'item-detail', file: '../2026-11-07-item-detail/item-detail-1280.jpeg' },
+  // The frame the 99-cycle run stalled on: the level-up banner is top-left, not centred, and the band
+  // is the banner alone (measured 2026-11-15: self 1.000, best cross-match 0.099 against 选项).
+  { page: 'level-up', file: '../2026-11-15-level-up/level-up-1920.jpeg' },
 ];
 
 describe('the knowledge base reader', () => {
