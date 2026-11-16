@@ -583,6 +583,9 @@ const ORIENT_MAP_ICON_PATIENCE = 20;
 const OPENING_TAP_AFTER_TICKS = 20;
 const OPENING_TAP_EVERY_MS = 2_000;
 
+/** Consecutive reads of one floor (`titleKey`) that make it identified rather than a lucky frame. */
+const FLOOR_IDENTIFIED_READS = 3;
+
 const ORIENT_MAP_ICON_READS_PER_OPEN = 3;
 const ORIENT_MAP_ICON_REOPENS = 3;
 
@@ -942,6 +945,16 @@ export class WvdWorld implements World {
   #mapIconWaits = 0;
   /** How many times this episode has closed and reopened a map that drew no 楼梯-門. */
   #mapIconReopens = 0;
+  /**
+   * Consecutive successful map reads of one floor (`titleKey`), and which floor they were.
+   *
+   * This is what "the floor is identified" means: the frame's own structure — title, readout, lattice —
+   * read the same floor a few times running. A glyph that a pointer or a pill happens to cover is a fact
+   * about one pixel, not about the floor, so an identified floor is walked from memory rather than
+   * treated as nameless (operator rule 2026-11-17).
+   */
+  #floorKey: string | null = null;
+  #floorReads = 0;
   /** The last tap sent into a `chest-opening` that would not move, and whether it was announced. */
   #openingTapAtMs: number | null = null;
   #openingTapWarned = false;
@@ -2409,6 +2422,10 @@ export class WvdWorld implements World {
   #track(observation: Observation, now: number): void {
     // The floor's way out, remembered for the exit fallback (see #lastStairDoor).
     if (observation.screen === 'dungeonmap') {
+      // The floor is identified by its own structure, held across reads (operator rule 2026-11-17).
+      const key = observation.map.titleKey;
+      this.#floorReads = key !== '' && key === this.#floorKey ? this.#floorReads + 1 : 1;
+      this.#floorKey = key === '' ? null : key;
       // The glyph's own pixel, not its cell: a frame with no anchor publishes no cell at all, and the
       // way out is still drawn (operator rule 2026-11-15). Remembered as the vector from the anchor, so
       // it still names the same glyph after the canvas has scrolled (2026-11-16).
@@ -4202,7 +4219,26 @@ export class WvdWorld implements World {
       case 'wait': {
         if (decision.reason !== 'map-icon') return true;
         this.#mapIconWaits += 1;
-        // Close the map and open a fresh one (operator rule 2026-11-16, three times): the redraw puts
+        // An **identified floor** is walked from memory (operator rule 2026-11-17): the map has read the
+        // same floor for several frames running, and this floor's 楼梯-門 was read at least once, so its
+        // vector from the anchor still names it even when a pointer or a pill covers the glyph. That is
+        // the case the reopen loop kept re-rolling — the mouse on one tile does not unmake the floor.
+        if (observation.screen === 'dungeonmap'
+          && this.#floorReads >= FLOOR_IDENTIFIED_READS
+          && this.#lastStairDoor !== null
+          && isExpectedFloor(this.#lastStairDoor.floor, observation.map.titleKey)) {
+          const rememberedDoor = resolveOffset(observation.map.anchor, this.#lastStairDoor.offset);
+          if (rememberedDoor !== null) {
+            this.#mapIconWaits = 0;
+            this.#host?.log.info(
+              `wvd: the floor is identified (${this.#floorReads} reads) and its 楼梯-门 is remembered; walking to ${rememberedDoor.x},${rememberedDoor.y} instead of reopening the map`,
+            );
+            await this.#orientTo({ kind: 'stairs', at: rememberedDoor }, observation.screen);
+            return true;
+          }
+        }
+        // Cold case only: nothing remembered. Close the map and open a fresh one (operator rule
+        // 2026-11-16, three times): the redraw puts
         // every glyph back and clears what a walk left on top of one — the pointer and its 自動移動 pill
         // are what hid this floor's door for twenty reads on two runs.
         if (observation.screen === 'dungeonmap'
