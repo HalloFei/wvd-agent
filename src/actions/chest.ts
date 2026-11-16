@@ -167,6 +167,23 @@ export async function tapLoot(actuator: Actuator): Promise<ActionResult> {
  */
 export const LOOT_DISMISS_AT: Point = { x: 960, y: 880 };
 
+/**
+ * The loot result card's **AUTO control**, at (752, 879): measured 2026-11-16 on the card that stalled
+ * run 6 for three minutes (`.tmp/runs/2026-11-16-3c6/frames/005-wvd-stuck.jpeg`, the ink box
+ * x 732–772, y 869–889 at 1920×1080).
+ *
+ * It is the card's own toggle, the same idea as the battle's 自動: with it on, the result claims itself
+ * and the farm does not have to tap each card. The operator's rule (2026-11-16) is to make sure it is
+ * on — and a card that has sat untouched for seconds is proof that it is not, so the tap is gated on
+ * exactly that evidence rather than sent blind into every card.
+ */
+export const LOOT_AUTO_AT: Point = { x: 752, y: 879 };
+
+/** Turn the loot card's AUTO on: one tap on its measured control. */
+export async function enableLootAuto(actuator: Actuator): Promise<ActionResult> {
+  return actuator.tap(LOOT_AUTO_AT);
+}
+
 /** Claim the loot result banner: one tap on the caption's own line, never a bottom control. */
 export async function dismissLoot(actuator: Actuator): Promise<ActionResult> {
   return actuator.tap(LOOT_DISMISS_AT);

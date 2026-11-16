@@ -35,7 +35,7 @@ import type {
 } from '../src/contracts.ts';
 import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from '../src/actions/automove.ts';
 import { closeReviveQte } from '../src/actions/revive.ts';
-import { acceptChestPrompt, cancelQte, DISARM_SCAN, dismissLoot, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from '../src/actions/chest.ts';
+import { acceptChestPrompt, cancelQte, DISARM_SCAN, dismissLoot, enableLootAuto, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from '../src/actions/chest.ts';
 import { closeCharacterPage } from '../src/actions/heal.ts';
 import { timeQte, type QteTimer, type QteTimingOptions } from '../src/actions/qte.ts';
 import { WVD_DEFAULTS, type WvdConfigSection } from '../src/config.ts';
@@ -559,6 +559,7 @@ function makeWorld(options: {
       automoveToChest: () => automoveToChest(actuator, cfg.pressHoldMs),
       acceptChestPrompt: () => acceptChestPrompt(actuator),
       tapLoot: () => tapLoot(actuator),
+      lootAuto: () => enableLootAuto(actuator),
       dismissLoot: () => dismissLoot(actuator),
       // The heal's taps are pinned in tests/heal.test.ts; the world tests only need the command.
       healStep: async (step: string) => { healSteps.push(step); return { ok: true }; },

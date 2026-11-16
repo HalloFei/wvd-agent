@@ -71,7 +71,7 @@ import type {
   TaskLeaveRoute,
 } from './contracts.ts';
 import { WVD_CONFIG_GROUP, WVD_ID, type WvdConfigSection } from './config.ts';
-import { DISARM_SCAN } from './actions/chest.ts';
+import { DISARM_SCAN, LOOT_AUTO_AT } from './actions/chest.ts';
 import { advanceMode, INITIAL_MODE, type ModeMemory } from './policy/mode.ts';
 import { nextPageCloseTries } from './policy/page-episode.ts';
 import { createTrust } from './policy/trust.ts';
@@ -173,6 +173,8 @@ export interface RouteCommands {
   acceptChestPrompt(): Promise<ActionResult>;
   /** Collect the chest loot card with one tap at its measured centre. */
   tapLoot(): Promise<ActionResult>;
+  /** Turn the loot card's AUTO on (the toggle that claims a result by itself). */
+  lootAuto(): Promise<ActionResult>;
   /** Dismiss the loot result banner (the card's own continue arrow) when the card taps do not leave it. */
   dismissLoot(): Promise<ActionResult>;
   /**
@@ -578,6 +580,10 @@ const ORIENT_MAP_ICON_PATIENCE = 20;
  * the reader saw `harken, hole, hole` for twenty reads and both runs stopped a floor short of the farm.
  * The rule is three attempts, a few reads each, and then the old patience stop stands.
  */
+/** Ticks a `chest-opening` screen must hold before its own centre is tapped, and the pace after. */
+const OPENING_TAP_AFTER_TICKS = 20;
+const OPENING_TAP_EVERY_MS = 2_000;
+
 const ORIENT_MAP_ICON_READS_PER_OPEN = 3;
 const ORIENT_MAP_ICON_REOPENS = 3;
 
@@ -937,6 +943,9 @@ export class WvdWorld implements World {
   #mapIconWaits = 0;
   /** How many times this episode has closed and reopened a map that drew no 楼梯-門. */
   #mapIconReopens = 0;
+  /** The last tap sent into a `chest-opening` that would not move, and whether it was announced. */
+  #openingTapAtMs: number | null = null;
+  #openingTapWarned = false;
   /** The pacing primitive for the loop's direct taps (policy/pacing.ts): stable frame, one per pace. */
   #pacer = new Pacer();
   /**
@@ -2411,7 +2420,13 @@ export class WvdWorld implements World {
       }
     }
     if (observation.screen === this.#stableScreen) this.#stableCount += 1;
-    else { this.#stableScreen = observation.screen; this.#stableCount = 1; }
+    else {
+      this.#stableScreen = observation.screen;
+      this.#stableCount = 1;
+      // A new screen is a new episode: the lingering-opening tap starts over.
+      this.#openingTapAtMs = null;
+      this.#openingTapWarned = false;
+    }
     if (observation.screen === 'chest-prompt') {
       // A chest's prompt starts a new bar: its measured carry and input leg do not carry over.
       this.#qteCarryTauS = null;
@@ -3968,9 +3983,36 @@ export class WvdWorld implements World {
             return;
         }
       }
-      case 'wait':
+      case 'wait': {
+        // A lid that has stopped lifting is not a lid. The loot result card is drawn in the same warm,
+        // HUD-less scene as the opening, and the readers disagree on it exactly as they did on
+        // 2026-11-16 23:14: Loot refuses at 0.2, ChestOpening claims it at 0.6, and the card sat for
+        // 1 688 ticks until the stall clock stopped the run. The operator's rule for that card is one
+        // tap on the loot image's own centre — the `tapLoot` the drop-item-claim route already sends —
+        // so a screen that has said chest-opening for two seconds gets exactly that tap, once per two
+        // seconds, instead of nothing at all.
+        const openingNow = this.#now();
+        const opening = context?.observation ?? this.#lastObservation;
+        if (opening !== null && opening.screen === 'chest-opening' && this.#stableCount >= OPENING_TAP_AFTER_TICKS
+          && (this.#openingTapAtMs === null || openingNow - this.#openingTapAtMs >= OPENING_TAP_EVERY_MS)) {
+          if (!this.#openingTapWarned) {
+            this.#openingTapWarned = true;
+            this.#host?.log.warn(
+              'wvd: the chest opening has not moved; the card reads as chest-opening — turning AUTO on and tapping its centre',
+            );
+            // The card is the loot result, and a card that has sat untouched is proof its AUTO is not
+            // on (operator rule 2026-11-16): the toggle is what makes the result claim itself.
+            const auto = await this.#commands.lootAuto();
+            if (!auto.ok) this.#host?.log.warn(`wvd: could not turn the loot AUTO on (${auto.reason})`);
+            else this.#host?.log.info(`wvd: turned the loot AUTO on at ${LOOT_AUTO_AT.x},${LOOT_AUTO_AT.y}`);
+          }
+          this.#openingTapAtMs = this.#now();
+          await this.#commands.tapLoot();
+          return;
+        }
         // The tick cadence is the wait; the next tick re-perceives.
         return;
+      }
       case 'run-script': {
         const task = this.#task;
         if (task === null) {
