@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import jpeg from 'jpeg-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ActionResult, Actuator, Frame, Point } from '../src/contracts.ts';
+import type { ActionResult, Actuator, Frame, Point, RgbaImage } from '../src/contracts.ts';
 import { SCAN, automoveToChest, automoveToExit, automoveToScreen, openMap } from '../src/actions/automove.ts';
 
 /** One `holdKey` call, as the fake actuator saw it. */
@@ -54,6 +54,17 @@ function fakeActuator(...results: ActionResult[]): Actuator & { readonly presses
     },
   };
 }
+
+/**
+ * A frame with no room for the element: the confirmation look (2026-11-16) asks again after the click,
+ * and a walk that was taken answers with a map that is closing — never with the pill still drawn.
+ */
+const NO_ELEMENT_FRAME: Frame = {
+  atMs: 0,
+  width: 200,
+  height: 200,
+  toRgba: async (): Promise<RgbaImage> => ({ data: new Uint8Array(200 * 200 * 4).fill(255), width: 200, height: 200 }),
+};
 
 /** A foreground refusal, the failure the chain must never swallow. */
 const REJECTED: ActionResult = { ok: false, reason: 'rejected', detail: 'not-foreground' };
@@ -210,14 +221,39 @@ describe('the 自動移動 element', () => {
     const frame = await liveFrame('../testdata/nav-2026-11-02-automove/element-over-neighbour-cell.jpg');
     const actuator = fakeActuator();
     const tile = { x: 1_248, y: 766 };
+    // The click took it: the map closes, and the frame the confirm looks at (2026-11-16) no longer
+    // draws the pill.
+    let looks = 0;
+
+    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
+      locate: async () => tile,
+      capture: async () => (looks++ === 0 ? frame : NO_ELEMENT_FRAME),
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(actuator.taps).toEqual([tile, { x: 1_212, y: 690 }]);
+  });
+
+  it('taps a pill that survives the click once more, then dismisses it with Esc', async () => {
+    // The 2026-11-16 3-cycle run: the confirm tap did not take, the pill stayed up, and the game's
+    // pointer parked on the tapped cell — between them they covered the 楼梯-門, which then went
+    // unreadable for twenty reads and stopped the climb. The walk now proves its own click: still
+    // drawn a beat later means not taken, so it is tapped again; a second refusal is dismissed so the
+    // map is left readable instead of carrying a standing selection.
+    const frame = await liveFrame('../testdata/nav-2026-11-02-automove/element-over-neighbour-cell.jpg');
+    const actuator = fakeActuator();
+    const tile = { x: 1_248, y: 766 };
 
     const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => tile,
       capture: async () => frame,
     });
 
-    expect(result).toEqual({ ok: true });
-    expect(actuator.taps).toEqual([tile, { x: 1_212, y: 690 }]);
+    const pill = { x: 1_212, y: 690 };
+    expect(actuator.taps).toEqual([tile, pill, pill]);
+    expect(result).toMatchObject({ ok: false, reason: 'timeout' });
+    // Esc last: the selection is dismissed, so the glyph under it can be read again.
+    expect(actuator.presses.at(-1)).toEqual({ scan: 0x01, holdMs: PRESS_MS });
   });
 
   it('finds the pill the game clamped below a cell at the top edge', async () => {
@@ -228,10 +264,11 @@ describe('the 自動移動 element', () => {
     const frame = await liveFrame('../testdata/nav-2026-11-03-stairdoor-pill/pill-below-cell.jpg');
     const actuator = fakeActuator();
     const tile = { x: 960, y: 158 };
+    let looks = 0;
 
     const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => tile,
-      capture: async () => frame,
+      capture: async () => (looks++ === 0 ? frame : NO_ELEMENT_FRAME),
     });
 
     expect(result).toEqual({ ok: true });

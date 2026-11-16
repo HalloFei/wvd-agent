@@ -74,6 +74,17 @@ const POPUP_SETTLE_MS = 100;
 const POPUP_RISE_PX = 81;
 
 /**
+ * How long the game may take to answer a confirm tap before the element is called "still up". The walk
+ * itself closes the map when it starts, so a fifth of a second after the click the pill is either gone
+ * or the click did not land; 600 ms is generous against the measured 3–5 s walk and short against a
+ * stall.
+ */
+const ELEMENT_TAKEN_MS = 600;
+
+/** `Esc`: the map's own 返回, and what dismisses a standing 自動移動 selection. */
+const ESC_SCAN = 0x01;
+
+/**
  * How the walk finds its target: **re-identified at the moment of the tap**, never re-used as a
  * pixel from the frame that decided it.
  *
@@ -100,11 +111,16 @@ export interface AutoMoveAim {
 }
 
 /**
- * The second look's extra wait. Measured: the pill is present 120 ms after the tap on a settled map;
- * a map that has just opened draws it later. Two looks are enough because the answer is a frame, not
- * a race, and the operator's rule (2026-11-03) is about not calling a cell unreachable too early.
+ * How long the walk waits for the 自動移動 element, and how often it looks. The pill is present 120 ms
+ * after the tap on a settled map, but a map that has just opened draws it later — and two walks in a
+ * row (2026-11-15 and 2026-11-16) gave up at the old two-look, 250 ms window and the pill appeared
+ * *after* them. A pill nobody clicked is not a harmless leftover: the game's pointer stays on the cell
+ * that was tapped and the pill sits above it, so between them they covered the 楼梯-門 of
+ * 第三区-城内2F and stopped two runs at twenty reads. Eight looks over ~1.2 s costs a settled walk
+ * nothing (the first look answers) and only a slow map pays.
  */
-const POPUP_LATE_MS = 250;
+const POPUP_LOOK_MS = 150;
+const ELEMENT_LOOKS = 8;
 
 /** Resolve after `ms`. The only timing this module owns; it reads no clock and imports none. */
 function settle(ms: number): Promise<void> {
@@ -202,14 +218,71 @@ export async function automoveToScreen(
   // is **no second R** — the old retry toggled pointer mode off behind a tap that had worked, and a
   // failed capture during its 1.2 s poll was indistinguishable from "the chest has no path" (live
   // 2026-11-07 00:10: the chest at 11,4 was skipped while the JPEG worker was dying).
-  const first = await lookForElement(aim, located);
-  if (first.kind === 'unreadable') return unreadableAfterTap();
-  if (first.element !== null) return actuator.tap(first.element);
-  await settle(POPUP_LATE_MS);
-  const late = await lookForElement(aim, located);
-  if (late.kind === 'unreadable') return unreadableAfterTap();
-  if (late.element !== null) return actuator.tap(late.element);
+  const found = await waitForElement(aim, located);
+  if (found.kind === 'unreadable') return unreadableAfterTap();
+  if (found.element !== null) return confirmElement(actuator, aim, located, found.element, holdMs);
+  // Nothing was drawn within the wait — but the game may still draw one a beat later, and an element
+  // nobody clicked is what covers the glyph under it (2026-11-15, 2026-11-16: the 楼梯-門 of
+  // 第三区-城内2F went unreadable and stopped two runs). `Esc` dismisses whatever selection stands,
+  // so the map this walk leaves behind is one that can be read again.
+  await press(actuator, ESC_SCAN, holdMs);
   return { ok: false, reason: 'timeout', detail: 'the selection raised no 自動移動 element' };
+}
+
+/**
+ * The element, waited for: the game draws it on its own schedule after the click, so the walk looks
+ * every {@link POPUP_LOOK_MS} for up to {@link ELEMENT_LOOKS} looks before it calls the selection
+ * empty. A settled map answers on the first look — the loop costs it nothing — and a map still
+ * settling gets the second it needs instead of leaving an unclicked pill behind.
+ */
+async function waitForElement(
+  aim: AutoMoveAim,
+  near: Point,
+): Promise<{ readonly kind: 'looked'; readonly element: Point | null } | { readonly kind: 'unreadable' }> {
+  let look = await lookForElement(aim, near);
+  for (let attempt = 1; attempt < ELEMENT_LOOKS; attempt += 1) {
+    if (look.kind === 'unreadable' || look.element !== null) return look;
+    await settle(POPUP_LOOK_MS);
+    look = await lookForElement(aim, near);
+  }
+  return look;
+}
+
+/**
+ * Tap the 自動移動 element and **prove the tap was taken**.
+ *
+ * The game answers a confirm by walking, and the walk closes the map — so an element still drawn a beat
+ * later is a click that did not land, and it is tapped once more at its fresh position. This is not
+ * tidiness: leaving one up is what killed the 2026-11-16 3-cycle run. The game's pointer sits on the
+ * cell that was tapped, and the pill sits above it, so between them they cover whatever glyph is
+ * there — on 第三区-城内2F that was the 楼梯-門, which went unreadable for twenty reads in a row and
+ * stopped the climb (both readers, before and after the anchor refactor, saw the same three icons).
+ * A second refusal is dismissed with `Esc` (the map's own 返回) and reported as a timeout, so a
+ * failed walk leaves a readable map rather than a standing selection.
+ */
+async function confirmElement(
+  actuator: Actuator,
+  aim: AutoMoveAim,
+  near: Point,
+  element: Point,
+  holdMs: number,
+): Promise<ActionResult> {
+  const tapped = await actuator.tap(element);
+  if (!tapped.ok) return tapped;
+  // A caller that cannot look has no second opinion: its one tap is the whole walk.
+  if (aim.capture === undefined) return tapped;
+  await settle(ELEMENT_TAKEN_MS);
+  const after = await lookForElement(aim, near);
+  // Unreadable is never "still up": a frame that cannot be decoded is no evidence that the element
+  // survived, and a blind second tap into a closing map would select another cell behind it.
+  if (after.kind !== 'looked' || after.element === null) return tapped;
+  const again = await actuator.tap(after.element);
+  if (!again.ok) return again;
+  await settle(ELEMENT_TAKEN_MS);
+  const left = await lookForElement(aim, near);
+  if (left.kind !== 'looked' || left.element === null) return again;
+  await press(actuator, ESC_SCAN, holdMs);
+  return { ok: false, reason: 'timeout', detail: 'the 自動移動 element would not take; the selection was dismissed' };
 }
 
 /** One look after the tap: the element, or a frame nobody could read — which is not "no element". */

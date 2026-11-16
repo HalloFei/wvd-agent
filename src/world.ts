@@ -418,6 +418,13 @@ const ORIENT_CLIMB_TRIES = 2;
 const WALK_RETRIES = 2;
 
 /**
+ * The walk's own words for "the element was drawn and the click did not take" (actions/automove.ts,
+ * `confirmElement`). It is the one failure that is **not** evidence about pointer mode: the element is
+ * only drawn in pointer mode, so the mode was on and the walk dismissed the selection with Esc.
+ */
+const PILL_WOULD_NOT_TAKE = /would not take/;
+
+/**
  * The stop band's ± terms (operator rule 2026-11-05): the input leg's spread across the measured round
  * trips (64-76 ms live, so 15 ms covers it with margin), and the carry's spread — the park's own
  * settle tolerance plus the bar-to-bar disagreement the day's measurements showed (a bar measured at
@@ -4655,6 +4662,10 @@ export class WvdWorld implements World {
           this.#host?.log.warn(`wvd: the walk was not aimed: ${result.detail ?? 'the map could not be read'}`);
           return result;
         }
+        // A pill that was **drawn** and would not take is not evidence about the mode: pointer mode was
+        // on (that is why the element appeared), and the walk dismissed it with Esc. Flipping the belief
+        // there would press R on the next attempt and turn the mode off behind a tap (2026-11-16).
+        if (result.reason === 'timeout' && PILL_WOULD_NOT_TAKE.test(result.detail ?? '')) return result;
         if (result.reason === 'timeout' && this.#pointerMode === true) {
           // The tap raised no element while the World believed pointer mode was on: the game may drop
           // the mode between walks. That is evidence the belief is wrong, not that the cell has no path
