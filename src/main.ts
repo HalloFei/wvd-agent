@@ -20,6 +20,7 @@ import {
   type ActionResult,
   type Actuator,
   type EngineEvent,
+  type Frame,
   type Point,
 } from './contracts.ts';
 import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from './actions/automove.ts';
@@ -53,6 +54,8 @@ import { FFXI_GCN } from './perception/sites/ffxi-gcn.ts';
 import { routePolicy } from './policy/route.ts';
 import { createTaskPolicy } from './tasks/policy.ts';
 import { createTaskRunner } from './tasks/runner.ts';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseTask } from './tasks/schema.ts';
 import { classify } from './policy/session.ts';
 import { WvdWorld, type SessionOpen, type WvdSession } from './world.ts';
@@ -327,10 +330,15 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       // captured at tap time. The map's canvas scrolls — measured 112 px / 3.1 cells between two
       // reads (2026-11-06, `t-mw3veimb-ppbm9u`) — so a pixel is re-identified, never re-used blind.
       // No such glyph within a sane radius, or a frame that is not the map: `null`, never a guess.
-      automoveToScreen: (at, pointerOn) => {
+      // Diagnostic (operator, 2026-11-17: "try capture again this time the failure frame, and if the label
+      // is there"): every walk that ends without an element leaves the **last frame it looked at** in
+      // `.tmp/walk-fail/`. A picture beats an inference — if the label is on it, the finder is wrong; if
+      // it is not, the tap was.
+      automoveToScreen: async (at, pointerOn) => {
         const session = live;
         if (session === null) return automoveToScreen(actuator, at, pressHoldMs(), undefined, pointerOn);
-        return automoveToScreen(actuator, at, pressHoldMs(), {
+        let lastFrame: Frame | null = null;
+        const result = await automoveToScreen(actuator, at, pressHoldMs(), {
           locate: async (near) => {
             try {
               const frame = await session.source.capture();
@@ -354,8 +362,34 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
               return null;
             }
           },
-          capture: () => session.source.capture(),
+          capture: async () => {
+            const frame = await session.source.capture();
+            lastFrame = frame;
+            return frame;
+          },
         }, pointerOn);
+        // The compiler cannot see the assignment inside the capture callback, so the read is widened
+        // explicitly rather than narrowed to `never`.
+        const failFrame = lastFrame as Frame | null;
+        if (!result.ok && failFrame !== null && /自動移動|re-identified/.test(result.detail ?? '')) {
+          try {
+            const dir = '.tmp/walk-fail';
+            mkdirSync(dir, { recursive: true });
+            const stamp = new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-');
+            const rgba = await failFrame.toRgba();
+            const head = Buffer.from(`P6\n${rgba.width} ${rgba.height}\n255\n`, 'ascii');
+            const body = Buffer.alloc(rgba.width * rgba.height * 3);
+            for (let i = 0, o = 0; i < rgba.width * rgba.height; i += 1) {
+              body[o++] = rgba.data[i * 4]!;
+              body[o++] = rgba.data[i * 4 + 1]!;
+              body[o++] = rgba.data[i * 4 + 2]!;
+            }
+            writeFileSync(join(dir, `${stamp}.ppm`), Buffer.concat([head, body]));
+          } catch {
+            // a diagnostic that cannot write must never change the walk's answer
+          }
+        }
+        return result;
       },
       automoveToExit: () => automoveToExit(actuator, pressHoldMs()),
       // 移动至宝箱 (E): the last reachable-chest check before the exit (policy/chest-probe.ts).
