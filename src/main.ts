@@ -357,7 +357,13 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
                   bestDistance = distance;
                 }
               }
-              return bestDistance <= GLYPH_AIM_RADIUS_PX ? best : null;
+              // Found near the requested point: walk to the glyph the frame draws. Not found: the
+              // point the caller named is **the** answer, not a reason to refuse (operator rule
+              // 2026-11-17). A chest's point comes from the read of this frame, and a 楼梯-門 on an
+              // identified floor comes from that floor's remembered vector — in both cases the walk has
+              // a real place to click, and the label the game raises is what the walk then matches. The
+              // old refusal ("the walk was not aimed") left 21 walks per run tapping nothing at all.
+              return bestDistance <= GLYPH_AIM_RADIUS_PX ? best : near;
             } catch {
               return null;
             }
