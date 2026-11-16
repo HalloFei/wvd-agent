@@ -27,7 +27,7 @@ import { closeReviveQte } from './actions/revive.ts';
 import { tapOpenerConfirm, tapOpenerSlot } from './actions/battle.ts';
 import { loadBattleOpeners } from './config/battle-openers.ts';
 import { locateSkillPanelConfirm } from './perception/battle-panel.ts';
-import { acceptChestPrompt, cancelQte, dismissLoot, enableLootAuto, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from './actions/chest.ts';
+import { acceptChestPrompt, cancelQte, dismissLoot, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from './actions/chest.ts';
 import { restAtInn } from './actions/inn.ts';
 import { closeCharacterPage, confirmAutoHeal, openAutoHeal, openCharacterPage } from './actions/heal.ts';
 import { timeQte } from './actions/qte.ts';
@@ -362,7 +362,6 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       automoveToChest: () => automoveToChest(actuator, pressHoldMs()),
       acceptChestPrompt: () => acceptChestPrompt(actuator),
       tapLoot: () => tapLoot(actuator),
-      lootAuto: () => enableLootAuto(actuator),
       dismissLoot: () => dismissLoot(actuator),
       // One step of the heal per call: the loop's sequence decides which, from the frame it holds.
       healStep: (step) =>

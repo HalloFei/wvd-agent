@@ -71,7 +71,7 @@ import type {
   TaskLeaveRoute,
 } from './contracts.ts';
 import { WVD_CONFIG_GROUP, WVD_ID, type WvdConfigSection } from './config.ts';
-import { DISARM_SCAN, LOOT_AUTO_AT } from './actions/chest.ts';
+import { DISARM_SCAN } from './actions/chest.ts';
 import { advanceMode, INITIAL_MODE, type ModeMemory } from './policy/mode.ts';
 import { nextPageCloseTries } from './policy/page-episode.ts';
 import { createTrust } from './policy/trust.ts';
@@ -173,8 +173,6 @@ export interface RouteCommands {
   acceptChestPrompt(): Promise<ActionResult>;
   /** Collect the chest loot card with one tap at its measured centre. */
   tapLoot(): Promise<ActionResult>;
-  /** Turn the loot card's AUTO on (the toggle that claims a result by itself). */
-  lootAuto(): Promise<ActionResult>;
   /** Dismiss the loot result banner (the card's own continue arrow) when the card taps do not leave it. */
   dismissLoot(): Promise<ActionResult>;
   /**
@@ -3997,14 +3995,15 @@ export class WvdWorld implements World {
           && (this.#openingTapAtMs === null || openingNow - this.#openingTapAtMs >= OPENING_TAP_EVERY_MS)) {
           if (!this.#openingTapWarned) {
             this.#openingTapWarned = true;
+            // **No AUTO tap here.** The card's AUTO is a control that has to be *found* before it is
+            // pressed: a fixed point is only right on the layout it was measured on, and a drifted
+            // scene would take the tap somewhere else entirely (operator rule 2026-11-17). The point is
+            // measured (`LOOT_AUTO_AT`, actions/chest.ts) and waits for the template reader that
+            // locates the label and reads whether it is lit; until that exists, this path taps the
+            // loot image's centre only, which is the rule for the card itself.
             this.#host?.log.warn(
-              'wvd: the chest opening has not moved; the card reads as chest-opening — turning AUTO on and tapping its centre',
+              'wvd: the chest opening has not moved; the card reads as chest-opening — tapping the loot image\'s centre',
             );
-            // The card is the loot result, and a card that has sat untouched is proof its AUTO is not
-            // on (operator rule 2026-11-16): the toggle is what makes the result claim itself.
-            const auto = await this.#commands.lootAuto();
-            if (!auto.ok) this.#host?.log.warn(`wvd: could not turn the loot AUTO on (${auto.reason})`);
-            else this.#host?.log.info(`wvd: turned the loot AUTO on at ${LOOT_AUTO_AT.x},${LOOT_AUTO_AT.y}`);
           }
           this.#openingTapAtMs = this.#now();
           await this.#commands.tapLoot();
