@@ -3760,10 +3760,10 @@ describe('the orientation', () => {
     // three times — a redraw is what puts a glyph back that the pointer or its pill was hiding.
     for (let index = 0; index < 45; index += 1) { clock.advance(200); await world.tick(); }
 
-    // Three reopen attempts, each an open-map press (the Esc that closes it goes through the session
-    // actuator, which this harness does not record).
+    // Operator rule 2026-11-17: no reopen. A floor whose map draws no 楼梯-門 costs the patience and
+    // then stops — the map is never closed and reopened on a hope.
     const reopened = actuator.calls.filter((call) => call === 'key 34 60').length;
-    expect(reopened).toBe(3);
+    expect(reopened).toBe(0);
     expect(world.isRunning()).toBe(false);
     const note = host.pushed.find((pushed) => pushed.event.type === 'wvd.note');
     expect(note?.event.text).toContain('carries no 楼梯-门 icon');
