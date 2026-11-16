@@ -563,6 +563,9 @@ const RECOVER_STEP_CAP = 3;
 /** Windows set-1 scan code for Esc: the one key the recovery stepper presses (`back`). */
 const ESC_SCAN = 0x01;
 
+/** `R`, 切换指针模式: the map's pointer toggle (the dungeon map's own legend prints it). */
+const POINTER_SCAN = 0x13;
+
 /**
  * How many ticks a readable map that carries no 楼梯-门 icon gets before the orientation stops. The
  * reader can miss the glyph on one frame (live 2026-11-03 22:07: the same floor and party tile as a
@@ -4234,19 +4237,28 @@ export class WvdWorld implements World {
             return true;
           }
         }
-        // **No reopen** (operator rule 2026-11-17: "no reopen map"). A door that can be read is walked to
-        // and its label clicked; a door that cannot be read on an identified floor is walked to from the
-        // remembered vector above; anything else is the patience stop. Closing and reopening the map was
-        // a loop that never changed the picture and cost two runs their floor.
-        if (this.#mapIconWaits <= ORIENT_MAP_ICON_PATIENCE) return true;
-        const icons = observation.screen === 'dungeonmap'
-          ? observation.map.icons.map((icon) => icon.kind).join(', ') || 'none'
-          : 'not the map';
-        await this.#stopWithEvidence(
-          session,
-          frame,
-          `the map carries no 楼梯-门 icon after ${ORIENT_MAP_ICON_PATIENCE} reads (icons: ${icons})`,
-        );
+        // **No session stop on a missing door** (operator rule 2026-11-17): the floor was identified on
+        // the first frames, and a door that was there does not stop existing because our own pointer
+        // came to rest on it. The stop this replaces ("the map carries no 楼梯-门 icon after 20 reads")
+        // ended runs that were one cursor-length away from working.
+        //
+        // So the map is left open and the **pointer is toggled** (`R`, kept by the operator for exactly
+        // this): the cursor is what covers the glyph, the toggle is what moves it, and the door reads on
+        // the frames after it. A map that still draws no door keeps this cycle; the stall clock and the
+        // run's wall bound are the backstops, not a rule that gives up at twenty reads.
+        if (this.#mapIconWaits >= ORIENT_MAP_ICON_PATIENCE) {
+          this.#mapIconWaits = 0;
+          const icons = observation.screen === 'dungeonmap'
+            ? observation.map.icons.map((icon) => icon.kind).join(', ') || 'none'
+            : 'not the map';
+          this.#host?.log.warn(
+            `wvd: the map drew no 楼梯-门 (icons: ${icons}); toggling pointer mode so the glyph under the pointer can be read`,
+          );
+          // `R` is 切换指针模式 (Windows set-1 0x13): the toggle the walk also uses, pressed here for
+          // its other effect — moving the pointer off the glyph it came to rest on.
+          await session.actuator.holdKey(POINTER_SCAN, this.#cfg.pressHoldMs);
+          return true;
+        }
         return true;
       }
       case 'stop':

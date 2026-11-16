@@ -3744,10 +3744,10 @@ describe('the orientation', () => {
     expect(actuator.calls).toEqual(walkCalls(mapOf(farm)));
   });
 
-  it('stops on a floor it has no measured way off, after its patience and with the frame attached', async () => {
-    // Operator rule 2026-11-03: a readable map without the 楼梯-门 icon is a perception miss on the first
-    // few frames — the reader found the icon on the same floor and tile minutes earlier — so the World
-    // re-reads for its patience and only then stops, leaving the frame as the evidence.
+  it('does not stop on a missing 楼梯-门: it toggles the pointer so the glyph can be read', async () => {
+    // Operator rule 2026-11-17: the floor was identified on the first frames, and a door that was there
+    // does not stop existing because our own pointer came to rest on it. The old stop ("the map carries
+    // no 楼梯-门 icon after 20 reads") ended runs that were one cursor-length from working.
     const { task } = goalTask();
     const { world, host, actuator, clock } = makeWorld({ observation: mapWith(STRANGER), task });
     await started(world, host);
@@ -3756,19 +3756,16 @@ describe('the orientation', () => {
     expect(actuator.calls).toEqual([]);
     expect(world.isRunning()).toBe(true);
 
-    // Operator rule 2026-11-16: before the patience is spent, the map itself is closed and opened again,
-    // three times — a redraw is what puts a glyph back that the pointer or its pill was hiding.
     for (let index = 0; index < 45; index += 1) { clock.advance(200); await world.tick(); }
 
-    // Operator rule 2026-11-17: no reopen. A floor whose map draws no 楼梯-門 costs the patience and
-    // then stops — the map is never closed and reopened on a hope.
+    // Still alive, no session stop, and the map was never closed-and-reopened: the recovery is the
+    // pointer toggle (R, 0x13), which is what moves the cursor off the glyph.
+    expect(world.isRunning()).toBe(true);
+    expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stopped')).toBe(false);
+    const toggles = actuator.calls.filter((call) => call === `key 19 60`).length;
+    expect(toggles).toBeGreaterThan(0);
     const reopened = actuator.calls.filter((call) => call === 'key 34 60').length;
     expect(reopened).toBe(0);
-    expect(world.isRunning()).toBe(false);
-    const note = host.pushed.find((pushed) => pushed.event.type === 'wvd.note');
-    expect(note?.event.text).toContain('carries no 楼梯-门 icon');
-    const stopped = host.pushed.find((pushed) => pushed.event.type === 'wvd.stopped');
-    expect(stopped?.event.text).toContain('carries no 楼梯-门 icon');
   });
 
   it('does not let the orientation starve the battle panel: the owed confirm is pressed on its unnamed frame', async () => {
