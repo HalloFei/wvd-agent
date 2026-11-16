@@ -47,8 +47,7 @@ export interface AutoMoveElement {
  * chest geometry (78 px up, 36 px left). A cell at the panel's **top edge** clamps the pill *below*
  * itself instead (live 2026-11-03 21:56: the 楼梯-门's pill was drawn ~65 px under the tapped cell, and
  * the walk gave up with "no 自動移動 element" while the prompt was on the screen) — the second band
- * covers that. Each band is searched on its own: one wide band loses the pill, because the matcher keeps
- * only its four best coarse candidates and a bigger area offers it more distractors.
+ * covers that.
  */
 const BANDS: readonly { readonly left: number; readonly right: number; readonly up: number; readonly down: number }[] = [
   { left: 120, right: 120, up: 130, down: 40 },
@@ -56,23 +55,64 @@ const BANDS: readonly { readonly left: number; readonly right: number; readonly 
 ];
 
 /**
- * The element a tile tap raised, or null when the tap raised none — the cell has no path. Cheap: one
- * small-band match, run once per walk.
+ * The band is searched in **overlapping tiles** (measured 2026-11-17 05:54, the 楼梯-门 of
+ * 第三区-城内2F, on the very frame the walk gave up on): the whole 280×180 band scored at most **0.43**
+ * for a pill that a 120×120 tile of the same pixels scores **0.89** — the matcher refines only its best
+ * few coarse placements, and a wide window of white walls, doorways and arrows outbids a 24-pixel glyph.
+ * The tile is the unit the matcher is good at; the band is the unit the game's geometry is known in.
+ * A half-tile step leaves a glyph on a seam whole inside one tile.
+ */
+const SCAN_TILE_PX = 120;
+const SCAN_STEP_PX = 60;
+
+/**
+ * Coarse placements refined per scale, per tile. The UI templates need four; this glyph needs more even
+ * inside a tile — the 2026-11-03 frame's pill is the sixteenth-best coarse placement of its tile at
+ * 0.61 and scores 0.84 once sixteen are refined.
+ */
+const SCAN_CANDIDATES = 16;
+
+/**
+ * A hit this good ends the scan: the tiles exist for the crowded window, not for precision, and a pill
+ * scores 0.84–1.0 when it is really there. The walk looks up to {@link ELEMENT_LOOKS} times per click,
+ * so the common case has to be one tile.
+ */
+const SCAN_CONFIDENT = 0.85;
+
+/**
+ * The element a tap raised, or null when it raised none — the cell has no path.
  */
 export function findAutoMoveElement(image: RgbaImage, near: Point): AutoMoveElement | null {
   for (const band of BANDS) {
-    const x = Math.max(0, near.x - band.left);
-    const y = Math.max(0, near.y - band.up);
-    const width = Math.min(image.width, near.x + band.right) - x;
-    const height = Math.min(image.height, near.y + band.down) - y;
-    if (width < AUTO_MOVE_TEMPLATE.width || height < AUTO_MOVE_TEMPLATE.height) continue;
-    const area: PixelRect = { x, y, width, height };
-    const match = findTemplate(image, area, AUTO_MOVE_TEMPLATE, { scales: AUTO_MOVE_SCALES, minScore: AUTO_MOVE_FLOOR });
-    if (match === null) continue;
-    return {
-      at: { x: Math.round(match.at.x + match.width / 2), y: Math.round(match.at.y + match.height / 2) },
-      score: match.score,
-    };
+    const left = Math.max(0, near.x - band.left);
+    const top = Math.max(0, near.y - band.up);
+    const right = Math.min(image.width, near.x + band.right);
+    const bottom = Math.min(image.height, near.y + band.down);
+    let best: { readonly at: Point; readonly score: number } | null = null;
+    for (let y = top; y < bottom; y += SCAN_STEP_PX) {
+      for (let x = left; x < right; x += SCAN_STEP_PX) {
+        const area: PixelRect = {
+          x,
+          y,
+          width: Math.min(SCAN_TILE_PX, right - x),
+          height: Math.min(SCAN_TILE_PX, bottom - y),
+        };
+        if (area.width < AUTO_MOVE_TEMPLATE.width || area.height < AUTO_MOVE_TEMPLATE.height) continue;
+        const match = findTemplate(image, area, AUTO_MOVE_TEMPLATE, {
+          scales: AUTO_MOVE_SCALES,
+          minScore: AUTO_MOVE_FLOOR,
+          maxCandidates: SCAN_CANDIDATES,
+        });
+        if (match === null) continue;
+        const element = {
+          at: { x: Math.round(match.at.x + match.width / 2), y: Math.round(match.at.y + match.height / 2) },
+          score: match.score,
+        };
+        if (best === null || element.score > best.score) best = element;
+        if (best.score >= SCAN_CONFIDENT) return best;
+      }
+    }
+    if (best !== null) return best;
   }
   return null;
 }

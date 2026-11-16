@@ -3,6 +3,7 @@ import jpeg from 'jpeg-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActionResult, Actuator, Frame, Point, RgbaImage } from '../src/contracts.ts';
 import { SCAN, automoveToChest, automoveToExit, automoveToScreen, openMap } from '../src/actions/automove.ts';
+import { findAutoMoveElement } from '../src/perception/automove.ts';
 
 /** One `holdKey` call, as the fake actuator saw it. */
 interface Press { readonly scan: number; readonly holdMs: number }
@@ -331,9 +332,25 @@ describe('the 自動移動 element', () => {
     await vi.advanceTimersByTimeAsync(5_000);
 
     await expect(walking).resolves.toEqual({ ok: true });
-    // The pill's glyph is 77 px *below* the tap here; the measured chest band cannot reach it.
+    // The pill's glyph is 78 px *below* the tap here; the old raise-only band could not reach it.
     expect(actuator.taps).toHaveLength(2);
-    expect(actuator.taps[1]).toEqual({ x: 924, y: 235 });
+    expect(actuator.taps[1]).toEqual({ x: 924, y: 236 });
+  });
+
+  it('finds the pill a crowded band hides, by searching the band in tiles', async () => {
+    // Measured 2026-11-17 05:54 on this frame (第三区-城内2F, the 楼梯-门 at the map's top edge): the
+    // whole 280×180 band scores at most **0.43** for the pill, while a 120×120 tile of the same pixels
+    // scores **0.89** — the matcher keeps four coarse candidates per scale, and a wide window hands it
+    // more distractors than a 24-px glyph can outscore. The walk looked eight times, called it "no
+    // 自動移動 element" with the label plainly on the screen, and left the pointer parked on the door.
+    const frame = await liveFrame('../testdata/nav-2026-11-17-stairdoor-pill/pill-below-door.jpg');
+    const near = { x: 140, y: 45 };                    // the door glyph's pixel in this crop
+    const element = findAutoMoveElement(await frame.toRgba(), near);
+    expect(element).not.toBeNull();
+    expect(element!.score).toBeGreaterThanOrEqual(0.85);
+    // The pill's glyph is drawn ~90 px below the door cell here, not the usual 78 px above it.
+    expect(Math.abs(element!.at.x - 104)).toBeLessThanOrEqual(4);
+    expect(Math.abs(element!.at.y - 135)).toBeLessThanOrEqual(4);
   });
 
   it('refuses a cell whose tap raised no element: one pointer toggle and the same click again', async () => {

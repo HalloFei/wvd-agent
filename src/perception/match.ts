@@ -35,6 +35,14 @@ export interface Match {
 export interface MatchOptions {
   readonly scales?: readonly number[];
   readonly minScore?: number;
+  /**
+   * How many coarse placements are refined per scale. Four is enough for the UI templates, whose art
+   * is large and distinctive; a 24-pixel glyph on a busy map is not (measured 2026-11-17: the 自動移動
+   * pill's peak was the fifth-best coarse candidate of its window, so the band scored 0.43 for a pill
+   * that scores 0.89 when a tighter window keeps the competition out). A caller that hunts a small
+   * glyph raises it.
+   */
+  readonly maxCandidates?: number;
 }
 
 /** The sweep the measurements support: 0.62–0.72 of the mobile art is the PC UI's 0.675 ± margin. */
@@ -45,7 +53,7 @@ const DEFAULT_MIN_SCORE = 0.8;
 const COARSE = 4;
 const COARSE_STRIDE = 2;
 const REFINE_RADIUS = 8;
-const CANDIDATES = 4;
+const DEFAULT_CANDIDATES = 4;
 const MIN_TEMPLATE = 8;
 /** Below this variance the window is flat and its correlation is noise (luma units squared). */
 const MIN_VARIANCE = 100;
@@ -70,6 +78,7 @@ export function findTemplate(
 ): Match | null {
   const scales = options.scales ?? DEFAULT_SCALES;
   const minScore = options.minScore ?? DEFAULT_MIN_SCORE;
+  const maxCandidates = Math.max(1, Math.trunc(options.maxCandidates ?? DEFAULT_CANDIDATES));
   const x = Math.max(0, Math.trunc(area.x));
   const y = Math.max(0, Math.trunc(area.y));
   const width = Math.min(image.width - x, Math.trunc(area.width));
@@ -92,7 +101,7 @@ export function findTemplate(
     const coarseStats = statsOf(coarseTemplate.data);
     if (coarseStats.varianceSum <= 0) continue;
 
-    for (const candidate of bestCandidates(coarseImage, coarseTemplate, coarseStats, tw, th)) {
+    for (const candidate of bestCandidates(coarseImage, coarseTemplate, coarseStats, tw, th, maxCandidates)) {
       const centreX = candidate.x * COARSE;
       const centreY = candidate.y * COARSE;
       const fromX = Math.max(0, centreX - REFINE_RADIUS);
@@ -196,7 +205,14 @@ interface Candidate {
 }
 
 /** The best coarse placements, at most `CANDIDATES`; adjacency is left to the full-resolution refine. */
-function bestCandidates(image: Gray, template: Gray, stats: TemplateStats, tw: number, th: number): Candidate[] {
+function bestCandidates(
+  image: Gray,
+  template: Gray,
+  stats: TemplateStats,
+  tw: number,
+  th: number,
+  keep: number,
+): Candidate[] {
   const width = template.width;
   const height = template.height;
   if (image.width < width || image.height < height) return [];
@@ -205,11 +221,14 @@ function bestCandidates(image: Gray, template: Gray, stats: TemplateStats, tw: n
     for (let x = 0; x + width <= image.width; x += COARSE_STRIDE) {
       const score = correlate(image, x, y, template.data, width, height, stats);
       if (score <= 0) continue;
-      // Keep the six best coarse scores, adjacent or not: a spurious patch early in the scan must
+      // A full list that would not take this score: the sort below is the scan's cost when the window
+      // is crowded, and most positions are not candidates at all.
+      if (found.length === keep && score <= found[keep - 1]!.score) continue;
+      // Keep the best coarse scores, adjacent or not: a spurious patch early in the scan must
       // not suppress the real peak a few pixels away, and the full-resolution refine is cheap.
       found.push({ x, y, score });
       found.sort((left, right) => right.score - left.score);
-      if (found.length > CANDIDATES) found.pop();
+      if (found.length > keep) found.pop();
     }
   }
   return found;
