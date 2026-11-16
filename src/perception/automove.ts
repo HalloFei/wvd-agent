@@ -15,14 +15,14 @@
  * does not scale with the map zoom — so it is matched at scale 1.
  */
 import type { PixelRect, Point, RgbaImage } from '../contracts.ts';
-import { AUTO_MOVE_GLYPH_BASE64 } from './automove-template.ts';
+import { AUTO_MOVE_PILL_BASE64 } from './automove-pill-template.ts';
 import { findTemplate, type MatchTemplate } from './match.ts';
 
 /** The glyph at the pill's left: a white circle with the auto-move arrow, 28x28 at (1198,676). */
 export const AUTO_MOVE_TEMPLATE: MatchTemplate = {
-  width: 28,
-  height: 28,
-  gray: Uint8Array.from(Buffer.from(AUTO_MOVE_GLYPH_BASE64, 'base64')),
+  width: 144,
+  height: 42,
+  gray: Uint8Array.from(Buffer.from(AUTO_MOVE_PILL_BASE64, 'base64')),
 };
 
 /** The floor the live frames support: the element scores 1.0, a map frame with none at most 0.28. */

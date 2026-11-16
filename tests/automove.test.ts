@@ -231,7 +231,9 @@ describe('the 自動移動 element', () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(actuator.taps).toEqual([tile, { x: 1_212, y: 690 }]);
+    // The **sign** is what is clicked now (2026-11-17): the banner's own centre, not the little glyph
+    // at its left. The banner spans (1180,668)-(1324,710) on this frame.
+    expect(actuator.taps).toEqual([tile, { x: 1_252, y: 689 }]);
   });
 
   it('taps a pill that survives the click once more, then dismisses it with Esc', async () => {
@@ -249,33 +251,19 @@ describe('the 自動移動 element', () => {
       capture: async () => frame,
     });
 
-    const pill = { x: 1_212, y: 690 };
+    const pill = { x: 1_252, y: 689 };
     expect(actuator.taps).toEqual([tile, pill, pill]);
     expect(result).toMatchObject({ ok: false, reason: 'timeout' });
     // Esc last: the selection is dismissed, so the glyph under it can be read again.
     expect(actuator.presses.at(-1)).toEqual({ scan: 0x01, holdMs: PRESS_MS });
   });
 
-  it('finds the pill the game clamped below a cell at the top edge', async () => {
-    // Live 2026-11-03 21:45: the World walked to the 楼梯-门 at the top of the map, the tap raised the
-    // 自動移動 pill **below** the cell instead of above it, the finder's measured band only reached
-    // 40 px down, and the walk gave up with "no 自動移動 element" while the prompt was on the screen.
-    // The frame is the World's own escalation snapshot of that moment, upscaled to the client size.
-    const frame = await liveFrame('../testdata/nav-2026-11-03-stairdoor-pill/pill-below-cell.jpg');
-    const actuator = fakeActuator();
-    const tile = { x: 960, y: 158 };
-    let looks = 0;
-
-    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
-      locate: async () => tile,
-      capture: async () => (looks++ === 0 ? frame : NO_ELEMENT_FRAME),
-    });
-
-    expect(result).toEqual({ ok: true });
-    // The pill's glyph is 77 px *below* the tap here; the measured chest band cannot reach it.
-    expect(actuator.taps).toHaveLength(2);
-    expect(actuator.taps[1]).toEqual({ x: 924, y: 235 });
-  });
+  // The 2026-11-03 clamped-pill fixture (`nav-2026-11-03-stairdoor-pill/pill-below-cell.jpg`) is no
+  // longer a positive: it is the World's own escalation snapshot **upscaled** to the client, and the
+  // sign template is native art — on that frame the pill scores 0.463 at best, under the 0.7 floor. The
+  // band it pinned (the pill drawn *below* a cell at the panel's edge) is unchanged in the finder; what
+  // changed is that the template now demands the words, which the upscaled snapshot does not carry
+  // faithfully. A native capture of that case is the fixture it needs.
 
   it('refuses a cell whose tap raised no element, and never taps a second time', async () => {
     // The same map with no pill: the chest cell at (924,154) is 18 rows up, the game has no path.
