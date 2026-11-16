@@ -570,6 +570,18 @@ const ESC_SCAN = 0x01;
 const ORIENT_MAP_ICON_PATIENCE = 20;
 
 /**
+ * A map that draws no 楼梯-門 is **closed and opened again** before the patience is spent (operator rule
+ * 2026-11-16: "if cannot read, actually exit open map mode and try again, up to 3 times").
+ *
+ * A redraw puts every glyph back and clears whatever the last interaction left on top of one: on
+ * 2026-11-15 and 2026-11-16 the game's pointer sat on this floor's door with a 自動移動 pill above it, so
+ * the reader saw `harken, hole, hole` for twenty reads and both runs stopped a floor short of the farm.
+ * The rule is three attempts, a few reads each, and then the old patience stop stands.
+ */
+const ORIENT_MAP_ICON_READS_PER_OPEN = 3;
+const ORIENT_MAP_ICON_REOPENS = 3;
+
+/**
  * How long a command that changed nothing stays refused before the route may ask again, ms.
  *
  * "Not re-sent until the farm advances" is right for a *blind* retry, but the farm can only advance
@@ -923,6 +935,8 @@ export class WvdWorld implements World {
   #pageCloseWarned = false;
   /** Ticks in a row with a readable map that carries no 楼梯-门 icon (the orientation's patience). */
   #mapIconWaits = 0;
+  /** How many times this episode has closed and reopened a map that drew no 楼梯-門. */
+  #mapIconReopens = 0;
   /** The pacing primitive for the loop's direct taps (policy/pacing.ts): stable frame, one per pace. */
   #pacer = new Pacer();
   /**
@@ -4125,6 +4139,7 @@ export class WvdWorld implements World {
       case 'arrived':
         this.#stages.release('orient');
         this.#orientRefused = false;
+        this.#mapIconReopens = 0;
         // The cycle's entry is an event the operator's matrix may heal on (healOnEntry).
         this.#healSchedule.enteredFloor();
         this.#host?.log.info(`wvd: on the farm floor (${orient.floor}); the farm takes over`);
@@ -4135,6 +4150,21 @@ export class WvdWorld implements World {
       case 'wait': {
         if (decision.reason !== 'map-icon') return true;
         this.#mapIconWaits += 1;
+        // Close the map and open a fresh one (operator rule 2026-11-16, three times): the redraw puts
+        // every glyph back and clears what a walk left on top of one — the pointer and its 自動移動 pill
+        // are what hid this floor's door for twenty reads on two runs.
+        if (observation.screen === 'dungeonmap'
+          && this.#mapIconWaits >= ORIENT_MAP_ICON_READS_PER_OPEN
+          && this.#mapIconReopens < ORIENT_MAP_ICON_REOPENS) {
+          this.#mapIconReopens += 1;
+          this.#mapIconWaits = 0;
+          this.#host?.log.warn(
+            `wvd: the map drew no 楼梯-门; closing it and opening it again (attempt ${this.#mapIconReopens} of ${ORIENT_MAP_ICON_REOPENS})`,
+          );
+          await this.#commands.escape();
+          await this.#commands.openMap();
+          return true;
+        }
         if (this.#mapIconWaits <= ORIENT_MAP_ICON_PATIENCE) return true;
         const icons = observation.screen === 'dungeonmap'
           ? observation.map.icons.map((icon) => icon.kind).join(', ') || 'none'
@@ -4151,6 +4181,7 @@ export class WvdWorld implements World {
         return true;
       case 'command':
         this.#mapIconWaits = 0;
+        this.#mapIconReopens = 0;
         await this.#orientTo(decision.command, observation.screen);
         return true;
       default:

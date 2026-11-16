@@ -3756,8 +3756,14 @@ describe('the orientation', () => {
     expect(actuator.calls).toEqual([]);
     expect(world.isRunning()).toBe(true);
 
-    for (let index = 0; index < 25; index += 1) { clock.advance(200); await world.tick(); }
+    // Operator rule 2026-11-16: before the patience is spent, the map itself is closed and opened again,
+    // three times — a redraw is what puts a glyph back that the pointer or its pill was hiding.
+    for (let index = 0; index < 45; index += 1) { clock.advance(200); await world.tick(); }
 
+    // Three reopen attempts, each an open-map press (the Esc that closes it goes through the session
+    // actuator, which this harness does not record).
+    const reopened = actuator.calls.filter((call) => call === 'key 34 60').length;
+    expect(reopened).toBe(3);
     expect(world.isRunning()).toBe(false);
     const note = host.pushed.find((pushed) => pushed.event.type === 'wvd.note');
     expect(note?.event.text).toContain('carries no 楼梯-门 icon');
