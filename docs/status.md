@@ -2271,3 +2271,39 @@ disabled button costs nothing; doing nothing cost a run.
 
 Tests: `tests/qte-bar.test.ts` (presses counted, one second attempt, the paced blind poke, the measured
 fallback point) and `tests/world.test.ts` (the spin guard now ends in the poke, not the stall clock).
+
+### 2026-11-17 — the walk is the operator's ladder: click first, toggle only as the retry
+
+Operator's ladder, verbatim: *"1. click the door, if no automove label, press R to switch to pointer
+mode and press again. 2. if automove, click automove. 3. if not, reopen and try only up to three times.
+4. if no, stop and report."*
+
+`automoveToScreen` was pressing `R` **before** every walk, on the 2026-10-24 measurement that a tile
+click is ignored in the default mode. `R` is 切换指针模式 — a **toggle** — and the map remembers the
+mode, so a walk that opened with it turned the mode *off* every second time: the 99-cycle run shows 57
+walks that raised a 自動移動 element and 22 that raised none, and the 22 had nothing wrong with their
+cell. The World kept a `pointerMode` belief to avoid that, but the belief is unobservable (the game drops
+the mode between walks), so it could be wrong in exactly the case that mattered.
+
+The walk now does, in the ladder's order: a 自動移動 element **already standing** over the cell is
+clicked where the game drew it (the previous click raised it and nobody took it); otherwise the glyph is
+clicked where the aim re-finds it, in whatever mode the map is in; a click that raised no element gets
+`R` and **the same click again**; two clicks and no element is the cell refusing the walk. The World
+keeps no pointer-mode state at all.
+
+The **identified-floor memory walk is gone** with it (2026-11-17 ruling, "no computed pixels"): the
+World walked to a 楼梯-門 put back from an offset remembered on an earlier frame, and the pixels it named
+drifted from the door — `956,155`, `1249,525`, `1071,239` against a door at `960,158` — which is the 83
+failed walks in 11 minutes of run 15. `src/policy/map-offset.ts` is deleted with its test, and the exit's
+fallback walks only to a door **this frame draws**; a frame that draws none says so and lets the exit
+key's failure stand.
+
+A map that draws no 楼梯-門 for the orientation's patience is now closed with `Esc` and opened again by
+the policy's own `open-map`, **three times**, and then the session stops with the frame that shows what
+was drawn instead ("the map drew no 楼梯-门 after 3 reopens (icons: …)"). That is the ladder's steps 3
+and 4; the pointer-toggle recovery it replaces could loop forever, which is what stopped run 16.
+
+Tests: `tests/automove.test.ts` (20 tests, including a label already standing being clicked before the
+aim is asked, and no `R` before the first click), `tests/world.test.ts` (the reopen budget and the stop
+with evidence; a walk is two calls now), and `tests/map-offset.test.ts` is deleted.
+

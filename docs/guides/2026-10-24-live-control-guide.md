@@ -211,6 +211,11 @@ party walks. Verified 2026-10-24 night: one click on a dark tile at `(878, 384)`
 `B1F -巨坑-` started the move. Two interactions, and a detector for the element; that is the cost of
 choosing a *specific* tile rather than letting `L` choose.
 
+**By hand, click the icon before you press `R` (operator, 2026-11-17).** `R` is a toggle the map
+remembers, so pressing it first turns the mode *off* on every second walk and the click then selects
+nothing; a click on a chest/door icon raises its `自动移动` label in either mode. The loop's order is
+click → (no label?) `R` → click again → click the label (`automoveToScreen`).
+
 **On the FFXI floors the slow path is the only path for a *chosen* chest (measured 2026-10-24,
 round 4; the key was `L` then and is `E` now).** The route's `move` is `R` → the tile → the element,
 because the key lets the *game* choose the chest. `E` itself does answer on 第三区/第四区 on the

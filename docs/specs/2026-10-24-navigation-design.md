@@ -111,8 +111,11 @@ The party was driven from the title screen into 第四区 by the engine itself (
 Dungeon Select → 第四区-城内2F深处- → minimap). That run falsified three things §3a asserts, so §3a is
 now history, not procedure:
 
-- **A tile click does nothing in the default mode.** The 自动移动 element only appears after pressing
+- **A tile click does nothing in the default mode.** The 自动移动 element appeared only after pressing
   **R (切换指针模式)**. Any navigation step that clicks a tile first must press R first.
+  **Superseded 2026-11-17** by the operator's ladder: click the glyph first, and press `R` only when the
+  click raised no 自動移動 label (`automoveToScreen`, `docs/status.md`). `R` is a toggle the map
+  remembers, so pressing it before every click turned the mode off every second walk.
 - **The element does not appear beside the clicked tile.** It appeared at the **top-left of the map**,
   and it did not activate with a single click, a 2×60 ms engine double-click, a 12 ms native
   double-click, or Enter. The party did not move. **The activation gesture is unknown.**
@@ -260,8 +263,9 @@ what makes 第四区 and the glow frames readable at all: they parsed as **zero 
 
 **Initiating the move.** Identification and initiation meet at one **glyph pixel** (operator rule
 2026-11-15): the map is captured, the chests are template-matched, each chest's pixel is read off
-`MapIcon.screen`, and `automoveToScreen` presses `R`, clicks that pixel and clicks the 自动移动
-element the click raises (§3e). No cell or grid coordinate is part of that path: the pixel is an
+`MapIcon.screen`, and `automoveToScreen` clicks that pixel (and clicks an already standing
+自动移动 element, or toggles `R` and clicks again, per the 2026-11-17 ladder) and then clicks the
+自动移动 element the click raises (§3e). No cell or grid coordinate is part of that path: the pixel is an
 identity handle, and the aim re-identifies the glyph nearest it on a frame captured at tap time,
 because the canvas scrolls (measured 112 px / 3.1 cells between two reads, 2026-11-06). The exit's
 fallback walks to the floor's 楼梯-门 the same way. `tileOnScreen(map, cell)` remains for callers that

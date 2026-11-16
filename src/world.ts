@@ -77,7 +77,6 @@ import { advanceMode, INITIAL_MODE, type ModeMemory } from './policy/mode.ts';
 import { nextPageCloseTries } from './policy/page-episode.ts';
 import { createTrust } from './policy/trust.ts';
 import { sameChestAt } from './policy/chest-pixel.ts';
-import { offsetOf, resolveOffset, type GlyphOffset } from './policy/map-offset.ts';
 import { HealSession, type HealFacts } from './policy/heal-session.ts';
 import { HealSchedule } from './policy/heal-schedule.ts';
 import { CHEST_PROBE_MS, nextChestProbe } from './policy/chest-probe.ts';
@@ -151,10 +150,10 @@ export interface RouteCommands {
    */
   closeRevive(): Promise<ActionResult>;
   /**
-   * Walk to a screen point of the open map: the pointer toggle (only when the caller says it is not
-   * already on), that point's tap, then the 自動移動 element the tap raised. `pointerOn` is the
-   * World's pointer-mode state — R is a toggle, so pressing it blindly turns the mode off half the
-   * time (2026-11-07).
+   * Walk to a screen point of the open map: the 自動移動 element already standing over it, or that
+   * point's tap and then the element the tap raised; a click that raised nothing gets `R` and the
+   * same click again (operator ladder 2026-11-17). The World keeps **no** pointer-mode belief: the
+   * toggle is pressed by the walk, after a click, and nobody can observe the mode between walks.
    *
    * `at` is the **chest glyph's screen pixel** on the frame the decision was read from (operator rule
    * 2026-11-15): an identity handle, not a tap point. The binding re-identifies the walkable glyph
@@ -162,7 +161,7 @@ export interface RouteCommands {
    * 楼梯-門 in the exit fallback — because the map's canvas moves and a pixel re-used blind lands on
    * another glyph (2026-11-06).
    */
-  automoveToScreen(at: Point, pointerOn: boolean | null): Promise<ActionResult>;
+  automoveToScreen(at: Point): Promise<ActionResult>;
   automoveToExit(): Promise<ActionResult>;
   /**
    * 移动至宝箱 (**E** on the open map, measured live 2026-11-09): the game walks the party to a chest
@@ -563,31 +562,36 @@ const RECOVER_STEP_CAP = 3;
 /** Windows set-1 scan code for Esc: the one key the recovery stepper presses (`back`). */
 const ESC_SCAN = 0x01;
 
-/** `R`, 切换指针模式: the map's pointer toggle (the dungeon map's own legend prints it). */
-const POINTER_SCAN = 0x13;
-
 /**
- * How many ticks a readable map that carries no 楼梯-门 icon gets before the orientation stops. The
- * reader can miss the glyph on one frame (live 2026-11-03 22:07: the same floor and party tile as a
- * frame where it was found) — a frame is not a dead end, and twenty ticks are two seconds of looking.
+ * How many ticks a readable map that carries no 楼梯-门 icon gets before the map is closed and opened
+ * again. The reader can miss the glyph on one frame (live 2026-11-03 22:07: the same floor and party
+ * tile as a frame where it was found) — a frame is not a dead end, and twenty ticks are two seconds of
+ * looking.
  */
 const ORIENT_MAP_ICON_PATIENCE = 20;
 
 /**
- * A map that draws no 楼梯-門 is **closed and opened again** before the patience is spent (operator rule
- * 2026-11-16: "if cannot read, actually exit open map mode and try again, up to 3 times").
+ * A map that draws no 楼梯-門 is **closed and opened again** (operator ladder 2026-11-17, step 3: "if
+ * not, reopen and try only up to three times"; step 4: "if no, stop and report").
  *
  * A redraw puts every glyph back and clears whatever the last interaction left on top of one: on
  * 2026-11-15 and 2026-11-16 the game's pointer sat on this floor's door with a 自動移動 pill above it, so
  * the reader saw `harken, hole, hole` for twenty reads and both runs stopped a floor short of the farm.
- * The rule is three attempts, a few reads each, and then the old patience stop stands.
+ * The reopen is `Esc` alone — the map's own 返回 — because the orientation's next tick sees the 3-D
+ * view and opens the map again through the policy, which is the one place that already knows how.
  */
+const ORIENT_REOPENS = 3;
+
+/**
+ * How long the map may take to close after the `Esc` that reopens it, ms. The frames in that window
+ * still carry the old map; the wait's patience must not be spent twice on them, and a second `Esc` on
+ * the 3-D view is not the map's 返回 any more.
+ */
+const REOPEN_SETTLE_MS = 1_500;
+
 /** Ticks a `chest-opening` screen must hold before its own centre is tapped, and the pace after. */
 const OPENING_TAP_AFTER_TICKS = 20;
 const OPENING_TAP_EVERY_MS = 2_000;
-
-/** Consecutive reads of one floor (`titleKey`) that make it identified rather than a lucky frame. */
-const FLOOR_IDENTIFIED_READS = 3;
 
 
 
@@ -945,17 +949,9 @@ export class WvdWorld implements World {
   #pageCloseWarned = false;
   /** Ticks in a row with a readable map that carries no 楼梯-门 icon (the orientation's patience). */
   #mapIconWaits = 0;
-
-  /**
-   * Consecutive successful map reads of one floor (`titleKey`), and which floor they were.
-   *
-   * This is what "the floor is identified" means: the frame's own structure — title, readout, lattice —
-   * read the same floor a few times running. A glyph that a pointer or a pill happens to cover is a fact
-   * about one pixel, not about the floor, so an identified floor is walked from memory rather than
-   * treated as nameless (operator rule 2026-11-17).
-   */
-  #floorKey: string | null = null;
-  #floorReads = 0;
+  /** Reopens spent on a map that draws no 楼梯-门, and when the last one was pressed. */
+  #reopenTries = 0;
+  #reopenAtMs: number | null = null;
   /** The last tap sent into a `chest-opening` that would not move, and whether it was announced. */
   #openingTapAtMs: number | null = null;
   #openingTapWarned = false;
@@ -992,25 +988,6 @@ export class WvdWorld implements World {
    */
   #trust = createTrust();
   #lastMapRead: MapRead | null = null;
-  /**
-   * The last 楼梯-门 this floor's map named, with the floor it was named on (2026-11-14).
-   *
-   * The icon is the mouse fallback for an exit key that changed nothing, but a map frame does not
-   * always carry its icons (live 2026-11-14 17:49: the give-up frame read no `stair-door` at all and
-   * the fallback had nothing to walk to). The floor's way out does not move inside a cycle, so the
-   * last one named on this floor is the one to walk to.
-   *
-   * `at` is the glyph's **screen pixel** on the frame that named it — the same identity handle a
-   * chest walk carries (operator rule 2026-11-15). It is remembered per floor and re-identified at tap
-   * time, never re-tapped blind.
-   */
-  /**
-   * The floor's way out, remembered as an **offset from the frame's anchor** rather than a screen
-   * pixel: the canvas scrolls with the party, so a pixel read on one frame names the wrong glyph on
-   * the next, while the vector from the anchor to the glyph does not move (policy/map-offset.ts,
-   * operator rule 2026-11-16).
-   */
-  #lastStairDoor: { readonly floor: string; readonly offset: GlyphOffset } | null = null;
   #lastIntent: { readonly intent: Intent; readonly atMs: number } | null = null;
   #lastObservation: Observation | null = null;
   /** The recovery's bound: the screen (and page) the steps were spent on, and how many so far. */
@@ -1133,8 +1110,6 @@ export class WvdWorld implements World {
   #lootTaps = 0;
   /** The run's own log: chests and battles, per cycle and in total (operator, 2026-11-07). */
   #stats = new RunStats();
-  /** The map's pointer mode, as last known: null unknown, true on. Reset whenever the map closes. */
-  #pointerMode: boolean | null = null;
   /** The result banner's continue arrow was sent for this visit to the item-claim screen. */
   #lootDismissed = false;
   /** Commands sent and waiting for their screen to answer (one at a time). */
@@ -2421,21 +2396,6 @@ export class WvdWorld implements World {
 
   /** The two counts the route's `RouteState` needs, from the observation that carries them. */
   #track(observation: Observation, now: number): void {
-    // The floor's way out, remembered for the exit fallback (see #lastStairDoor).
-    if (observation.screen === 'dungeonmap') {
-      // The floor is identified by its own structure, held across reads (operator rule 2026-11-17).
-      const key = observation.map.titleKey;
-      this.#floorReads = key !== '' && key === this.#floorKey ? this.#floorReads + 1 : 1;
-      this.#floorKey = key === '' ? null : key;
-      // The glyph's own pixel, not its cell: a frame with no anchor publishes no cell at all, and the
-      // way out is still drawn (operator rule 2026-11-15). Remembered as the vector from the anchor, so
-      // it still names the same glyph after the canvas has scrolled (2026-11-16).
-      const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door');
-      if (stairDoor !== undefined) {
-        const offset = offsetOf(observation.map.anchor, stairDoor.screen);
-        if (offset !== null) this.#lastStairDoor = { floor: observation.map.titleKey, offset };
-      }
-    }
     if (observation.screen === this.#stableScreen) this.#stableCount += 1;
     else {
       this.#stableScreen = observation.screen;
@@ -2871,28 +2831,21 @@ export class WvdWorld implements World {
   async #exitIconFallback(inFlight: InFlight, observation: Observation, now: number): Promise<boolean> {
     if (inFlight.kind !== 'exit' || inFlight.triedFallback) return false;
     if (observation.screen !== 'dungeonmap') return false;
-    // The glyph's screen pixel, plus the floor's remembered one for a frame that draws no glyph: a
-    // map read without an anchor publishes its icons with no cell at all, and the way out is still
-    // drawn (operator rule 2026-11-15).
-    const named = observation.map.icons.find((icon) => icon.kind === 'stair-door');
-    const remembered = this.#lastStairDoor !== null
-      && isExpectedFloor(this.#lastStairDoor.floor, observation.map.titleKey)
-      ? this.#lastStairDoor : null;
-    // A glyph this frame draws is aimed at its own pixel; the floor's remembered 楼梯-門 is put back on
-    // **this** frame from its anchor, never re-used as the pixel it was read at (2026-11-16).
-    const stairDoor = named?.screen ?? (remembered === null ? null : resolveOffset(observation.map.anchor, remembered.offset));
+    // Only a glyph **this frame draws** is walked to: a remembered pixel or offset names a different
+    // glyph once the canvas has scrolled, and the operator's rule (2026-11-17) is that a walk is aimed
+    // at something the map is showing now, never at a point computed from an earlier frame.
+    const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door')?.screen ?? null;
     if (stairDoor === null) {
-      this.#host?.log.warn('wvd: exit changed nothing and this floor has named no 楼梯-门 to walk to');
+      this.#host?.log.warn('wvd: exit changed nothing and this frame draws no 楼梯-门 to walk to');
       return false;
     }
     inFlight.triedFallback = true;
     if (this.#cfg.dryRun) return false;
-    const walked = await this.#commands.automoveToScreen(stairDoor, this.#pointerMode);
+    const walked = await this.#commands.automoveToScreen(stairDoor);
     if (!walked.ok) {
       this.#host?.log.warn(`wvd: the 楼梯-门 walk was refused (${walked.reason}); the exit key's failure stands`);
       return false;
     }
-    this.#pointerMode = true;
     inFlight.sinceMs = now;
     inFlight.evidenceAtMs = now;
     inFlight.signature = null;
@@ -3593,18 +3546,15 @@ export class WvdWorld implements World {
         // (operator rule 2026-11-15). The binding re-identifies that chest on a frame captured at tap
         // time; re-using the decision's pixel blind is what aimed two reachable chests three cells off
         // (2026-11-06). The walk is a direct operation like every other: the pacer decides when it may
-        // be sent, and the pointer mode it starts from is state the World keeps (R is a toggle).
+        // be sent.
         if (!this.#pacer.ready(this.#now())) return;
         this.#pacer.act(this.#now());
-        const walked = await this.#press(
+        await this.#press(
           'move',
           fromScreen,
-          () => this.#commands.automoveToScreen(intent.target, this.#pointerMode),
+          () => this.#commands.automoveToScreen(intent.target),
           intent.target,
         );
-        // A walk that was sent has the map in pointer mode: it pressed R, or was told it was on.
-        // A refused walk leaves the state as it was.
-        if (walked !== null && walked.ok) this.#pointerMode = true;
         return;
       }
       case 'exit':
@@ -4209,6 +4159,9 @@ export class WvdWorld implements World {
       case 'arrived':
         this.#stages.release('orient');
         this.#orientRefused = false;
+        // A floor reached is a floor whose patience starts over.
+        this.#reopenTries = 0;
+        this.#reopenAtMs = null;
         // The cycle's entry is an event the operator's matrix may heal on (healOnEntry).
         this.#healSchedule.enteredFloor();
         this.#host?.log.info(`wvd: on the farm floor (${orient.floor}); the farm takes over`);
@@ -4218,45 +4171,42 @@ export class WvdWorld implements World {
         return false;
       case 'wait': {
         if (decision.reason !== 'map-icon') return true;
-        this.#mapIconWaits += 1;
-        // An **identified floor** is walked from memory (operator rule 2026-11-17): the map has read the
-        // same floor for several frames running, and this floor's 楼梯-門 was read at least once, so its
-        // vector from the anchor still names it even when a pointer or a pill covers the glyph. That is
-        // the case the reopen loop kept re-rolling — the mouse on one tile does not unmake the floor.
-        if (observation.screen === 'dungeonmap'
-          && this.#floorReads >= FLOOR_IDENTIFIED_READS
-          && this.#lastStairDoor !== null
-          && isExpectedFloor(this.#lastStairDoor.floor, observation.map.titleKey)) {
-          const rememberedDoor = resolveOffset(observation.map.anchor, this.#lastStairDoor.offset);
-          if (rememberedDoor !== null) {
-            this.#mapIconWaits = 0;
-            this.#host?.log.info(
-              `wvd: the floor is identified (${this.#floorReads} reads) and its 楼梯-门 is remembered; walking to ${rememberedDoor.x},${rememberedDoor.y} instead of reopening the map`,
-            );
-            await this.#orientTo({ kind: 'stairs', at: rememberedDoor }, observation.screen);
-            return true;
-          }
+        // A map that was just closed for the reopen still draws itself for a frame or two. Those frames
+        // must not spend the patience again (that would press a second `Esc`, and the 3-D view has no
+        // 返回 to give), so the settle window is a wait that costs nothing.
+        if (this.#reopenAtMs !== null) {
+          if (now - this.#reopenAtMs < REOPEN_SETTLE_MS) return true;
+          this.#reopenAtMs = null;
         }
-        // **No session stop on a missing door** (operator rule 2026-11-17): the floor was identified on
-        // the first frames, and a door that was there does not stop existing because our own pointer
-        // came to rest on it. The stop this replaces ("the map carries no 楼梯-门 icon after 20 reads")
-        // ended runs that were one cursor-length away from working.
-        //
-        // So the map is left open and the **pointer is toggled** (`R`, kept by the operator for exactly
-        // this): the cursor is what covers the glyph, the toggle is what moves it, and the door reads on
-        // the frames after it. A map that still draws no door keeps this cycle; the stall clock and the
-        // run's wall bound are the backstops, not a rule that gives up at twenty reads.
+        this.#mapIconWaits += 1;
         if (this.#mapIconWaits >= ORIENT_MAP_ICON_PATIENCE) {
           this.#mapIconWaits = 0;
+          this.#reopenTries += 1;
           const icons = observation.screen === 'dungeonmap'
             ? observation.map.icons.map((icon) => icon.kind).join(', ') || 'none'
             : 'not the map';
+          // The operator's ladder (2026-11-17), steps 3 and 4: a map that draws no door is closed and
+          // opened again, **three times**, and then the session stops and says so with the frame that
+          // shows what was drawn instead. The map is the only surface that names the way out, and a
+          // redraw puts every glyph back and clears whatever the last interaction left on top of one
+          // (2026-11-15/16: a standing 自動移動 pill hid this floor's door for twenty reads and stopped
+          // two runs a floor short of the farm).
+          if (this.#reopenTries > ORIENT_REOPENS) {
+            await this.#stopWithEvidence(
+              session,
+              frame,
+              `the map drew no 楼梯-门 after ${ORIENT_REOPENS} reopens (icons: ${icons})`,
+            );
+            return true;
+          }
           this.#host?.log.warn(
-            `wvd: the map drew no 楼梯-门 (icons: ${icons}); toggling pointer mode so the glyph under the pointer can be read`,
+            `wvd: the map drew no 楼梯-门 (icons: ${icons}); closing it to open it again (${this.#reopenTries}/${ORIENT_REOPENS})`,
           );
-          // `R` is 切换指针模式 (Windows set-1 0x13): the toggle the walk also uses, pressed here for
-          // its other effect — moving the pointer off the glyph it came to rest on.
-          await session.actuator.holdKey(POINTER_SCAN, this.#cfg.pressHoldMs);
+          this.#reopenAtMs = now;
+          // `Esc` is the map's own 返回. One press closes it; the orientation's next tick sees the 3-D
+          // view and the policy opens the map again — the reopen is the policy's, not a second gesture
+          // invented here.
+          await session.actuator.holdKey(ESC_SCAN, this.#cfg.pressHoldMs);
           return true;
         }
         return true;
@@ -4686,9 +4636,13 @@ export class WvdWorld implements World {
         const climbed = await this.#press(
           'move',
           fromScreen,
-          () => this.#commands.automoveToScreen(command.at, this.#pointerMode),
+          () => this.#commands.automoveToScreen(command.at),
         );
-        if (climbed !== null && climbed.ok) this.#pointerMode = true;
+        if (climbed !== null && climbed.ok) {
+          // The door was read and walked to: this floor's reopen budget is unspent again.
+          this.#reopenTries = 0;
+          this.#reopenAtMs = null;
+        }
         return;
       }
       case 'climb': {
@@ -4788,19 +4742,11 @@ export class WvdWorld implements World {
           this.#host?.log.warn(`wvd: the walk was not aimed: ${result.detail ?? 'the map could not be read'}`);
           return result;
         }
-        // A pill that was **drawn** and would not take is not evidence about the mode: pointer mode was
-        // on (that is why the element appeared), and the walk dismissed it with Esc. Flipping the belief
-        // there would press R on the next attempt and turn the mode off behind a tap (2026-11-16).
+        // A pill that was **drawn** and would not take is not evidence about the cell, and the walk
+        // already dismissed it with Esc. It is also not a mode to re-guess: the World keeps no belief
+        // about pointer mode (operator ladder 2026-11-17 — the toggle is pressed after a click, by the
+        // walk itself).
         if (result.reason === 'timeout' && PILL_WOULD_NOT_TAKE.test(result.detail ?? '')) return result;
-        if (result.reason === 'timeout' && this.#pointerMode === true) {
-          // The tap raised no element while the World believed pointer mode was on: the game may drop
-          // the mode between walks. That is evidence the belief is wrong, not that the cell has no path
-          // — flip it and let the route ask once more, which presses R (live 2026-11-07: the chest at
-          // 11,4 was skipped after one such miss).
-          this.#pointerMode = false;
-          this.#host?.log.info('wvd: the walk raised no 自動移動 element with pointer mode believed on; the next attempt presses R');
-          return result;
-        }
         const why = result.detail ?? result.reason;
         this.#skip(target, why);
         return result;

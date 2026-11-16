@@ -279,14 +279,16 @@ const CHEST: Point = { x: 780, y: 648 };
 const POPUP_RISE = 81;
 
 /**
- * The three calls a pointer-mode walk makes, as the fake actuator records them. The tapped point is
- * the chest **glyph's pixel** on the map that is on screen — `target` overrides it for the tests that
- * choose between two chests. Nothing here computes from a cell.
+ * The two calls a walk makes, as the fake actuator records them: the click on the chest **glyph's
+ * pixel** on the map that is on screen, then the 自動移動 element that click raises (this harness has
+ * no frame source, so the element is the measured rise). `target` overrides the point for the tests
+ * that choose between two chests. Nothing here computes from a cell, and nothing presses `R`: the
+ * pointer toggle is the walk's **retry** after a click that raised nothing (operator ladder 2026-11-17).
  */
 function walkCalls(map: MapState, target?: Point, holdMs = 60): string[] {
   const at = target ?? map.icons.find((icon) => icon.kind === 'chest')?.screen;
   if (at === undefined) throw new Error('the fixture map draws no chest');
-  return [`key ${SCAN.R} ${holdMs}`, `tap ${at.x},${at.y}`, `tap ${at.x},${at.y - POPUP_RISE}`];
+  return [`tap ${at.x},${at.y}`, `tap ${at.x},${at.y - POPUP_RISE}`];
 }
 
 /** A walk aimed from the fixture map's own readout. */
@@ -3744,10 +3746,12 @@ describe('the orientation', () => {
     expect(actuator.calls).toEqual(walkCalls(mapOf(farm)));
   });
 
-  it('does not stop on a missing 楼梯-门: it toggles the pointer so the glyph can be read', async () => {
-    // Operator rule 2026-11-17: the floor was identified on the first frames, and a door that was there
-    // does not stop existing because our own pointer came to rest on it. The old stop ("the map carries
-    // no 楼梯-门 icon after 20 reads") ended runs that were one cursor-length from working.
+  it('reopens a map that draws no 楼梯-门 three times, then stops and reports it', async () => {
+    // Operator ladder 2026-11-17, steps 3 and 4: "if not, reopen and try only up to three times"; "if
+    // no, stop and report". A redraw puts every glyph back and clears whatever the last interaction left
+    // on top of one — on 2026-11-15/16 a standing 自動移動 pill hid this floor's door for twenty reads
+    // and stopped two runs a floor short of the farm — so the map is asked three times before the
+    // session gives up, and the give-up carries the frame that shows what was drawn instead.
     const { task } = goalTask();
     const { world, host, actuator, clock } = makeWorld({ observation: mapWith(STRANGER), task });
     await started(world, host);
@@ -3756,16 +3760,16 @@ describe('the orientation', () => {
     expect(actuator.calls).toEqual([]);
     expect(world.isRunning()).toBe(true);
 
-    for (let index = 0; index < 45; index += 1) { clock.advance(200); await world.tick(); }
+    for (let index = 0; index < 120; index += 1) { clock.advance(200); await world.tick(); }
 
-    // Still alive, no session stop, and the map was never closed-and-reopened: the recovery is the
-    // pointer toggle (R, 0x13), which is what moves the cursor off the glyph.
-    expect(world.isRunning()).toBe(true);
-    expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stopped')).toBe(false);
-    const toggles = actuator.calls.filter((call) => call === `key 19 60`).length;
-    expect(toggles).toBeGreaterThan(0);
-    const reopened = actuator.calls.filter((call) => call === 'key 34 60').length;
-    expect(reopened).toBe(0);
+    // `Esc` (the map's own 返回) exactly three times: on a live frame that close is what lets the
+    // orientation's next tick see the 3-D view and open the map again through the policy. The fourth
+    // patience is the ladder's stop.
+    expect(actuator.calls.filter((call) => call === 'key 1 60')).toHaveLength(3);
+    const stopped = host.pushed.filter((pushed) => pushed.event.type === 'wvd.stopped');
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]!.event.text).toContain('楼梯-门');
+    expect(world.isRunning()).toBe(false);
   });
 
   it('does not let the orientation starve the battle panel: the owed confirm is pressed on its unnamed frame', async () => {
@@ -4208,10 +4212,12 @@ describe('the exit goal', () => {
     expect(loop.world.isRunning()).toBe(true);
   });
 
-  it('remembers the 楼梯-门 when the give-up frame names no icon at all', async () => {
-    // Live 2026-11-14 17:49: the map frame the exit gave up on carried no stair-door icon, so the
-    // fallback had nothing to walk to and the leave latched anyway. The floor's way out does not move
-    // inside a cycle, so the last one named on this floor is the one to walk to.
+  it('declines the 楼梯-门 fallback when the give-up frame draws no icon at all', async () => {
+    // Live 2026-11-14 17:49: the map frame the exit gave up on carried no stair-door icon. The fallback
+    // used to walk to a door remembered from an earlier frame — an offset from the anchor, which the
+    // operator retired on 2026-11-17: a point computed from another frame names a different glyph once
+    // the canvas has scrolled (it tapped a harken once). Only a glyph **this frame draws** is walked to,
+    // and a frame that draws none says so.
     const base = farmMap();
     if (base.screen !== 'dungeonmap') throw new Error('the fixture must be the farm map');
     const withStairDoor: Observation = {
@@ -4236,12 +4242,12 @@ describe('the exit goal', () => {
     loop.clock.advance(100);
     await loop.world.tick();                       // F, which changes nothing
     loop.clock.advance(300);
-    await loop.world.tick();                       // the bound: the remembered icon is the fallback
+    await loop.world.tick();                       // the bound: no icon on the frame, so no walk
 
-    // The remembered target is the glyph's screen pixel — (16,26) was the cell, which this path no
-    // longer reads (operator rule 2026-11-15).
-    expect(loop.host.logRecords.some((line) => line.message.includes('walking to the 楼梯-门 at 852,360'))).toBe(true);
-    expect(loop.host.logRecords.some((line) => line.message.includes('exit changed nothing; not sending it again'))).toBe(false);
+    expect(loop.host.logRecords.some((line) => line.message.includes('draws no 楼梯-门 to walk to'))).toBe(true);
+    expect(loop.host.logRecords.some((line) => line.message.includes('walking to the 楼梯-门'))).toBe(false);
+    // Nothing was clicked: the fallback declines instead of tapping a point it remembered.
+    expect(loop.actuator.calls.filter((call) => call.startsWith('tap'))).toEqual([]);
   });
 
   it('taps the matched 归还 on the harken page instead of owning the loop with no driver', async () => {
@@ -4836,7 +4842,7 @@ describe('a chest the party cannot walk to', () => {
     await world.tick();
     clock.advance(5_100);
     await world.tick();
-    expect(actuator.calls.slice(-3)).toEqual(walkCalls(mapOf(twoChests), far));
+    expect(actuator.calls.slice(-2)).toEqual(walkCalls(mapOf(twoChests), far));
     expect(host.logRecords.some((line) => line.message.includes('trying once more'))).toBe(true);
     expect(host.logRecords.some((line) => line.message.includes('skipping it this cycle'))).toBe(true);
   });
@@ -4877,9 +4883,10 @@ describe('a chest the party cannot walk to', () => {
     clock.advance(800);
     await world.tick();
 
-    // Two walks were attempted, neither tapped a point, and nothing was skipped or exited.
-    expect(actuator.calls).toEqual([`key ${SCAN.R} 60`, `key ${SCAN.R} 60`]);
-    expect(host.logRecords.some((line) => line.message.includes('the walk was not aimed'))).toBe(true);
+    // Two walks were attempted, neither tapped a point — and neither pressed `R`: the pointer toggle
+    // is the walk's retry after a click, and an unaimed walk never clicked (ladder 2026-11-17).
+    expect(actuator.calls).toEqual([]);
+    expect(host.logRecords.filter((line) => line.message.includes('the walk was not aimed'))).toHaveLength(2);
     expect(host.logRecords.some((line) => line.message.includes('cannot be walked to'))).toBe(false);
     expect(host.logRecords.some((line) => line.message.includes('skipping it this cycle'))).toBe(false);
     expect(world.isRunning()).toBe(true);

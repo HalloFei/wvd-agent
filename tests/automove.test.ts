@@ -18,7 +18,7 @@ const PRESS_MS = 60;
 /**
  * The `自动移动` banner's measured rise above the clicked tile: 79–84 px across the instances the
  * operator recorded on 2026-10-24. The test pins the tap point, not the constant, so a re-measured
- * offset has to be re-pinned here.
+ * offset has to be re-pinned here. Only the blind path (a caller with no frame source) uses it.
  */
 const POPUP_RISE = 81;
 
@@ -56,8 +56,9 @@ function fakeActuator(...results: ActionResult[]): Actuator & { readonly presses
 }
 
 /**
- * A frame with no room for the element: the confirmation look (2026-11-16) asks again after the click,
- * and a walk that was taken answers with a map that is closing — never with the pill still drawn.
+ * A frame with no room for the element: the standing look (2026-11-17) finds nothing to click, the
+ * look after a click finds nothing raised, and the confirm's proof sees a map that is closing — never
+ * the pill still drawn.
  */
 const NO_ELEMENT_FRAME: Frame = {
   atMs: 0,
@@ -65,6 +66,25 @@ const NO_ELEMENT_FRAME: Frame = {
   height: 200,
   toRgba: async (): Promise<RgbaImage> => ({ data: new Uint8Array(200 * 200 * 4).fill(255), width: 200, height: 200 }),
 };
+
+/**
+ * A frame source the walk looks through, one look per call. The walk looks three times: before the
+ * click (is an element already standing?), after it (what did the click raise?), and after the confirm
+ * (was that tap taken?). The last frame repeats, so a test that stages one frame says "this is all the
+ * walk will ever see".
+ */
+function frames(...queued: Frame[]): () => Promise<Frame> {
+  let index = 0;
+  return async () => queued[Math.min(index++, queued.length - 1)]!;
+}
+
+/** A frame from a committed live capture: the map and whatever the game drew on it. */
+async function liveFrame(path: string): Promise<Frame> {
+  const bytes = await readFile(new URL(path, import.meta.url));
+  const decoded = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true });
+  const image = { data: new Uint8Array(decoded.data), width: decoded.width, height: decoded.height };
+  return { atMs: 1_000, width: decoded.width, height: decoded.height, toRgba: async () => image };
+}
 
 /** A foreground refusal, the failure the chain must never swallow. */
 const REJECTED: ActionResult = { ok: false, reason: 'rejected', detail: 'not-foreground' };
@@ -118,35 +138,73 @@ describe('the automove command chain (navigation §3d)', () => {
     expect(actuator.presses).toEqual([{ scan: SCAN.destination, holdMs: PRESS_MS }]);
   });
 
-  it('walks to a chest in pointer mode: R, the glyph, then the popup above it', async () => {
-    // navigation §3c/§3d, measured 2026-10-24: a tile click does nothing until R toggles pointer
-    // mode, and the 自动移动 element it raises is the second, confirming tap.
+  it('clicks the glyph the aim re-finds, then the label that click raised', async () => {
+    // The operator's ladder (2026-11-17), steps 1 and 2: the click on the glyph comes first, in
+    // whatever mode the map is in, and the 自動移動 element it raises is the second, confirming tap.
     vi.useFakeTimers();
+    const frame = await liveFrame('../testdata/nav-2026-11-02-automove/element-over-neighbour-cell.jpg');
     const actuator = fakeActuator();
-    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, aimAt(TILE));
-
-    // Pointer mode first: a tile click in the default mode is ignored by the game.
-    await vi.advanceTimersByTimeAsync(0);
-    expect(actuator.presses).toEqual([{ scan: SCAN.pointer, holdMs: PRESS_MS }]);
+    // The pixel the aim re-identifies the glyph at, on the live frame: the pill is drawn over it.
+    const tile = { x: 1_248, y: 766 };
+    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, {
+      locate: async () => tile,
+      capture: frames(NO_ELEMENT_FRAME, frame, NO_ELEMENT_FRAME),
+    });
 
     await vi.advanceTimersByTimeAsync(5_000);
     await expect(walking).resolves.toEqual({ ok: true });
+    // No R: the click worked, so nothing needed toggling.
+    expect(actuator.presses).toEqual([]);
     expect(actuator.calls).toEqual([
-      { kind: 'key', scan: SCAN.pointer, holdMs: PRESS_MS },
-      { kind: 'tap', at: TILE },
-      { kind: 'tap', at: { x: TILE.x, y: TILE.y - POPUP_RISE } },
+      { kind: 'tap', at: tile },
+      { kind: 'tap', at: { x: 1_212, y: 690 } },
     ]);
   });
 
-  it('stops after R when the pointer toggle is rejected, and returns it unchanged', async () => {
-    const actuator = fakeActuator(REJECTED);
-    await expect(automoveToScreen(actuator, CHEST, PRESS_MS, aimAt(TILE))).resolves.toBe(REJECTED);
-    expect(actuator.calls).toEqual([{ kind: 'key', scan: SCAN.pointer, holdMs: PRESS_MS }]);
+  it('clicks the label that is already standing before it aims at anything', async () => {
+    // The label a previous click raised and nobody took **is** the walk: it sits over the cell it
+    // selected, and clicking it is the only gesture that walks there without computing where the cell
+    // is. Aiming first would click the glyph under the label — the cell it covers — and raise nothing.
+    vi.useFakeTimers();
+    const frame = await liveFrame('../testdata/nav-2026-11-02-automove/element-over-neighbour-cell.jpg');
+    const actuator = fakeActuator();
+    const asked: Point[] = [];
+    // The decision's pixel is the cell the standing label sits over — the same door, one cycle later.
+    const cell = { x: 1_248, y: 766 };
+    const walking = automoveToScreen(actuator, cell, PRESS_MS, {
+      locate: async (near) => {
+        asked.push(near);
+        return TILE;
+      },
+      capture: frames(frame, NO_ELEMENT_FRAME),
+    });
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(walking).resolves.toEqual({ ok: true });
+    // The aim was never asked: a standing label needs no glyph re-identified.
+    expect(asked).toEqual([]);
+    expect(actuator.calls).toEqual([{ kind: 'tap', at: { x: 1_212, y: 690 } }]);
+  });
+
+  it('returns a rejected pointer toggle unchanged, after the click raised no label', async () => {
+    // The ladder's step 3 is the only place R is pressed: after a click that raised nothing.
+    vi.useFakeTimers();
+    const actuator = fakeActuator({ ok: true }, REJECTED);
+    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, {
+      locate: async () => TILE,
+      capture: frames(NO_ELEMENT_FRAME),
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(walking).resolves.toBe(REJECTED);
+    expect(actuator.calls).toEqual([
+      { kind: 'tap', at: TILE },
+      { kind: 'key', scan: SCAN.pointer, holdMs: PRESS_MS },
+    ]);
   });
 
   it('returns a rejected chest tap unchanged and never taps the popup', async () => {
     vi.useFakeTimers();
-    const actuator = fakeActuator({ ok: true }, REJECTED);
+    const actuator = fakeActuator(REJECTED);
     const walking = automoveToScreen(actuator, CHEST, PRESS_MS, aimAt(TILE));
     await vi.advanceTimersByTimeAsync(5_000);
     await expect(walking).resolves.toBe(REJECTED);
@@ -156,7 +214,7 @@ describe('the automove command chain (navigation §3d)', () => {
 
   it('returns a rejected popup tap unchanged', async () => {
     vi.useFakeTimers();
-    const actuator = fakeActuator({ ok: true }, { ok: true }, REJECTED);
+    const actuator = fakeActuator({ ok: true }, REJECTED);
     const walking = automoveToScreen(actuator, CHEST, PRESS_MS, aimAt(TILE));
     await vi.advanceTimersByTimeAsync(5_000);
     await expect(walking).resolves.toBe(REJECTED);
@@ -190,9 +248,13 @@ describe('the automove command chain (navigation §3d)', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     await expect(opening).resolves.toEqual({ ok: true });
     await automoveToExit(actuator, configured);
-    const tileWalk = automoveToScreen(actuator, CHEST, configured, aimAt(TILE));
+    // A walk whose click raised nothing is the one that presses R, so it carries the configured hold.
+    const tileWalk = automoveToScreen(actuator, CHEST, configured, {
+      locate: async () => TILE,
+      capture: frames(NO_ELEMENT_FRAME),
+    });
     await vi.advanceTimersByTimeAsync(5_000);
-    await expect(tileWalk).resolves.toEqual({ ok: true });
+    await expect(tileWalk).resolves.toMatchObject({ ok: false, reason: 'timeout' });
 
     expect(actuator.presses).toEqual([
       { scan: SCAN.destination, holdMs: configured },
@@ -207,30 +269,23 @@ describe('the automove command chain (navigation §3d)', () => {
 // ---------------------------------------------------------------------------------------------
 
 describe('the 自動移動 element', () => {
-  /** A frame from a committed live capture. */
-  async function liveFrame(path: string): Promise<Frame> {
-    const bytes = await readFile(new URL(path, import.meta.url));
-    const decoded = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true });
-    const image = { data: new Uint8Array(decoded.data), width: decoded.width, height: decoded.height };
-    return { atMs: 1_000, width: decoded.width, height: decoded.height, toRgba: async () => image };
-  }
-
   it('taps the pill where the game drew it, not 81 px above the cell', async () => {
     // Live 2026-11-02, the cell north of the party: a tap at (1248,766) raised the pill, whose glyph
     // sits 36 px left of and 78 px above the tap. The old fixed rise would have tapped (1248,685).
     const frame = await liveFrame('../testdata/nav-2026-11-02-automove/element-over-neighbour-cell.jpg');
     const actuator = fakeActuator();
     const tile = { x: 1_248, y: 766 };
-    // The click took it: the map closes, and the frame the confirm looks at (2026-11-16) no longer
-    // draws the pill.
-    let looks = 0;
+    vi.useFakeTimers();
 
-    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
+    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => tile,
-      capture: async () => (looks++ === 0 ? frame : NO_ELEMENT_FRAME),
+      // The standing look sees no label, the click raises one, and the confirm's proof sees the map
+      // closing — the pill was taken.
+      capture: frames(NO_ELEMENT_FRAME, frame, NO_ELEMENT_FRAME),
     });
+    await vi.advanceTimersByTimeAsync(5_000);
 
-    expect(result).toEqual({ ok: true });
+    await expect(walking).resolves.toEqual({ ok: true });
     expect(actuator.taps).toEqual([tile, { x: 1_212, y: 690 }]);
   });
 
@@ -243,15 +298,18 @@ describe('the 自動移動 element', () => {
     const frame = await liveFrame('../testdata/nav-2026-11-02-automove/element-over-neighbour-cell.jpg');
     const actuator = fakeActuator();
     const tile = { x: 1_248, y: 766 };
+    vi.useFakeTimers();
 
-    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
+    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => tile,
-      capture: async () => frame,
+      // Nothing standing, the click raises it, and it is still drawn after both taps.
+      capture: frames(NO_ELEMENT_FRAME, frame, frame, frame),
     });
+    await vi.advanceTimersByTimeAsync(10_000);
 
     const pill = { x: 1_212, y: 690 };
+    await expect(walking).resolves.toMatchObject({ ok: false, reason: 'timeout' });
     expect(actuator.taps).toEqual([tile, pill, pill]);
-    expect(result).toMatchObject({ ok: false, reason: 'timeout' });
     // Esc last: the selection is dismissed, so the glyph under it can be read again.
     expect(actuator.presses.at(-1)).toEqual({ scan: 0x01, holdMs: PRESS_MS });
   });
@@ -264,39 +322,39 @@ describe('the 自動移動 element', () => {
     const frame = await liveFrame('../testdata/nav-2026-11-03-stairdoor-pill/pill-below-cell.jpg');
     const actuator = fakeActuator();
     const tile = { x: 960, y: 158 };
-    let looks = 0;
+    vi.useFakeTimers();
 
-    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
+    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => tile,
-      capture: async () => (looks++ === 0 ? frame : NO_ELEMENT_FRAME),
+      capture: frames(NO_ELEMENT_FRAME, frame, NO_ELEMENT_FRAME),
     });
+    await vi.advanceTimersByTimeAsync(5_000);
 
-    expect(result).toEqual({ ok: true });
+    await expect(walking).resolves.toEqual({ ok: true });
     // The pill's glyph is 77 px *below* the tap here; the measured chest band cannot reach it.
     expect(actuator.taps).toHaveLength(2);
     expect(actuator.taps[1]).toEqual({ x: 924, y: 235 });
   });
 
-  it('refuses a cell whose tap raised no element, and never taps a second time', async () => {
+  it('refuses a cell whose tap raised no element: one pointer toggle and the same click again', async () => {
     // The same map with no pill: the chest cell at (924,154) is 18 rows up, the game has no path.
     const frame = await liveFrame('../testdata/nav-2026-11-02-4f-top-edge/map-player-20-5.jpg');
     const actuator = fakeActuator();
     const tile = { x: 1_248, y: 766 };
+    vi.useFakeTimers();
 
-    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, {
+    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, {
       locate: async () => tile,
-      capture: async () => frame,
+      capture: frames(frame),
     });
+    await vi.advanceTimersByTimeAsync(10_000);
 
-    expect(result).toMatchObject({ ok: false, reason: 'timeout' });
-    // Operator rule 2026-11-17, which replaces the old "no second R": a click that raises no label gets
-    // **one pointer toggle and the same click again**, because the first click can land while the map is
-    // not in the mode that selects a cell. Two taps, one toggle, and still no label means the cell has
-    // no path — and the rise is never tapped blind when the caller can look.
+    await expect(walking).resolves.toMatchObject({ ok: false, reason: 'timeout' });
+    // Operator ladder 2026-11-17: the click goes first, and a click that raised no label gets **one**
+    // pointer toggle and the same click again. Two clicks, one toggle, and still no label means the
+    // cell has no path — and the rise is never tapped blind when the caller can look.
     expect(actuator.taps).toEqual([tile, tile]);
-    // Two toggles: the one the walk sends before its first click when the caller does not know the mode,
-    // and the one the retry sends after a click that raised nothing.
-    expect(actuator.presses.filter((press) => press.scan === SCAN.pointer)).toHaveLength(2);
+    expect(actuator.presses).toEqual([{ scan: SCAN.pointer, holdMs: PRESS_MS }]);
   });
 });
 
@@ -323,18 +381,24 @@ describe('aiming the walk', () => {
     expect(result).toMatchObject({ ok: false, reason: 'unavailable' });
     expect((result as { detail?: string }).detail).toContain('not aimed');
     expect(actuator.taps).toEqual([]);
-    // One pointer toggle, never a blind tap of the rise.
-    expect(actuator.presses).toEqual([{ scan: SCAN.pointer, holdMs: PRESS_MS }]);
+    // No toggle either: nothing was clicked, so nothing can be said about the mode.
+    expect(actuator.presses).toEqual([]);
   });
 
-  it('presses no R when the caller already knows pointer mode is on', async () => {
-    // Pointer mode is a toggle the map remembers: a second R turns it off and the tap selects nothing.
-    // Live 2026-11-07 the World pressed it twice inside one walk and the chest was skipped.
+  it('never presses R before the first click', async () => {
+    // Pointer mode is a toggle the map remembers, and the World no longer keeps a belief about it: a
+    // walk that opened with R turned the mode **off** every second time (the 99-cycle run measured 57
+    // walks that worked against 22 that raised nothing). The click is the observable.
+    vi.useFakeTimers();
+    const frame = await liveFrame('../testdata/nav-2026-11-02-automove/element-over-neighbour-cell.jpg');
     const actuator = fakeActuator();
-    const result = await automoveToScreen(actuator, CHEST, PRESS_MS, aimAt(TILE), true);
-    expect(result).toEqual({ ok: true });
+    const walking = automoveToScreen(actuator, CHEST, PRESS_MS, {
+      locate: async () => ({ x: 1_248, y: 766 }),
+      capture: frames(NO_ELEMENT_FRAME, frame, NO_ELEMENT_FRAME),
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(walking).resolves.toEqual({ ok: true });
     expect(actuator.presses).toEqual([]);
-    expect(actuator.taps).toEqual([TILE, { x: TILE.x, y: TILE.y - POPUP_RISE }]);
   });
 
   it('aims exactly once, at the chest the decision named: the point it re-finds is the point it taps', async () => {
@@ -366,8 +430,8 @@ describe('aiming the walk', () => {
     });
     expect(result).toMatchObject({ ok: false, reason: 'unavailable' });
     expect((result as { detail?: string }).detail).toContain('could not be read');
-    // The chest is tapped once; no rise is tapped blind, and no second R is pressed.
+    // The chest is tapped once; no rise is tapped blind, and no toggle is pressed.
     expect(actuator.taps).toEqual([tile]);
-    expect(actuator.presses.filter((press) => press.scan === SCAN.pointer)).toHaveLength(1);
+    expect(actuator.presses).toEqual([]);
   });
 });

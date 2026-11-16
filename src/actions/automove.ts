@@ -6,10 +6,11 @@
  * - from the 3D view, `G` opens the menu and a second `G` opens the dungeon map;
  * - on the map, the exit key (`Shift`; it was `F` before the operator's 2026-11-14 key change) is a
  *   command and the game does the walking;
- * - on the map, a **chest** is walked to in pointer mode: `R` (切换指针模式), a click on the chest
- *   glyph's own pixel, and a click on the 自动移动 element that click raises. The map is captured, the
- *   chests template-matched, and the chosen glyph clicked where it is drawn (operator rule 2026-11-15):
- *   no cell or grid coordinate is part of the gesture.
+ * - on the map, a **chest** is walked to by clicking the chest glyph's own pixel and then the
+ *   自动移动 element the click raises; a click that raises nothing gets `R` (切换指针模式) and the same
+ *   click again (operator ladder 2026-11-17). The map is captured, the chests template-matched, and the
+ *   chosen glyph clicked where it is drawn (operator rule 2026-11-15): no cell or grid coordinate, and
+ *   no computed pixel, is part of the gesture.
  *
  * `E` (移动至宝箱) is the game's own chest walk, and it **does** answer on the FFXI farm floor:
  * measured live 2026-11-09 (the legend prints E there; one press closed the map and the screen came
@@ -170,65 +171,62 @@ export async function openMapByMinimap(actuator: Actuator): Promise<ActionResult
 }
 
 /**
- * Walk to a chest on the open dungeon map: `R` (切换指针模式), the chest glyph re-identified on a
- * frame captured **now**, then the 自动移动 element the game raises above it. The map closes and the
- * party walks; the game does the pathing, fights what it meets and never leaves the floor.
+ * Walk to a cell on the open dungeon map — **the label first, the pointer toggle only as the retry**.
  *
- * `at` is the chest glyph's screen pixel on the frame the decision was read from — an identity handle,
- * not a tap point (operator rule 2026-11-15). Where that chest is *now* is the map's answer, not the
- * decision's, so `aim.locate` is asked for the glyph nearest `at` after the mode toggle; a pixel is
- * never re-used blind (the canvas scrolls: measured 112 px / 3.1 cells between two reads, 2026-11-06).
- * The selection then has to be *verified*: the frame after the tap says whether the game raised the
- * pill, opened a prompt or did nothing — and a frame nobody could read is never "no path".
- * A click in the default mode is ignored by the game, so the pointer toggle is not optional; it is
- * also a **toggle**, so the caller says whether it is already on (`pointerOn`) and R is not pressed
- * blindly (2026-11-07).
+ * The operator's ladder (2026-11-17) is the game's own interaction, in the order it happens:
+ *
+ * 1. a 自動移動 element **already on the map** is the walk: the previous click raised it and nobody
+ *    took it, so it is clicked where the game drew it. This is the one gesture that walks to a cell
+ *    without anybody computing where the cell is;
+ * 2. otherwise the glyph is clicked where the aim re-finds it, in **whatever mode the map is in** —
+ *    the operator's own taps on an icon raise the element without pressing anything first;
+ * 3. a click that raised no element gets `R` (切换指针模式) and **the same click again**: the first one
+ *    can land while the map is not in the mode that selects a cell;
+ * 4. two clicks and no element is the cell refusing the walk, reported as a timeout.
+ *
+ * `R` is therefore pressed **after** a click, never before one. Pressing it first was the run's own
+ * coin-flip: the map remembers the mode, so a walk that began with `R` turned the mode **off** every
+ * second time and the click that followed selected nothing — measured as 57 walks that worked against
+ * 22 that raised no element in the 99-cycle run. A toggle nobody can observe must not be pressed on a
+ * guess; the click is the observable, and only its silence moves the toggle.
+ *
+ * `at` is the cell's screen pixel on the frame the decision was read from — an identity handle, not a
+ * tap point (operator rule 2026-11-15). The canvas scrolls with the party, so the glyph is re-found on
+ * a frame captured **now**; a pixel is never re-used blind (measured 112 px / 3.1 cells between two
+ * reads, 2026-11-06). The selection then has to be *verified*: the frame after the tap says whether the
+ * game raised the pill — and a frame nobody could read is never "no path".
  */
 export async function automoveToScreen(
   actuator: Actuator,
   at: Point,
   holdMs: number = DEFAULT_HOLD_MS,
   aim?: AutoMoveAim,
-  pointerOn: boolean | null = null,
 ): Promise<ActionResult> {
   if (aim === undefined) {
     // Without a map reader there is no glyph to re-find, and a walk nobody aimed must not be read as
     // a chest the game refuses (2026-11-06). The wiring always hands one in.
     return unaimed(at, 'no map reader');
   }
-  // Pointer mode is a **toggle**, not a switch: pressing R when it is already on turns it off, and the
-  // click then selects nothing (live 2026-11-03 22:04). The caller tracks the state — the World
-  // resets it whenever the map closes — so R is pressed only when it is known off or unknown.
-  if (pointerOn !== true) {
-    const pointer = await press(actuator, SCAN.pointer, holdMs);
-    if (!pointer.ok) return pointer;
-    await settle(POINTER_SETTLE_MS);
+  if (aim.capture === undefined) {
+    // A caller that cannot look keeps the measured rise: one click, then the element that click is
+    // expected to raise. Blind, but it is all it has.
+    return blindWalk(actuator, at, aim);
   }
-
+  // 1. The element the last click left standing. Tapping it is the same gesture as tapping the one this
+  // walk raises, and it is what un-covers the glyph under it — an element nobody clicked is what made
+  // the 楼梯-門 of 第三区-城内2F unreadable for twenty reads and stopped two runs (2026-11-15/16).
+  const standing = await standingElement(aim, at);
+  if (standing !== null) return confirmElement(actuator, aim, at, standing, holdMs);
+  // 2. The glyph the decision named, re-identified on a frame captured now.
   const located = await aim.locate(at);
   if (located === null) return unaimed(at, 'the chest glyph could not be re-identified on this frame');
   const tile = await actuator.tap(located);
   if (!tile.ok) return tile;
-  if (aim.capture === undefined) {
-    // A caller that cannot look keeps the measured rise: blind, but it is all it has.
-    await settle(POPUP_SETTLE_MS);
-    return actuator.tap({ x: located.x, y: located.y - POPUP_RISE_PX });
-  }
-  // The selection's own frames answer, in order: the pill, a prompt the tap opened, or nothing. There
-  // is **no second R** — the old retry toggled pointer mode off behind a tap that had worked, and a
-  // failed capture during its 1.2 s poll was indistinguishable from "the chest has no path" (live
-  // 2026-11-07 00:10: the chest at 11,4 was skipped while the JPEG worker was dying).
   const found = await waitForElement(aim, located);
   if (found.kind === 'unreadable') return unreadableAfterTap();
   if (found.element !== null) return confirmElement(actuator, aim, located, found.element, holdMs);
-  // Nothing was drawn within the wait — but the game may still draw one a beat later, and an element
-  // nobody clicked is what covers the glyph under it (2026-11-15, 2026-11-16: the 楼梯-門 of
-  // 第三区-城内2F went unreadable and stopped two runs). `Esc` dismisses whatever selection stands,
-  // so the map this walk leaves behind is one that can be read again.
-  // The click raised no label: toggle the pointer and click the same place again (operator rule
-  // 2026-11-17: click the door, if no label press R to switch mode and press again). The first click
-  // can land while the map is not in the mode that selects a cell, and R is what changes that; the
-  // click itself is unchanged — the same place, one mode later.
+  // 3. The click raised no label: toggle the pointer and click the same place again (operator ladder
+  // 2026-11-17). The click itself is unchanged — the same place, one mode later.
   const toggled = await press(actuator, SCAN.pointer, holdMs);
   if (!toggled.ok) return toggled;
   await settle(POINTER_SETTLE_MS);
@@ -237,7 +235,28 @@ export async function automoveToScreen(
   const second = await waitForElement(aim, located);
   if (second.kind === 'unreadable') return unreadableAfterTap();
   if (second.element !== null) return confirmElement(actuator, aim, located, second.element, holdMs);
+  // 4. Two clicks, one toggle, no element: the cell has no path from where the party stands.
   return { ok: false, reason: 'timeout', detail: 'the selection raised no 自動移動 element' };
+}
+
+/** The walk with no frame source: the click, and the rise the element was measured at. */
+async function blindWalk(actuator: Actuator, at: Point, aim: AutoMoveAim): Promise<ActionResult> {
+  const located = await aim.locate(at);
+  if (located === null) return unaimed(at, 'the chest glyph could not be re-identified on this frame');
+  const tile = await actuator.tap(located);
+  if (!tile.ok) return tile;
+  await settle(POPUP_SETTLE_MS);
+  return actuator.tap({ x: located.x, y: located.y - POPUP_RISE_PX });
+}
+
+/**
+ * The 自動移動 element already on the map, if one is drawn over `near` — the label a previous click
+ * raised and nobody took. `null` when the frame cannot be read as well as when none is drawn: before a
+ * click that silence is no evidence about anything, and the walk goes on to click.
+ */
+async function standingElement(aim: AutoMoveAim, near: Point): Promise<Point | null> {
+  const looked = await lookForElement(aim, near);
+  return looked.kind === 'looked' ? looked.element : null;
 }
 
 /**

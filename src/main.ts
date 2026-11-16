@@ -334,9 +334,9 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       // is there"): every walk that ends without an element leaves the **last frame it looked at** in
       // `.tmp/walk-fail/`. A picture beats an inference — if the label is on it, the finder is wrong; if
       // it is not, the tap was.
-      automoveToScreen: async (at, pointerOn) => {
+      automoveToScreen: async (at) => {
         const session = live;
-        if (session === null) return automoveToScreen(actuator, at, pressHoldMs(), undefined, pointerOn);
+        if (session === null) return automoveToScreen(actuator, at, pressHoldMs());
         let lastFrame: Frame | null = null;
         const result = await automoveToScreen(actuator, at, pressHoldMs(), {
           locate: async (near) => {
@@ -373,7 +373,7 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
             lastFrame = frame;
             return frame;
           },
-        }, pointerOn);
+        });
         // The compiler cannot see the assignment inside the capture callback, so the read is widened
         // explicitly rather than narrowed to `never`.
         const failFrame = lastFrame as Frame | null;
