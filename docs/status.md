@@ -2340,3 +2340,10 @@ it, ~0.2 s when the pill is there and the scan stops on it.
 Cycle 1 2m36s (2 chests), cycle 2 1m54s (2 chests), cycle 3 4m14s (3 chests, the exit, the inn rest) —
 9 minutes for the run against 80 s of nothing before it.
 
+
+**Run 19, the same code started from the town instead of the map (`.tmp/runs/2026-11-17-3c19`): 3 of 3
+cycles, exit 0.** `chests 7 (avg 15.6 s); battles 2 (avg 19.3 s)`, 9 walks, **0 "could not move"**, 0
+reopens — cycle 1 2 chests (one 29.2 s battle), cycle 2 3 chests, cycle 3 2 chests, 10 minutes end to
+end. Two consecutive complete runs on the ladder, 14 chests over 18 walks and not one walk failure, is
+what the walk was supposed to look like; the runs before it stopped on the walk itself.
+
