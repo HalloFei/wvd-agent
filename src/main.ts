@@ -59,13 +59,18 @@ import { WvdWorld, type SessionOpen, type WvdSession } from './world.ts';
 
 /**
  * How far the pixel the decision named may be from the glyph on the frame captured at tap time, in
- * device pixels, and still be that glyph. The map canvas scrolls between reads (measured 112 px / 3.1
- * cells in 2026-11-06), and two different glyphs are a lattice step (36 px) or more apart, so 80 px
- * re-identifies the same glyph on a scrolled frame while a frame with no such glyph that near answers
- * null. The farm's walk is a chest (operator rule 2026-11-15); the same gesture walks to the floor's
- * 楼梯-門 in the exit fallback, so both walkable kinds are re-identified — and nothing else is tapped.
+ * device pixels, and still be that glyph. The farm's walk is a chest (operator rule 2026-11-15); the
+ * same gesture walks to the floor's 楼梯-門 in the exit fallback, so both walkable kinds are
+ * re-identified — and nothing else is tapped.
+ *
+ * It is **under one lattice step** (36 px) on purpose. Two glyphs are always a cell or more apart, so
+ * a radius smaller than a cell can only ever answer with the glyph that was named: a target that has
+ * scrolled away answers null, and the World's existing "not aimed" path re-perceives and aims again.
+ * At 80 px (until 2026-11-16) a stale remembered point snapped onto a *neighbouring* glyph — the exit
+ * fallback tapped a harken 72 px from the door it meant, the tap raised no 自動移動 element, and the
+ * walk was reported as a refusal of a cell nobody had aimed at, twelve times in a row.
  */
-const GLYPH_AIM_RADIUS_PX = 80;
+const GLYPH_AIM_RADIUS_PX = 30;
 
 export interface WvdComposition {
   /** The live `worlds.wvd` section. Keys are read per decision; nothing is copied into a module. */
