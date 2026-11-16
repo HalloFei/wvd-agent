@@ -289,11 +289,14 @@ describe('the 自動移動 element', () => {
     });
 
     expect(result).toMatchObject({ ok: false, reason: 'timeout' });
-    // One tap, one pointer press, and no second R: the old retry pressed R again — a toggle — behind a
-    // tap that had already been answered, which is how a working walk turned its own mode off
-    // (2026-11-07). The *rise* is never tapped blind when the caller can look.
-    expect(actuator.taps).toEqual([tile]);
-    expect(actuator.presses.filter((press) => press.scan === SCAN.pointer)).toHaveLength(1);
+    // Operator rule 2026-11-17, which replaces the old "no second R": a click that raises no label gets
+    // **one pointer toggle and the same click again**, because the first click can land while the map is
+    // not in the mode that selects a cell. Two taps, one toggle, and still no label means the cell has
+    // no path — and the rise is never tapped blind when the caller can look.
+    expect(actuator.taps).toEqual([tile, tile]);
+    // Two toggles: the one the walk sends before its first click when the caller does not know the mode,
+    // and the one the retry sends after a click that raised nothing.
+    expect(actuator.presses.filter((press) => press.scan === SCAN.pointer)).toHaveLength(2);
   });
 });
 

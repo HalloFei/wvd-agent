@@ -225,7 +225,18 @@ export async function automoveToScreen(
   // nobody clicked is what covers the glyph under it (2026-11-15, 2026-11-16: the 楼梯-門 of
   // 第三区-城内2F went unreadable and stopped two runs). `Esc` dismisses whatever selection stands,
   // so the map this walk leaves behind is one that can be read again.
-  await press(actuator, ESC_SCAN, holdMs);
+  // The click raised no label: toggle the pointer and click the same place again (operator rule
+  // 2026-11-17: click the door, if no label press R to switch mode and press again). The first click
+  // can land while the map is not in the mode that selects a cell, and R is what changes that; the
+  // click itself is unchanged — the same place, one mode later.
+  const toggled = await press(actuator, SCAN.pointer, holdMs);
+  if (!toggled.ok) return toggled;
+  await settle(POINTER_SETTLE_MS);
+  const again = await actuator.tap(located);
+  if (!again.ok) return again;
+  const second = await waitForElement(aim, located);
+  if (second.kind === 'unreadable') return unreadableAfterTap();
+  if (second.element !== null) return confirmElement(actuator, aim, located, second.element, holdMs);
   return { ok: false, reason: 'timeout', detail: 'the selection raised no 自動移動 element' };
 }
 
