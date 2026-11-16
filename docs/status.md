@@ -2307,3 +2307,36 @@ Tests: `tests/automove.test.ts` (20 tests, including a label already standing be
 aim is asked, and no `R` before the first click), `tests/world.test.ts` (the reopen budget and the stop
 with evidence; a walk is two calls now), and `tests/map-offset.test.ts` is deleted.
 
+
+### 2026-11-17 — run 17 stopped in 80 s, and the label was on the screen the whole time
+
+The first run on the ladder (`.tmp/runs/2026-11-17-3c17`) clicked the 楼梯-门 of 第三区-城内2F and the
+game raised its 自動移動 label — the frame the walk left in `.tmp/walk-fail/` shows it standing ~90 px
+below the door — but the walk reported "the selection raised no 自動移動 element" four times, pressed
+`R`, clicked again, failed again, and left the cursor parked on the door. The door then stopped being
+read (`icons: harken, hole, chest, chest, hole`), the orientation spent its three reopens and stopped:
+*the map drew no 楼梯-门 after 3 reopens*. Moving the cursor off the door with one inert click at
+`(60,1040)` made the door read again immediately — the coverage was the cursor and the pill, not the
+map.
+
+**The label was inside the search band. The matcher could not see it there.** On that frame the whole
+280×180 band scores at most **0.43** for the pill; a 120×120 tile of the same pixels scores **0.89**, and
+a 60×60 tile **0.886**. `findTemplate` refines only its four best coarse placements per scale, and a map
+of white walls, arrows and doorways outbids a 24-pixel glyph in a wide window. The 2026-11-03 frame is
+worse: its pill is the **sixteenth**-best coarse placement of its own tile (0.61 with four, 0.84 with
+sixteen).
+
+So `findAutoMoveElement` searches each band in **overlapping 120-px tiles** (a half-tile step keeps a
+glyph on a seam whole) and `findTemplate` takes `maxCandidates` (default 4 — the UI templates' value;
+the element finder passes 16). The frame of this failure is cut to the door+label region and committed
+as `testdata/nav-2026-11-17-stairdoor-pill/pill-below-door.jpg`.
+
+The finder now answers 0.89 on the 2026-11-17 frame, 0.84 on the 2026-11-03 one, 1.0 on the 2026-11-02
+one, and `null` on the map that draws no pill. Cost: ~20 ms per tile, ~0.5 s for a band with nothing in
+it, ~0.2 s when the pill is there and the scan stops on it.
+
+**Run 18, on the same map and the same task (`.tmp/runs/2026-11-17-3c18`): 3 of 3 cycles, exit 0.**
+`chests 7 (avg 15.5 s); battles 4 (avg 7.6 s)`, 9 walks, **0 "could not move"**, 0 reopens, 0 re-aims.
+Cycle 1 2m36s (2 chests), cycle 2 1m54s (2 chests), cycle 3 4m14s (3 chests, the exit, the inn rest) —
+9 minutes for the run against 80 s of nothing before it.
+
