@@ -72,6 +72,7 @@ import type {
 } from './contracts.ts';
 import { WVD_CONFIG_GROUP, WVD_ID, type WvdConfigSection } from './config.ts';
 import { DISARM_SCAN } from './actions/chest.ts';
+import { LOOT_AUTO_AT, lootAutoOn } from './perception/loot-auto.ts';
 import { advanceMode, INITIAL_MODE, type ModeMemory } from './policy/mode.ts';
 import { nextPageCloseTries } from './policy/page-episode.ts';
 import { createTrust } from './policy/trust.ts';
@@ -3995,15 +3996,25 @@ export class WvdWorld implements World {
           && (this.#openingTapAtMs === null || openingNow - this.#openingTapAtMs >= OPENING_TAP_EVERY_MS)) {
           if (!this.#openingTapWarned) {
             this.#openingTapWarned = true;
-            // **No AUTO tap here.** The card's AUTO is a control that has to be *found* before it is
-            // pressed: a fixed point is only right on the layout it was measured on, and a drifted
-            // scene would take the tap somewhere else entirely (operator rule 2026-11-17). The point is
-            // measured (`LOOT_AUTO_AT`, actions/chest.ts) and waits for the template reader that
-            // locates the label and reads whether it is lit; until that exists, this path taps the
-            // loot image's centre only, which is the rule for the card itself.
             this.#host?.log.warn(
               'wvd: the chest opening has not moved; the card reads as chest-opening — tapping the loot image\'s centre',
             );
+            // The card's AUTO is read the way the battle reads 自動 and 倍速 (operator rule 2026-11-17):
+            // gold is on, white/grey is off, and it is pressed only when the frame says off. A state
+            // measurement, not a remembered point — the frame has to say it, the screen name only gates
+            // the question.
+            const openingFrame = context?.frame;
+            if (openingFrame !== undefined) {
+              const autoOn = lootAutoOn(await openingFrame.toRgba());
+              if (autoOn === false) {
+                const pressed = await this.#commands.tapPoint(LOOT_AUTO_AT);
+                this.#host?.log[pressed.ok ? 'info' : 'warn'](
+                  pressed.ok
+                    ? `wvd: the loot AUTO reads off; pressed it at ${LOOT_AUTO_AT.x},${LOOT_AUTO_AT.y}`
+                    : `wvd: could not press the loot AUTO (${pressed.reason})`,
+                );
+              }
+            }
           }
           this.#openingTapAtMs = this.#now();
           await this.#commands.tapLoot();

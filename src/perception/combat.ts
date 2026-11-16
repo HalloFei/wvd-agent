@@ -48,6 +48,7 @@ import {
   type FrameFacts,
 } from './facts.ts';
 import { screenStandings, settlesAgainst } from './screens.ts';
+import { warmthIn } from './warmth.ts';
 
 const REFERENCE_WIDTH = 1920;
 const REFERENCE_HEIGHT = 1080;
@@ -101,21 +102,8 @@ export function battleToggles(image: RgbaImage): { speedOn: boolean; autoOn: boo
 /** A toggle is drawn gold when on and white/grey when off; measured on 39.5–56.4 against 1.0–2.3. */
 const TOGGLE_WARM_MIN = 20;
 
-/** Mean of `max(r, g) - b` in the toggle's own 60×60 window: gold scores high, white and grey near zero. */
-function warmthIn(image: RgbaImage, centre: { x: number; y: number }): number {
-  const { data, width } = image;
-  let sum = 0;
-  let count = 0;
-  for (let y = centre.y - WINDOW_RADIUS; y <= centre.y + WINDOW_RADIUS; y += 1) {
-    const row = y * width;
-    for (let x = centre.x - WINDOW_RADIUS; x <= centre.x + WINDOW_RADIUS; x += 1) {
-      const offset = (row + x) * 4;
-      sum += Math.max(data[offset]!, data[offset + 1]!) - data[offset + 2]!;
-      count += 1;
-    }
-  }
-  return count === 0 ? 0 : sum / count;
-}
+// `warmthIn` is the shared measurement (perception/warmth.ts): mean `max(r, g) − b` in a 61×61
+// window, gold high and white/grey near zero — the same rule the loot card's AUTO is read with.
 
 /**
  * The battle HUD's evidence, without the frame: both button windows are lit, the turn-order column is
