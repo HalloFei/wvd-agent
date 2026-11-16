@@ -76,6 +76,7 @@ import { advanceMode, INITIAL_MODE, type ModeMemory } from './policy/mode.ts';
 import { nextPageCloseTries } from './policy/page-episode.ts';
 import { createTrust } from './policy/trust.ts';
 import { sameChestAt } from './policy/chest-pixel.ts';
+import { offsetOf, resolveOffset, type GlyphOffset } from './policy/map-offset.ts';
 import { HealSession, type HealFacts } from './policy/heal-session.ts';
 import { HealSchedule } from './policy/heal-schedule.ts';
 import { CHEST_PROBE_MS, nextChestProbe } from './policy/chest-probe.ts';
@@ -967,7 +968,13 @@ export class WvdWorld implements World {
    * chest walk carries (operator rule 2026-11-15). It is remembered per floor and re-identified at tap
    * time, never re-tapped blind.
    */
-  #lastStairDoor: { readonly floor: string; readonly at: Point } | null = null;
+  /**
+   * The floor's way out, remembered as an **offset from the frame's anchor** rather than a screen
+   * pixel: the canvas scrolls with the party, so a pixel read on one frame names the wrong glyph on
+   * the next, while the vector from the anchor to the glyph does not move (policy/map-offset.ts,
+   * operator rule 2026-11-16).
+   */
+  #lastStairDoor: { readonly floor: string; readonly offset: GlyphOffset } | null = null;
   #lastIntent: { readonly intent: Intent; readonly atMs: number } | null = null;
   #lastObservation: Observation | null = null;
   /** The recovery's bound: the screen (and page) the steps were spent on, and how many so far. */
@@ -2381,10 +2388,12 @@ export class WvdWorld implements World {
     // The floor's way out, remembered for the exit fallback (see #lastStairDoor).
     if (observation.screen === 'dungeonmap') {
       // The glyph's own pixel, not its cell: a frame with no anchor publishes no cell at all, and the
-      // way out is still drawn (operator rule 2026-11-15).
+      // way out is still drawn (operator rule 2026-11-15). Remembered as the vector from the anchor, so
+      // it still names the same glyph after the canvas has scrolled (2026-11-16).
       const stairDoor = observation.map.icons.find((icon) => icon.kind === 'stair-door');
       if (stairDoor !== undefined) {
-        this.#lastStairDoor = { floor: observation.map.titleKey, at: stairDoor.screen };
+        const offset = offsetOf(observation.map.anchor, stairDoor.screen);
+        if (offset !== null) this.#lastStairDoor = { floor: observation.map.titleKey, offset };
       }
     }
     if (observation.screen === this.#stableScreen) this.#stableCount += 1;
@@ -2823,7 +2832,9 @@ export class WvdWorld implements World {
     const remembered = this.#lastStairDoor !== null
       && isExpectedFloor(this.#lastStairDoor.floor, observation.map.titleKey)
       ? this.#lastStairDoor : null;
-    const stairDoor = named?.screen ?? remembered?.at ?? null;
+    // A glyph this frame draws is aimed at its own pixel; the floor's remembered 楼梯-門 is put back on
+    // **this** frame from its anchor, never re-used as the pixel it was read at (2026-11-16).
+    const stairDoor = named?.screen ?? (remembered === null ? null : resolveOffset(observation.map.anchor, remembered.offset));
     if (stairDoor === null) {
       this.#host?.log.warn('wvd: exit changed nothing and this floor has named no 楼梯-门 to walk to');
       return false;
