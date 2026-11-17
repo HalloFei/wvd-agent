@@ -2347,3 +2347,38 @@ reopens — cycle 1 2 chests (one 29.2 s battle), cycle 2 3 chests, cycle 3 2 ch
 end. Two consecutive complete runs on the ladder, 14 chests over 18 walks and not one walk failure, is
 what the walk was supposed to look like; the runs before it stopped on the walk itself.
 
+
+### 2026-11-17 07:35 — the soak stopped on a chest deadlock of the loop's own making
+
+Run 99b (`.tmp/runs/2026-11-17-soak-99b`) farmed 11 cycles in 40 minutes (29 chests, 0 failed walks),
+then stopped on `nothing changed for 180 s`. The game had done nothing wrong; the loop had locked itself
+out of one chest and then stopped *seeing* the screen:
+
+1. **07:31:59** — the 由谁打开? panel appeared on the tick `open-map` was overtaken, and the fixed
+   bottom-right card was clicked at `1139,908` on that first frame: the panel is a fade-in, and the
+   pacer's two frames are not enough. The panel never answered.
+2. **07:32:09** — the click's 10 s wait expired and set the latch *"the opener panel never answered the
+   click; not clicking it again until the farm advances"*. The farm advances **through that click**, so
+   the latch had no exit: 170 s of `open-chest already changed nothing on this screen` at 10 Hz (~1 700
+   lines). The only designed escape is a model answer, and this harness runs console-only: five
+   questions, five 15.9 s timeouts, the stall clock.
+3. **07:32–07:35** — the screen had returned to the map, and the loop kept observing `chest-open 1.00`.
+   All five escalation snapshots classify `dungeonmap 0.85` with the production chain. The stale read is
+   also why the latch's clearing rule ("clear when the screen changes") never fired.
+
+**A and B landed (this commit).**
+
+- **A — the panel has to hold.** The fixed-slot tap waits `OPENER_PANEL_HOLD_FRAMES` (4 frames) of the
+  panel, one fade longer than the pacer's two. A chosen bound, not a measurement; the panel waits for it.
+- **B — one bounded retry.** An unanswered opener click gets the same measured card once more, after the
+  panel timeout, and then latches as before. The retry is gated on the **frame having been redrawn**:
+  `movedFraction` from `frames/stillness.ts`, whose flicker measurement is 1.3 % for a live scene and
+  0 % for a capture repeating its buffer (`FROZEN_FRACTION` 0.3 %). So the retry cannot click into a
+  frozen screen — the exact second half of this deadlock.
+
+**C is pinned, not fixed** (`t-mwkt7l0k-0ifmgb`): a read that stops moving is not the screen. That is
+the capture-contract change, and it is the one that would have made this deadlock *visible*.
+
+Tests: `tests/world.test.ts` — the fixed slot waits four frames; a live panel gets its one retry and then
+the latch; a frozen frame gets no retry and says so.
+

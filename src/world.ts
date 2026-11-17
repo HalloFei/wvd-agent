@@ -98,7 +98,7 @@ import {
   stuckEvent,
   type WvdEvent,
 } from './escalation/event.ts';
-import { sceneIsStill, sceneSignature, type SceneSignature } from './frames/stillness.ts';
+import { movedFraction, sceneIsStill, sceneSignature, type SceneSignature } from './frames/stillness.ts';
 import { nowIso } from 'cortico/core/util.ts';
 import { judgeSnapshot, losslessBlob, snapshotBlob, takeSnapshot, takeSnapshotLossless, type SnapshotSource } from './escalation/image.ts';
 import { Supervisor, type EscalationOutcome } from './escalation/supervisor.ts';
@@ -593,6 +593,28 @@ const REOPEN_SETTLE_MS = 1_500;
 const OPENING_TAP_AFTER_TICKS = 20;
 const OPENING_TAP_EVERY_MS = 2_000;
 
+/**
+ * Frames the `由谁打开?` panel must carry its own name before its card is tapped. The pacer's two
+ * frames are not enough on this panel: it is drawn over the map as a fade-in, and a click sent on the
+ * frame that first *names* it selects nothing. Live 2026-11-17 07:31:59: the panel appeared on the tick
+ * `open-map` was overtaken, the fixed bottom-right card was clicked about 0.2 s later, the panel never
+ * answered, and the loop latched itself out of that chest for the rest of the run (it asked a model
+ * five times, timed out five times, and the stall clock ended the session). The panel stays up until it
+ * is clicked, so waiting four frames costs nothing; four is a chosen bound one fade longer than the
+ * pacer's two, not a measurement.
+ */
+const OPENER_PANEL_HOLD_FRAMES = 4;
+
+/**
+ * The fraction of sampled cells that must move before a frame counts as **redrawn**, for the opener
+ * click's one retry. A live scene flickers ~1.3 % of the cells per frame (the measurement behind
+ * `frames/stillness.ts`); a capture that hands back its last buffer moves **0 %** — the frozen feed of
+ * 2026-11-17 07:32–07:35, which kept saying `chest-open` for 170 s while the screen was the map. A
+ * second click is only safe on a screen the game is still redrawing, so anything between nothing and
+ * the flicker is enough to tell them apart.
+ */
+const FROZEN_FRACTION = 0.003;
+
 
 
 /**
@@ -804,6 +826,15 @@ interface InFlight {
     readonly send: () => Promise<ActionResult>;
     sent: boolean;
   } | undefined;
+  /**
+   * One more press of the same command, sent when the first was not answered within
+   * `openerPanelTimeoutMs` **and** the frame is still being redrawn. It exists for the opener card:
+   * its click can land on the panel's fade-in and select nothing (live 2026-11-17 07:31:59), and the
+   * latch that follows ("not clicking it again until the farm advances") can never clear while the
+   * panel is the screen — the farm advances *through that click*. One retry, never a loop; and never
+   * on a frozen frame, where a second click would land on whatever is really on screen.
+   */
+  retap?: { readonly send: () => Promise<ActionResult>; sent: boolean } | undefined;
 }
 
 /**
@@ -2666,9 +2697,36 @@ export class WvdWorld implements World {
         this.#openerClickAnswered(observation.screen, now);
         return false;
       }
+      // What the frame looked like when the press was sent, remembered once: the retry below is only
+      // safe on a screen the game is still redrawing (see FROZEN_FRACTION).
+      if (inFlight.signature === null) inFlight.signature = await this.#signatureOf(frame);
       const waitedMs = now - inFlight.sinceMs;
       const timeoutMs = Math.max(1, this.#cfg.openerPanelTimeoutMs);
       if (waitedMs >= timeoutMs) {
+        const retap = inFlight.retap;
+        if (retap !== undefined && !retap.sent && await this.#sceneRedrawn(frame, inFlight.signature)) {
+          retap.sent = true;
+          const again = await retap.send();
+          if (again.ok) {
+            inFlight.sinceMs = now;
+            inFlight.evidenceAtMs = now;
+            inFlight.signature = null;
+            this.#lastProgressAtMs = now;
+            this.#host?.log.info(
+              `wvd: the opener panel did not answer the click in ${Math.round(waitedMs)} ms; `
+                + 'tapping the same card once more',
+            );
+            return true;
+          }
+          this.#host?.log.warn(`wvd: the second opener click was refused (${again.reason})`);
+        } else if (retap !== undefined) {
+          // The pixels have not moved since the press: this is the frozen capture, not a panel that
+          // ignored a click. A second click here would land on whatever is really on screen.
+          this.#host?.log.warn(
+            'wvd: the opener panel did not answer and the frame has not changed since the click; '
+              + 'not clicking again into a screen nobody can vouch for',
+          );
+        }
         this.#inFlight = null;
         this.#markFailed('open-chest');
         this.#host?.log.warn(
@@ -2903,6 +2961,28 @@ export class WvdWorld implements World {
       `wvd: the chest at ${target.x},${target.y} cannot be walked to (${why}); skipping it this cycle`,
       evidence,
     );
+  }
+
+  /** This frame's scene signature, or null when its pixels cannot be read (no evidence either way). */
+  async #signatureOf(frame: Frame): Promise<SceneSignature | null> {
+    try {
+      return sceneSignature(await frame.toRgba());
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Is the game still drawing? A live scene flickers (`frames/stillness.ts`: 1.3 % of the sampled cells
+   * between two frames of a standing party); a capture that repeats its own buffer does not move at
+   * all. The opener click's one retry is gated on this because the 2026-11-17 deadlock was both halves
+   * at once: a click that may have been swallowed **and** a frame that stopped changing for 170 s.
+   */
+  async #sceneRedrawn(frame: Frame, reference: SceneSignature | null): Promise<boolean> {
+    if (reference === null) return true;
+    const current = await this.#signatureOf(frame);
+    if (current === null) return false;
+    return movedFraction(reference, current) > FROZEN_FRACTION;
   }
 
   /**
@@ -3690,8 +3770,11 @@ export class WvdWorld implements World {
             return;
           }
           this.#openerRefusal = null;
-          // The panel's first frame is a transition, so the tap waits for the panel to hold and for
-          // the pace, exactly as a parsed card click does (operator rule 2026-11-03).
+          // The panel's first frames are a transition, so the tap waits for the panel to hold and for
+          // the pace, exactly as a parsed card click does (operator rule 2026-11-03) — and it holds
+          // longer than the pacer's two frames, because this panel is a fade-in over the map and a
+          // click on the frame that first names it selects nothing (see OPENER_PANEL_HOLD_FRAMES).
+          if (this.#stableCount < OPENER_PANEL_HOLD_FRAMES) return;
           const pressedAt = this.#now();
           if (!this.#pacer.ready(pressedAt)) return;
           this.#pacer.act(pressedAt);
@@ -3703,7 +3786,15 @@ export class WvdWorld implements World {
             'open-chest',
             fromScreen,
             () => tapOpenerCard(session.actuator, index),
+            null,
+            () => tapOpenerCard(session.actuator, index),
           );
+          // The scene the click was sent into, remembered now: the retry below may only fire on a
+          // screen the game has redrawn since, and the first look after the press can already be past
+          // the panel timeout on a slow frame — comparing that frame with itself would read as frozen.
+          if (this.#inFlight !== null && this.#inFlight.signature === null && context !== undefined) {
+            this.#inFlight.signature = await this.#signatureOf(context.frame);
+          }
           // One successful press is one chest opened (operator rule 2026-11-10).
           if (pressedFixed !== null && pressedFixed.ok) this.#stats.opened(this.#now());
           return;
@@ -4724,6 +4815,7 @@ export class WvdWorld implements World {
     fromScreen: ScreenId | null,
     command: () => Promise<ActionResult>,
     target: Point | null = null,
+    retap: (() => Promise<ActionResult>) | null = null,
   ): Promise<ActionResult | null> {
     if (this.#cfg.dryRun) {
       this.#host?.log.info(`wvd: dry run, would ${kind}`);
@@ -4770,6 +4862,9 @@ export class WvdWorld implements World {
       // from is the second way to see the party move.
       readAtPress: kind === 'open-map' ? null : this.#lastMapRead,
       target,
+      // The opener card only: a command whose click can be swallowed by the panel's own fade-in, and
+      // whose failure latches the route out of the chest it was trying to open.
+      retap: retap === null ? undefined : { send: retap, sent: false },
     };
     return result;
   }

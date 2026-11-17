@@ -3319,21 +3319,82 @@ describe('the opener click', () => {
 // ---------------------------------------------------------------------------------------------
 
 describe("the opener's fixed slot", () => {
-  it('taps the configured card for a panel with no parsed members, never asking chooseOpener', async () => {
+  it('waits for the panel to hold, then taps the configured card, never asking chooseOpener', async () => {
+    // The panel is a fade-in over the map: a click on the frame that first names it selects nothing
+    // (live 2026-11-17 07:31:59, the tap went ~0.2 s after the panel appeared and never answered). The
+    // card waits for OPENER_PANEL_HOLD_FRAMES frames of the panel, one fade longer than the pacer's two.
     vi.mocked(chooseOpener).mockClear();
-    const { world, host, actuator } = makeWorld({
+    const { world, host, actuator, clock } = makeWorld({
       observation: fixedPanel,
       // A regression must fail on the tap, not wait out the escalation timeout.
       cfg: { openerSlot: 'top-right', escalateTimeoutMs: 25 },
     });
     await started(world, host);
 
+    for (let index = 0; index < 3; index += 1) {
+      await world.tick();
+      expect(actuator.calls, `tick ${index + 1}`).toEqual([]);
+      clock.advance(100);
+    }
     await world.tick();
 
     // top-right is the third card (x 1057–1220, y 729–839): its measured centre is (1139, 784).
     expect(actuator.calls).toEqual(['tap 1139,784']);
     expect(chooseOpener).not.toHaveBeenCalled();
     expect(world.isRunning()).toBe(true);
+  });
+
+  it('clicks the same card once more when the panel did not answer the first click', async () => {
+    // The latch that follows an unanswered click ("not clicking it again until the farm advances") can
+    // never clear while the panel is the screen: the farm advances through that click. One retry, on a
+    // screen the game is still redrawing.
+    const source = new ScriptedSource();
+    source.moving = true;                        // the panel is live: its pixels flicker
+    const { world, host, actuator, clock } = makeWorld({
+      observation: fixedPanel,
+      source,
+      cfg: { openerSlot: 'bottom-right', openerPanelTimeoutMs: 400, escalateTimeoutMs: 60_000 },
+    });
+    await started(world, host);
+    for (let index = 0; index < 4; index += 1) { await world.tick(); clock.advance(100); }
+    expect(actuator.calls).toEqual(['tap 1139,908']);
+
+    // The panel did not move within the timeout: one more click of the same measured card.
+    clock.advance(500);
+    await world.tick();
+    expect(actuator.calls).toEqual(['tap 1139,908', 'tap 1139,908']);
+    expect(host.logRecords.some(
+      (record) => record.message.includes('tapping the same card once more'),
+    )).toBe(true);
+
+    // The retry is spent: a second timeout latches as before.
+    clock.advance(500);
+    await world.tick();
+    expect(actuator.calls).toEqual(['tap 1139,908', 'tap 1139,908']);
+    expect(host.logRecords.some(
+      (record) => record.message.includes('never answered the click; not clicking it again'),
+    )).toBe(true);
+  });
+
+  it('does not click a second time into a frozen frame', async () => {
+    // Live 2026-11-17 07:32–07:35: the capture kept handing back the panel for 170 s while the screen
+    // was the map. A second click into that would land on whatever is really on screen, so the retry
+    // is gated on the frame moving at all — a live scene flickers, a repeated buffer does not.
+    const { world, host, actuator, clock } = makeWorld({
+      observation: fixedPanel,
+      cfg: { openerSlot: 'bottom-right', openerPanelTimeoutMs: 400, escalateTimeoutMs: 60_000 },
+    });
+    await started(world, host);
+    for (let index = 0; index < 4; index += 1) { await world.tick(); clock.advance(100); }
+    expect(actuator.calls).toEqual(['tap 1139,908']);
+
+    clock.advance(500);
+    await world.tick();
+
+    expect(actuator.calls).toEqual(['tap 1139,908']);
+    expect(host.logRecords.some(
+      (record) => record.message.includes('has not changed since the click'),
+    )).toBe(true);
   });
 
   it('warns and does not tap when the configured slot is not a card', async () => {
