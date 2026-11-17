@@ -812,11 +812,19 @@ function parseImage(
   // every glyph back on a cell centre and needs no party at all; the phase can be a couple px off on
   // a translucent floor (2026-10-31 第四区: 3.1 px) — the ±3 window absorbs it. A frame that does
   // carry a chevron keeps enumerating from it, which is the same grid the phase fits.
-  const blobs = findIconBlobs(data, width, panel, chevron?.x ?? latticeX.phase, chevron?.y ?? latticeY.phase);
+  const atlas = options?.atlas;
+  const drawn = findIconBlobs(data, width, panel, chevron?.x ?? latticeX.phase, chevron?.y ?? latticeY.phase);
+  // The grid can miss a glyph it is looking straight at, and the door is the one whose absence stops a
+  // run: its template's peak is two or three pixels wide (measured 2026-11-18: 0.968 on the glyph,
+  // 0.000 three pixels away), so a grid phase a few pixels off hides it outright — and no strided
+  // search can recover a peak that narrow. The repair is a prediction plus a half-cell refine: the
+  // cell this floor's atlas learned, put on this frame's pixels through the chevron.
+  const repaired = repairMissingGlyphs(data, width, title.key, drawn, chevron, readout, atlas);
+  if (repaired.length > 0) pass('glyph-repair', 0);
+  const blobs: IconBlob[] = [...drawn, ...repaired];
   const fromChevron: MapAnchor | null = chevron === null
     ? null
     : { at: { x: chevron.x, y: chevron.y }, cell: { x: readout.x, y: readout.y }, kind: 'chevron' };
-  const atlas = options?.atlas;
   // The fixed glyph is looked for in the atlas **as the previous frames left it**: this frame's own
   // chevron must not be what re-anchors it, or the mode would be self-fulfilling.
   const fromStatic = staticAnchorFor(title.key, blobs, atlas);
@@ -1657,6 +1665,66 @@ function findIconBlobs(
   }
 
   return icons;
+}
+
+/**
+ * The fixed glyphs the atlas can put back when the grid did not see them, with each one's template and
+ * its own score floor.
+ *
+ * The door is the entry that exists because it stopped a run (2026-11-17 23:19: six reads over three
+ * reopens, identical icons, the door alone missing, the same map reading it at (13,26) a minute later).
+ * Other fixed glyphs can join with their template — this is a table, not a code path.
+ */
+const REPAIRABLE_GLYPHS: readonly {
+  readonly kind: MapIcon['kind'];
+  readonly template: Template;
+  readonly floor: number;
+}[] = [
+  { kind: 'stair-door', template: STAIR_DOOR_TEMPLATE, floor: STAIR_DOOR_NCC_FLOOR },
+];
+
+/**
+ * Put back a fixed glyph the grid missed, from the cell this floor's atlas learned for it.
+ *
+ * Why this shape and not a wide search: the templates are **thin white strokes**, so their correlation
+ * peak is two or three pixels wide (measured 2026-11-18 on the 2026-11-02 4F frame: the door scores
+ * 0.968 at its pixel and 0.000 three pixels away). A strided sweep of the panel steps over that; a
+ * full-resolution sweep is ~1.2 G operations. What the grid has — a cell the glyph sits on — is worth
+ * more than any search: the atlas remembers the door's cell from an anchored read of this floor, the
+ * chevron puts that cell on this frame's pixels, and one refine over **half a cell** (36 px) absorbs
+ * whatever error the grid's own phase has.
+ *
+ * It answers only what it can prove: a floor whose atlas has no entry for the glyph, a frame with no
+ * chevron, and a refine below the glyph's floor all answer nothing — the caller keeps its "no door".
+ */
+export function repairMissingGlyphs(
+  data: Uint8Array,
+  width: number,
+  titleKey: string,
+  blobs: readonly IconBlob[],
+  chevron: { readonly x: number; readonly y: number } | null,
+  readout: { readonly x: number; readonly y: number },
+  atlas: MapAtlas | undefined,
+): IconBlob[] {
+  if (chevron === null || atlas === undefined) return [];
+  const found: IconBlob[] = [];
+  for (const glyph of REPAIRABLE_GLYPHS) {
+    if (blobs.some((blob) => blob.kind === glyph.kind)) continue;
+    const learned = atlas.features(titleKey).find((feature) => feature.kind === glyph.kind);
+    if (learned === undefined) continue;
+    // The same cell transform `labelIcons` inverts: x grows east, y grows north.
+    const predicted = {
+      x: chevron.x + (learned.cell.x - readout.x) * TILE_PX,
+      y: chevron.y - (learned.cell.y - readout.y) * TILE_PX,
+    };
+    const match = bestNcc(data, width, glyph.template, predicted.x, predicted.y, TILE_PX / 2);
+    if (match.score < glyph.floor) continue;
+    found.push({
+      kind: glyph.kind,
+      screen: { x: Math.round(predicted.x + match.dx), y: Math.round(predicted.y + match.dy) },
+    });
+  }
+  return found;
 }
 
 /**

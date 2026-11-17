@@ -2382,3 +2382,41 @@ the capture-contract change, and it is the one that would have made this deadloc
 Tests: `tests/world.test.ts` — the fixed slot waits four frames; a live panel gets its one retry and then
 the latch; a frozen frame gets no retry and says so.
 
+
+### 2026-11-18 00:3x — the door template's peak is 2 px wide, and that is why the grid misses it
+
+The question was *"why this regression?"* about run 99c's stop at 23:20 (`the map drew no 楼梯-门 after 3
+reopens`). It is not a regression and not a game state: the same map read the door at (13,26) a minute
+after the stop, from two cells away.
+
+**Measured (2026-11-03 第四区 frame, 1920×1080):** the door template scores **0.968** at the glyph's own
+pixel and **0.000 three pixels away** — the templates are thin white strokes, so the correlation peak is
+two or three pixels wide. Consequences, all of them now in the code:
+
+- The grid's coarse gate (`STAIR_DOOR_SEEDS` at cell centre + seed, floor 0.7) only passes when a seed
+  happens to land within ~1–2 px of the glyph: a lattice phase a few pixels off hides the door outright.
+  That is the 2026-11-03 note ("matched 1.000 offline on a frame the live run read as no stair-door")
+  and it is the 23:19 stop.
+- A **strided sweep of the panel cannot work** for these glyphs: a 6-px stride steps over the peak (its
+  best coarse score on the same frame was 0.43, nowhere near the glyph). A full-resolution sweep of the
+  icon window is ~1.2 G operations. The wide-search medicine that fixed the 自動移動 label does **not**
+  transfer, because that glyph's peak is smooth.
+- **What the repair must be:** a prediction good to a few pixels, then a refine. The atlas already knows
+  the floor's door **cell**; the chevron puts that cell on this frame's pixels; one refine over **half a
+  cell** (radius 18) absorbs the grid's own phase error. Measured on the 2026-11-03 frame: the prediction
+  lands ~5 px from the glyph and the refine returns it within 2 px. Cost: ~6 ms, paid only by a read that
+  would otherwise publish "no door" and stop a run.
+
+`repairMissingGlyphs` (perception/map.ts) does that from a table (`REPAIRABLE_GLYPHS`), so another fixed
+glyph joins with its template and floor rather than with a new code path. It answers nothing it cannot
+prove: no atlas entry for the floor, no chevron, or a refine below the glyph's floor all keep the frame's
+"no door". The repair runs before the icons are labelled, so a repaired door is indexed, walked to and
+learned back into the atlas like any other.
+
+**Still open (step 2, the contract change):** provenance on the observation (`verified` / `repaired` /
+`absent`) and the verify-first-atlas, which is what makes *other* glyph kinds and *other* floors free.
+Pinned as `t-mwkt7l0k-0ifmgb`'s successor work; the repair above is the component it needs.
+
+Tests: `tests/map-repair.test.ts` — the door is put back within 2 px from the learned cell; an unlearned
+floor, a wrong learned cell and a missing chevron all answer nothing.
+
