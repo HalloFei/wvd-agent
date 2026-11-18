@@ -2464,3 +2464,47 @@ Tests: `tests/opener.test.ts` (the map frame is refused by the gate and by the f
 still named), `tests/world.test.ts` (the retry fires on a static frame; the second timeout presses Esc
 before latching; the prompt's give-up clears with Esc too).
 
+
+### 2026-11-18 22:1x — the QTE press was never failing; the book was counting decisions
+
+Run 99b (4 cycles, 14 chests) looked like a QTE disaster: **7 presses logged, 7 "the chest QTE press failed 2
+times" clicks**, and two bars that needed the six-pass blind poke. Read as "the press never works", it
+would have sent us looking at the key, the window or the game.
+
+The log says otherwise. The QTE's own model is `stop_x = markerX + v·delay + v·L + carry`, and every
+press records where the marker actually parked:
+
+| v (px/s) | planned zone centre | parked at | error |
+| --- | --- | --- | --- |
+| −680 | 807 | 804.5 | **−2.5** |
+| −759 | 808 | 778.5 | −29.5 |
+| +693 | 808 | 858.5 | +50.5 |
+| −552 | 1111 | 1082.5 | −28.5 |
+| −795 | 808 | 835 | +27 |
+| +501 | 1111 | 1124 | +13 |
+| −996 | 807.5 | 733.5 | −74 |
+
+Seven hits — the zone is **224 px** wide (`actions/qte.ts`: "at 610 px/s one tick is 61 px of marker
+travel, 27 % of a 224 px zone"), so ±112 px. And the pass then ends with `the chest QTE was not pressed:
+resolved`, which the same module defines as *"a dimmed 解除 — what our own successful press produces for
+the bar's remaining ~3 s"*. The press disarmed every bar.
+
+**What was broken was the count.** `nextQteBarStep` incremented `presses` when it *decided* to press,
+before the timing sub-loop ran; the decision the tick after a successful press meets a bar that has
+already resolved, so a healthy bar reached `QTE_FALLBACK_AFTER` (2) and tapped 解除 at itself — then the
+6-decision guard fired the blind poke on two bars that were already opening. One redundant click and a
+few hundred ms per chest, and evidence that made the QTE look broken.
+
+Now: `nextQteBarStep` does not count, `noteQtePress` counts a press **after** the sub-loop sent it, and
+`noteQteResolved` starts the book over on a dimmed/gone bar. The fallback click fires only after two
+presses the bar ignored, and the spin guard only after six. The click line reads "2 presses spent on
+this bar; tapping 解除" instead of "press failed 2 times".
+
+The speeds are worth recording too: the model was fitted on 488/610 px/s bars, live bars measured
+880–1280 on 2026-11-07, and tonight's seven ran 501–996 — so a ~1 000 px/s marker is normal for this
+game, and `PROBE_SPEED_GATE_PX_PER_S` (750) is the right place for it.
+
+Tests: `tests/qte-bar.test.ts` (a resolved bar spends nothing and is never clicked; decisions that do not
+press spend nothing) and `tests/world.test.ts` (the blind poke and the spin guard are reached by real
+presses on a bar that stays).
+

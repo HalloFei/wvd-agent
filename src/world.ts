@@ -88,7 +88,7 @@ import {
   type ChestSightBook,
 } from './policy/chest-sight.ts';
 import { isExpectedFloor } from './tasks/steps.ts';
-import { NEW_QTE_BAR, nextQteBarStep, type QteBarBook } from './policy/qte.ts';
+import { NEW_QTE_BAR, nextQteBarStep, noteQtePress, noteQteResolved, type QteBarBook } from './policy/qte.ts';
 import { OPERATION_PACE_MS, Pacer, STABLE_FRAMES } from './policy/pacing.ts';
 import { BattleSequence } from './policy/battle-sequence.ts';
 import {
@@ -3478,7 +3478,7 @@ export class WvdWorld implements World {
       if (step.why === 'second-attempt') {
         if (tapped.ok) {
           this.#host?.log.info(
-            `wvd: the chest QTE press failed ${step.book.presses} times; tapping 解除 at ${step.at.x},${step.at.y}`,
+            `wvd: ${step.book.presses} presses spent on this bar; tapping 解除 at ${step.at.x},${step.at.y}`,
           );
         } else {
           this.#host?.log.warn(`wvd: the 解除 fallback tap was refused (${tapped.reason})`);
@@ -3574,6 +3574,9 @@ export class WvdWorld implements World {
       return;
     }
     if (outcome.ok) {
+      // The pass is spent **now**, because a press actually went: the book counts presses, not the
+      // decisions that may or may not become one (policy/qte.ts noteQtePress).
+      this.#qteBar = noteQtePress(this.#qteBar);
       // Feed the bar's measured terms back: the park's carry for the next plan, the press's round
       // trip as the input leg. Only a settled park yields a carry; an unsettled one leaves the
       // previous sample (or the prior) in place.
@@ -3592,6 +3595,12 @@ export class WvdWorld implements World {
     if (!outcome.ok) {
       // The normal end of a pass is not a failure: a dimmed 解除 (including right after our own
       // press) or a bar that left is `info`; the rest are states where the loop wanted to act.
+      if (routineQteRefusal(outcome.reason)) {
+        // The bar is **answered** — dimmed by our own press, or gone. Its book starts over, so the
+        // reads it still produces while it fades cannot spend attempts, fire the 解除 fallback at a
+        // bar that is already done, or start the blind poke on a chest that is opening.
+        this.#qteBar = noteQteResolved();
+      }
       const line = `wvd: the chest QTE was not pressed: ${outcome.reason}`;
       if (routineQteRefusal(outcome.reason)) this.#host?.log.info(line);
       else this.#host?.log.warn(line);

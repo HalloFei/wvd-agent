@@ -302,5 +302,27 @@ export function nextQteBarStep(book: QteBarBook, button: Point | null, nowMs: nu
   if (book.presses >= QTE_FALLBACK_AFTER && !book.fallbackDone) {
     return { kind: 'click', at, why: 'second-attempt', book: { ...book, fallbackDone: true } };
   }
-  return { kind: 'press', book: { ...book, presses: book.presses + 1 } };
+  // The decision is **not** a press: the caller reports the press after the timing sub-loop has sent
+  // it (`noteQtePress`), because a decision can end without one — a bar that has already resolved, a
+  // pass with no plan, a budget spent waiting. Counting decisions as presses is what made a healthy
+  // bar look like two failed presses and tap 解除 at itself on every chest (live 2026-11-18: 7 presses
+  // logged, 7 "failed 2 times" clicks, every press landed 2-74 px from a 224-px zone's centre).
+  return { kind: 'press', book };
+}
+
+/**
+ * The press went: one pass is spent. Called by the loop **after** `actions/qte.ts` has actually pressed
+ * (its outcome is `ok`), never when the press was decided.
+ */
+export function noteQtePress(book: QteBarBook): QteBarBook {
+  return { ...book, presses: book.presses + 1 };
+}
+
+/**
+ * The bar is answered — a dimmed 解除 is what our own successful press leaves for ~3 s, and a bar that
+ * left is answered too. The book starts over, so the decisions the resolved bar still provokes cannot
+ * spend an attempt or fire the 解除 fallback at a bar that is already done.
+ */
+export function noteQteResolved(): QteBarBook {
+  return NEW_QTE_BAR;
 }

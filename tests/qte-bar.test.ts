@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import {
   NEW_QTE_BAR,
   nextQteBarStep,
+  noteQtePress,
+  noteQteResolved,
   QTE_BLIND_TAP_AT,
   QTE_BLIND_TAP_MS,
   QTE_FALLBACK_AFTER,
@@ -16,7 +18,10 @@ import {
 
 const BUTTON = { x: 958, y: 662 };
 
-/** Walk the book the way the loop does, one tick at a time. */
+/**
+ * Walk the book the way the loop does, one tick at a time. A `press` step is followed by the sub-loop's
+ * `ok` — the pass is spent only then (`noteQtePress`), which is the 2026-11-18 correction.
+ */
 function run(ticks: readonly number[], button: { x: number; y: number } | null = BUTTON): {
   readonly kinds: string[];
   readonly book: QteBarBook;
@@ -29,7 +34,7 @@ function run(ticks: readonly number[], button: { x: number; y: number } | null =
     const step = nextQteBarStep(book, button, now);
     kinds.push(step.kind === 'click' ? `click:${step.why}` : step.kind);
     if (step.kind === 'click') points.push(step.at);
-    book = step.book;
+    book = step.kind === 'press' ? noteQtePress(step.book) : step.book;
   }
   return { kinds, book, points };
 }
@@ -40,6 +45,29 @@ describe('the bar book', () => {
     expect(kinds).toEqual(['press']);
     expect(book.presses).toBe(1);
     expect(book.fallbackDone).toBe(false);
+  });
+
+  it('does not spend a pass on a bar that answered, and never clicks 解除 at it', () => {
+    // The 2026-11-18 run's 7-of-7 "press failed 2 times": the decision after our own press met a bar
+    // that had already resolved (a dimmed 解除 is what the press itself leaves for ~3 s), the book
+    // counted it, and the fallback clicked a bar that was done. A resolved read starts the book over.
+    let book = NEW_QTE_BAR;
+    book = noteQtePress(nextQteBarStep(book, BUTTON, 0).book);          // one real press
+    book = noteQteResolved();                                            // the bar dims: answered
+    const resolved = nextQteBarStep(book, BUTTON, 100);
+    expect(resolved.kind).toBe('press');
+    expect(resolved.book.presses).toBe(0);
+    expect(resolved.book.fallbackDone).toBe(false);
+  });
+
+  it('counts only the presses the sub-loop sent, never the decisions', () => {
+    // Two decisions that end without a press (a bar with no plan, a budget spent waiting) spend nothing:
+    // the second attempt is still ahead of the bar, not behind it.
+    let book = NEW_QTE_BAR;
+    book = nextQteBarStep(book, BUTTON, 0).book;
+    book = nextQteBarStep(book, BUTTON, 100).book;
+    expect(book.presses).toBe(0);
+    expect(nextQteBarStep(book, BUTTON, 200).kind).toBe('press');
   });
 
   it('clicks 解除 as the second attempt, once', () => {

@@ -950,11 +950,17 @@ describe('the chest QTE', () => {
   it('pokes 解除 blind once a second when the budget is spent, until the screen moves', async () => {
     // Operator rule 2026-11-15: when the passes are gone, stop analysing the bar and tap the control
     // blind, once a pace. The 13:07 hang was a bar where nothing at all was tapped for 180 s.
-    const timing: QteTimer = async () => ({ ok: false, reason: 'bar-gone' });
+    //
+    // The passes are **real presses** on a bar that stays (2026-11-18: the book counts presses, so a
+    // refusing sub-loop no longer spends them — a bar that has answered starts over instead).
+    const timing: QteTimer = async () => ({
+      ok: true, v: 606, atMs: 120, target: 808, tapX: 700, restX: 809, restSettled: true,
+      pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
+    });
     const { world, host, actuator, clock } = makeWorld({ observation: qteBar, timing });
     await started(world, host);
 
-    // Six passes with no press in any of them: the budget is spent by readings alone.
+    // Six presses that the bar ignores: the budget is spent by pressing.
     for (let index = 0; index < QTE_MAX_TRIES_PER_BAR; index += 1) await world.tick();
     expect(actuator.calls.filter((call) => call === 'tap 958,662')).toHaveLength(1);
 
@@ -1152,10 +1158,14 @@ describe('the chest QTE', () => {
 
   it('stops pressing a bar that will not resolve, after the spin guard, with one warning', async () => {
     // The 2026-10-31 bar was pressed 224 times in 4.5 min, every press a refusal (2026-11-06 data).
+    // The guard counts **presses that went** (2026-11-18), so the bar here accepts them and stays.
     const seen: QteTimingOptions[] = [];
     const timing: QteTimer = async (options) => {
       seen.push(options);
-      return { ok: false, reason: 'bar-gone' };
+      return {
+        ok: true, v: 606, atMs: 120, target: 808, tapX: 700, restX: 809, restSettled: true,
+        pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
+      };
     };
     const { world, host } = makeWorld({ observation: qteBar, timing });
     await started(world, host);
