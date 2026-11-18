@@ -3610,10 +3610,18 @@ export class WvdWorld implements World {
     // press's round trip and the child's own leg, and the carry time the park yields — the three
     // terms the band model needs, none of them inferred.
     const roundTripMs = outcome.ackAtMs - outcome.pressAtMs;
+    // The zone this bar drew rides the line (operator rule 2026-11-18: its width is set per encounter
+    // by the opener's chest-open state and the chest's hidden difficulty, 20–600 px — so a landing can
+    // only be judged against the width measured here, and `landed` is that judgement).
+    const zone = outcome.zone;
+    const landed = zone !== null && outcome.restSettled && outcome.restX !== null
+      && outcome.restX >= zone.from && outcome.restX <= zone.to;
     this.#host?.log.info(
       `wvd: chest QTE pressed: v=${outcome.v} delayMs=${outcome.atMs} target=${outcome.target} `
+        + `zone=${zone === null ? 'unread' : `${zone.to - zone.from}px ${zone.from}..${zone.to}`} `
         + `tapX=${outcome.tapX} restX=${outcome.restX === null ? 'unread' : outcome.restX} `
-        + `settled=${outcome.restSettled} delayActualMs=${Math.round(outcome.delayActualMs)} `
+        + `settled=${outcome.restSettled} ${zone === null ? '' : `landed=${landed}`} `
+        + `delayActualMs=${Math.round(outcome.delayActualMs)} `
         + `roundTripMs=${Math.round(roundTripMs)} inputMs=${outcome.inputMs === null ? 'none' : Math.round(outcome.inputMs)} `
         + `tau=${outcome.tauS === null ? 'unmeasured' : outcome.tauS.toFixed(4)}s`
         // The probe is named where it is spent: a fast bar's pass bought the slide at that speed.

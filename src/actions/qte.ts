@@ -162,6 +162,13 @@ export interface QteTiming {
   readonly v: number;             // px/s, signed
   readonly atMs: number;          // the delay waited before the press; 0 when the landing was predicted
   readonly target: number;        // the zone centre the plan aimed at
+  /**
+   * The zone the press was aimed into, as **this encounter's** bar drew it. Not a constant: the live
+   * bar has drawn 39-px zones where the corpus drew 194–229, and the operator's rule (2026-11-18) puts
+   * the range at 20–600 px, set by the opener's chest-open state and the chest's hidden difficulty.
+   * Null only when neither a plan nor a predicted landing named one (a press that had no zone).
+   */
+  readonly zone: QteZone | null;
   readonly tapX: number;          // the marker's position on the planning reading
   readonly restX: number | null;  // where it parked, when the bar was still there to read
   /**
@@ -235,6 +242,8 @@ export type QteRecordEvent =
     readonly reason?: string;
     readonly v?: number;
     readonly target?: number;
+    /** The bar's own zone for this encounter (20–600 px; 2026-11-18), when a press was aimed into one. */
+    readonly zone?: QteZone | null;
     readonly restX?: number | null;
     readonly restSettled?: boolean;
     readonly tauS?: number | null;
@@ -395,6 +404,9 @@ export async function timeQte(options: QteTimingOptions): Promise<QteOutcome> {
     let delayMs = 0;
     let plannedAtMs = 0;
     let target = plan?.target ?? 0;
+    // The zone this press is judged against. The plan carries the one it aimed at; the predicted
+    // landing carries the zone it landed in. Either way it is this bar's own measured width.
+    let zone: QteZone | null = plan?.zone ?? null;
     const leftMs = plan === null ? 0 : reading.atMs + plan.atMs - now();
     if (leftMs <= 0) {
       const landingRest = predictRest({
@@ -412,6 +424,7 @@ export async function timeQte(options: QteTimingOptions): Promise<QteOutcome> {
       // No landing inside a zone: keep sampling. A bounce is free until an attempt is spent.
       if (landing === undefined) continue;
       target = (landing.from + landing.to) / 2;
+      zone = { from: landing.from, to: landing.to };
     } else {
       delayMs = leftMs;
       plannedAtMs = plan?.atMs ?? 0;
@@ -443,13 +456,14 @@ export async function timeQte(options: QteTimingOptions): Promise<QteOutcome> {
       : null;
     record?.({ kind: 'rest', restX: rest.restX, settled: rest.restSettled, tauS });
     record?.({
-      kind: 'outcome', ok: true, v, target, restX: rest.restX, restSettled: rest.restSettled, tauS,
+      kind: 'outcome', ok: true, v, target, zone, restX: rest.restX, restSettled: rest.restSettled, tauS,
     });
     return {
       ok: true,
       v,
       atMs: plannedAtMs,
       target,
+      zone,
       tapX: reading.markerX,
       restX: rest.restX,
       restSettled: rest.restSettled,

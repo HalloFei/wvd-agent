@@ -2508,3 +2508,32 @@ Tests: `tests/qte-bar.test.ts` (a resolved bar spends nothing and is never click
 press spend nothing) and `tests/world.test.ts` (the blind poke and the spin guard are reached by real
 presses on a bar that stays).
 
+
+#### Correction (operator, 2026-11-18 22:47) — the zone is not 224 px, and the landing table above judged nothing
+
+The paragraph above called all seven presses "hits" against a **224 px** zone. That number is the *corpus
+example* from `policy/qte.ts`'s header, not a model constant, and the operator's rule is that the zone's
+width is **set per encounter**: the opener's chest-open state and the chest's hidden difficulty both move
+it, from **20 px to 600 px**. The live bar's own recorded case is **39 px** (`perception/chest.ts`: "the
+live 2026-10-25 chest with 陷阱解除 43 reads 78 (two 39 px zones)"). So a 74-px landing is *inside* a
+224-px zone and *outside* a 39-px one — the table proved nothing, and a −74 px park may well have been a
+miss.
+
+What the run could not answer was whether any press landed, because the press line carried only the
+target: the zone it was judged against was not in the log. That is fixed:
+
+- `TapPlan` now carries the **zone** it aims at (`contracts.ts` + the spec mirror), the plan's own
+  element from this bar's frame — the operator's "measure it on each encounter, compute in each
+  encounter".
+- `QteTiming` carries `zone`, filled from the plan (or from the zone a predicted landing fell into), and
+  the QTE record's `outcome` event carries it too.
+- The press line now reads `zone=<width>px <from>..<to> … landed=<true|false>`, where `landed` is the
+  park measured against **that** bar's zone. Every future press is auditable from the log alone, and the
+  width is the difficulty signal the operator named.
+
+The book fix from the same night (decisions counted as presses) stands on its own: `nextQteBarStep` no
+longer counts, `noteQtePress` counts a press that went, `noteQteResolved` starts the book over. But the
+claim that "the press disarmed every bar" is withdrawn until a run's log carries the zone and the
+landing verdict. The next soak answers it directly: `landed=false` on a 39-px bar is a miss, and the 解除
+click that follows is the fallback doing its job — which is what the QTE's own second-attempt rule is for.
+

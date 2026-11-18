@@ -152,7 +152,9 @@ export function planTap(input: PlanTapInput): TapPlan | null {
       if (overlap < minOverlap) continue;
     }
     if (soonest === null || delayS * 1_000 < soonest.atMs) {
-      soonest = { atMs: delayS * 1_000, target, bandPx, overlap };
+      // The zone rides with the plan: the landing can only be judged against the width this encounter
+      // actually drew (39 px live, 194–229 in the corpus — and the operator's 20–600 range, 2026-11-18).
+      soonest = { atMs: delayS * 1_000, target, zone: { from: zone.from, to: zone.to }, bandPx, overlap };
     }
   }
 

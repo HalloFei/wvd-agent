@@ -742,6 +742,14 @@ export interface TapPlan {
   readonly atMs: number;
   readonly target: number;
   /**
+   * The zone whose centre this plan aims at, as the bar's own frame measured it. The zone's width is
+   * **not a constant**: the live bar drew 39-px zones where the corpus drew 194–229 px, and the
+   * operator's rule (2026-11-18) is that it varies per encounter — the opener's chest-open state and
+   * the chest's hidden difficulty both move it. A plan that does not carry its zone cannot be audited
+   * afterwards: a 74-px landing is inside a 224-px zone and outside a 39-px one.
+   */
+  readonly zone: QteZone;
+  /**
    * The ± half-width of the predicted stop's band, when the caller supplied the model's
    * uncertainties. The plan is only returned when the band lies inside the zone to the required
    * share (`overlap`); a plan aimed without uncertainty carries 0.

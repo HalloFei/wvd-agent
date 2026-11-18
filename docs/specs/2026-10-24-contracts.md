@@ -584,6 +584,14 @@ that produces a valid `Observation` requires no policy change.
 export interface TapPlan {
   readonly atMs: number;
   readonly target: number;
+  /**
+   * The zone whose centre the plan aims at, as this encounter's bar measured it. **Its width is not a
+   * constant**: the live bar has drawn 39-px zones where the corpus drew 194–229, and the operator's
+   * rule (2026-11-18) puts the range at 20–600 px — the opener's chest-open state and the chest's
+   * hidden difficulty both move it. A plan without its zone cannot be audited: a 74-px landing is
+   * inside a 224-px zone and outside a 39-px one.
+   */
+  readonly zone: QteZone;
   /** The ± half-width of the predicted stop's band, when the caller supplied the uncertainties. */
   readonly bandPx?: number;
   /** The share of the band inside the zone, in [0, 1]; 1 when there is no band. */

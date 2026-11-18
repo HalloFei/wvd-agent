@@ -87,7 +87,7 @@ describe('planProblem', () => {
 
   it('names a target outside the recorded zones', () => {
     // 950 is the danger gap: outside both recorded columns (research-qte-parser §4).
-    const plan: TapPlan = { atMs: 100, target: 950 };
+    const plan: TapPlan = { atMs: 100, target: 950, zone: { from: 694, to: 922 } };
 
     expect(planProblem(reading(), plan, null, BOUNCE)).toEqual({
       problem: 'plan target 950 is not inside a recorded zone',
@@ -104,8 +104,8 @@ describe('planProblem', () => {
       [694, 922],
       [997, 1_300],
     ] as const;
-    const legal: TapPlan = { atMs: 100, target: 1_250 };
-    const past: TapPlan = { atMs: 100, target: 1_270 };
+    const legal: TapPlan = { atMs: 100, target: 1_250, zone: { from: 997, to: 1_300 } };
+    const past: TapPlan = { atMs: 100, target: 1_270, zone: { from: 997, to: 1_300 } };
 
     expect(planProblem(reading({ zones }), legal, null, BOUNCE)).toEqual({
       problem: null,
@@ -122,7 +122,7 @@ describe('planProblem', () => {
       [600, 922],
       [997, 1_223],
     ] as const;
-    const past: TapPlan = { atMs: 100, target: 640 };
+    const past: TapPlan = { atMs: 100, target: 640, zone: { from: 600, to: 922 } };
 
     expect(planProblem(reading({ v: -610, zones }), past, null, BOUNCE)).toEqual({
       problem: "plan target 640 is past the planner's reversal at 656.5 for leftward travel",

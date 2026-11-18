@@ -841,7 +841,7 @@ describe('the chest QTE', () => {
       seen.push(options);
       await options.press();
       return {
-      ok: true, v: 606, atMs: 120, target: 808, tapX: 700, restX: 809, restSettled: true,
+      ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
       pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
     };
     };
@@ -866,6 +866,30 @@ describe('the chest QTE', () => {
     expect(pressed[0]!.message).toContain('delayMs=120');
     expect(pressed[0]!.message).toContain('restX=809');
     expect(pressed[0]!.message).toContain('settled=true');
+    // The bar's own zone and whether the park fell inside it (2026-11-18: the width is per encounter,
+    // so the line has to carry it or a landing cannot be judged afterwards).
+    expect(pressed[0]!.message).toContain('zone=228px 694..922');
+    expect(pressed[0]!.message).toContain('landed=true');
+  });
+
+  it('names a landing outside the zone this encounter drew, however wide the corpus zone was', async () => {
+    // The zone is not a constant (operator rule 2026-11-18): the opener's chest-open state and the
+    // chest's hidden difficulty set it per encounter, 20–600 px. The live bar's 39-px zones are the
+    // case that matters — a park 74 px off the centre is *inside* the corpus's 224-px zone and outside
+    // this bar's 39-px one, so the press line has to carry the width it was judged against.
+    const timing: QteTimer = async () => ({
+      ok: true, v: -996, atMs: 106, target: 808, zone: { from: 789, to: 828 }, tapX: 976.5,
+      restX: 733.5, restSettled: true, pressAtMs: 0, ackAtMs: 0, delayActualMs: 106, inputMs: 75, tauS: 0.0466,
+    });
+    const { world, host } = makeWorld({ observation: qteBar, timing });
+    await started(world, host);
+
+    await world.tick();
+
+    const pressed = host.logRecords.filter((line) => line.message.includes('chest QTE pressed'));
+    expect(pressed).toHaveLength(1);
+    expect(pressed[0]!.message).toContain('zone=39px 789..828');
+    expect(pressed[0]!.message).toContain('landed=false');
   });
 
   it('does not press when the sub-loop gives up, and the tick carries on', async () => {
@@ -922,7 +946,7 @@ describe('the chest QTE', () => {
     const timing: QteTimer = async (options) => {
       await options.press();
       return {
-        ok: true, v: 606, atMs: 120, target: 808, tapX: 700, restX: 809, restSettled: true,
+        ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
         pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
       };
     };
@@ -954,7 +978,7 @@ describe('the chest QTE', () => {
     // The passes are **real presses** on a bar that stays (2026-11-18: the book counts presses, so a
     // refusing sub-loop no longer spends them — a bar that has answered starts over instead).
     const timing: QteTimer = async () => ({
-      ok: true, v: 606, atMs: 120, target: 808, tapX: 700, restX: 809, restSettled: true,
+      ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
       pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
     });
     const { world, host, actuator, clock } = makeWorld({ observation: qteBar, timing });
@@ -1059,7 +1083,7 @@ describe('the chest QTE', () => {
       const pressed = await options.press();
       return pressed.ok
         ? {
-          ok: true, v: 0, atMs: 0, target: 0, tapX: 0, restX: null, restSettled: false,
+          ok: true, v: 0, atMs: 0, target: 0, zone: null, tapX: 0, restX: null, restSettled: false,
           pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
         }
         : { ok: false, reason: 'press-refused' };
@@ -1132,7 +1156,7 @@ describe('the chest QTE', () => {
       seen.push(options);
       await options.press();
       return {
-        ok: true, v: 606, atMs: 120, target: 808, tapX: 700, restX: 809, restSettled: true,
+        ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
         pressAtMs: 0, ackAtMs: 64, delayActualMs: 120, inputMs: 60, tauS: 0.2,
       };
     };
@@ -1163,7 +1187,7 @@ describe('the chest QTE', () => {
     const timing: QteTimer = async (options) => {
       seen.push(options);
       return {
-        ok: true, v: 606, atMs: 120, target: 808, tapX: 700, restX: 809, restSettled: true,
+        ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
         pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
       };
     };
@@ -1186,7 +1210,7 @@ describe('the chest QTE', () => {
       seen.push(options);
       await options.press();
       return {
-      ok: true, v: 606, atMs: 120, target: 808, tapX: 700, restX: 809, restSettled: true,
+      ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
       pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
     };
     };
