@@ -3192,7 +3192,7 @@ describe('the opener click', () => {
     expect(actuator.calls).toEqual(['tap 955,858', 'tap 963,784']);
   });
 
-  it('gives up a click the panel never answered, and does not click again until the farm advances', async () => {
+  it('gives up a click the panel never answered: one Esc clears it, then no more clicks', async () => {
     const { world, host, actuator, clock } = makeWorld({
       observation: openerPanel,
       cfg: { openerPanelTimeoutMs: 50 },
@@ -3202,18 +3202,19 @@ describe('the opener click', () => {
     await world.tick();
     expect(actuator.calls).toEqual(['tap 963,784']);
 
-    // The panel never changed: the click is recorded failed and not re-sent. The wait is the
-    // opener's own key, not the map's: the live panel arrived 4.6–8 s after the click, long after
-    // `mapOpenTimeoutMs`. The stall clock owns what happens next, as for any other command.
+    // The panel never changed: the click is recorded failed and not re-sent — but the modal is cleared
+    // with **one Esc** first (2026-11-18): the latch that follows forbids every action, and a wrong read
+    // must be able to change the screen instead of waiting for the stall clock.
     clock.advance(100);
     await world.tick();
+    expect(actuator.calls).toEqual(['tap 963,784', 'key 1 60']);
     expect(
       host.logRecords.some((record) => record.level === 'warn' && record.message.includes('the opener panel never answered the click')),
     ).toBe(true);
 
     clock.advance(100);
     await world.tick();
-    expect(actuator.calls).toEqual(['tap 963,784']);
+    expect(actuator.calls).toEqual(['tap 963,784', 'key 1 60']);
   });
 
   it('clicks a panel that arrives after the give-up, because the screen change is progress', async () => {
@@ -3226,10 +3227,11 @@ describe('the opener click', () => {
     await world.tick();
     expect(actuator.calls).toEqual(['tap 955,858']);
 
-    // The prompt never answers: the click is given up and recorded failed.
+    // The prompt never answers: the click is given up and recorded failed, and one Esc clears it.
     clock.advance(100);
     await world.tick();
     expect(host.logRecords.some((record) => record.message.includes('never answered the click'))).toBe(true);
+    expect(actuator.calls).toEqual(['tap 955,858', 'key 1 60']);
 
     // The panel arrives later. A screen the loop did not produce is the farm advancing, so the
     // failed latch must not survive it — the live bug held `intent: open-chest` for 25 s instead.
@@ -3237,10 +3239,10 @@ describe('the opener click', () => {
     perceiver.observation = openerPanel;
     clock.advance(100);
     await world.tick();
-    expect(actuator.calls).toEqual(['tap 955,858']);
+    expect(actuator.calls).toEqual(['tap 955,858', 'key 1 60']);
     clock.advance(100);
     await world.tick();
-    expect(actuator.calls).toEqual(['tap 955,858', 'tap 963,784']);
+    expect(actuator.calls).toEqual(['tap 955,858', 'key 1 60', 'tap 963,784']);
   });
 
   it('escalates instead of clicking when nobody is at or above the willpower floor', async () => {
@@ -3367,19 +3369,21 @@ describe("the opener's fixed slot", () => {
       (record) => record.message.includes('tapping the same card once more'),
     )).toBe(true);
 
-    // The retry is spent: a second timeout latches as before.
+    // The retry is spent: a second timeout clears the panel with one Esc, then latches as before.
     clock.advance(500);
     await world.tick();
-    expect(actuator.calls).toEqual(['tap 1139,908', 'tap 1139,908']);
+    expect(actuator.calls).toEqual(['tap 1139,908', 'tap 1139,908', 'key 1 60']);
     expect(host.logRecords.some(
-      (record) => record.message.includes('never answered the click; not clicking it again'),
+      (record) => record.message.includes('pressing Esc to clear it'),
     )).toBe(true);
   });
 
-  it('does not click a second time into a frozen frame', async () => {
-    // Live 2026-11-17 07:32–07:35: the capture kept handing back the panel for 170 s while the screen
-    // was the map. A second click into that would land on whatever is really on screen, so the retry
-    // is gated on the frame moving at all — a live scene flickers, a repeated buffer does not.
+  it('clicks once more even when the frame has not moved, then clears the panel with Esc', async () => {
+    // A modal is static by nature: "the frame did not change" cannot decide that the click was heard.
+    // Live 2026-11-18 01:04 the retry was refused on exactly that ground, the loop had no action left,
+    // and the stall clock took the run — so the click goes out regardless, and the log says which frame
+    // it went into. Then the modal is cleared with one Esc, because the latch that follows forbids
+    // every action and a wrong read must be able to self-correct.
     const { world, host, actuator, clock } = makeWorld({
       observation: fixedPanel,
       cfg: { openerSlot: 'bottom-right', openerPanelTimeoutMs: 400, escalateTimeoutMs: 60_000 },
@@ -3390,10 +3394,17 @@ describe("the opener's fixed slot", () => {
 
     clock.advance(500);
     await world.tick();
-
-    expect(actuator.calls).toEqual(['tap 1139,908']);
+    expect(actuator.calls).toEqual(['tap 1139,908', 'tap 1139,908']);
     expect(host.logRecords.some(
-      (record) => record.message.includes('has not changed since the click'),
+      (record) => record.message.includes('had not moved'),
+    )).toBe(true);
+
+    // The retry is spent: the second timeout clears the modal with Esc before it latches.
+    clock.advance(500);
+    await world.tick();
+    expect(actuator.calls.filter((call) => call === 'key 1 60')).toHaveLength(1);
+    expect(host.logRecords.some(
+      (record) => record.message.includes('pressing Esc to clear it'),
     )).toBe(true);
   });
 

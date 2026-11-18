@@ -2704,7 +2704,14 @@ export class WvdWorld implements World {
       const timeoutMs = Math.max(1, this.#cfg.openerPanelTimeoutMs);
       if (waitedMs >= timeoutMs) {
         const retap = inFlight.retap;
-        if (retap !== undefined && !retap.sent && await this.#sceneRedrawn(frame, inFlight.signature)) {
+        const moved = await this.#sceneRedrawn(frame, inFlight.signature);
+        if (retap !== undefined && !retap.sent) {
+          // One more click of the same measured card — **whether or not the pixels moved**. A modal is
+          // static by nature, so "the frame has not changed" cannot decide that the click was heard: it
+          // is exactly what a panel that ignored a click looks like. Live 2026-11-18 01:04 the retry was
+          // refused for that reason, the loop then had no action left, and the stall clock took the run;
+          // the click is the only thing that produces evidence, so it goes out and the log says which
+          // frame it went into.
           retap.sent = true;
           const again = await retap.send();
           if (again.ok) {
@@ -2713,24 +2720,28 @@ export class WvdWorld implements World {
             inFlight.signature = null;
             this.#lastProgressAtMs = now;
             this.#host?.log.info(
-              `wvd: the opener panel did not answer the click in ${Math.round(waitedMs)} ms; `
-                + 'tapping the same card once more',
+              `wvd: the opener panel did not answer the click in ${Math.round(waitedMs)} ms (the frame `
+                + `${moved ? 'had moved' : 'had not moved'}); tapping the same card once more`,
             );
             return true;
           }
           this.#host?.log.warn(`wvd: the second opener click was refused (${again.reason})`);
-        } else if (retap !== undefined) {
-          // The pixels have not moved since the press: this is the frozen capture, not a panel that
-          // ignored a click. A second click here would land on whatever is really on screen.
-          this.#host?.log.warn(
-            'wvd: the opener panel did not answer and the frame has not changed since the click; '
-              + 'not clicking again into a screen nobody can vouch for',
-          );
+        }
+        // The click and its one retry left the panel up. Clear the modal **before** the latch: one Esc
+        // is the panel's own 返回, it is the only action left that can change the screen, and a latch
+        // that forbids every action is what turned a wrong read into a 180 s stall twice
+        // (2026-11-17 07:35, 2026-11-18 01:07). The frame after it is the route's to re-claim — the
+        // failed latch is cleared by the screen change, so the prompt can be taken again at once.
+        const session = this.#session;
+        if (session !== null) {
+          const pressed = await session.actuator.holdKey(ESC_SCAN, this.#cfg.pressHoldMs);
+          if (!pressed.ok) this.#host?.log.warn(`wvd: the Esc that clears the panel was refused (${pressed.reason})`);
         }
         this.#inFlight = null;
         this.#markFailed('open-chest');
         this.#host?.log.warn(
-          'wvd: the opener panel never answered the click; not clicking it again until the farm advances',
+          'wvd: the opener panel never answered the click; pressing Esc to clear it, then not clicking it '
+            + 'again until the farm advances',
           { waitedMs, timeoutMs },
         );
       }

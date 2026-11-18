@@ -2420,3 +2420,47 @@ Pinned as `t-mwkt7l0k-0ifmgb`'s successor work; the repair above is the componen
 Tests: `tests/map-repair.test.ts` — the door is put back within 2 px from the learned cell; an unlearned
 floor, a wrong learned cell and a missing chevron all answer nothing.
 
+
+### 2026-11-18 21:4x — the map that called itself 由谁打开?, and the latch that had no exit
+
+**Root cause of both 180 s stalls** (2026-11-17 07:35 and 2026-11-18 01:07). Not a frozen capture, not
+the game: the **opener gate named a dungeon-map frame `chest-open` at confidence 1.0**, and the loop
+then had nothing to do but wait.
+
+The evidence is the loop's own frames. `isOpenerPanel` asks two things of a frame — a dark modal band
+and white glyph ink in the title box — and the 第三区-城内2F map satisfies both: its fill is black and its
+white lattice runs through the title box (438 px of "ink"). Measured on the 01:07 frame, saved as
+`testdata/screens/2026-11-18-map-named-chest-open/map-3f-2f.jpg`: band and ink pass, and four of the six
+card borders "present" by accident (`111001`), so even the configured-card readiness check was satisfied.
+Every real panel frame carries all six (`111111`, four fixtures).
+
+Why that becomes a stopped run is the second half, and it is the part that matters for every read:
+
+- the click was tapped into a panel that was not there, so nothing answered;
+- the opener's latch then said *"not clicking it again until the farm advances"* — and the farm advances
+  through that very click, so the loop sent **no action at all** and its wrong read could never be
+  contradicted;
+- the only designed escape is a model answer, and this harness runs console-only: five questions, five
+  16 s timeouts, then the 180 s stall clock.
+
+A read with no corroboration, plus a latch that forbids action, is a deadlock by construction.
+
+**The gate now asks for the title's shape, not just its ink.** The panel's 由谁打开? is glyph strokes —
+19 ink rows, no run of ink wider than 8 px — where a lattice is four straight lines: 3 rows, 81-px runs.
+Three times the margin on each side, measured on the four panel fixtures and the four map frames that
+reach the gate. `TITLE_GLYPH_ROWS_MIN = 8`, `TITLE_RUN_MAX = 24`. The map frame now answers `unknown 0`
+straight out of `ChestPerceiver`'s fixed path, and the four real panels still answer `chest-open 1`.
+
+**The latch has an exit now.** When the panel has not answered after its timeout and its one retry, the
+loop presses **Esc once** before it latches: the panel's own 返回, the only action left that can change
+the screen, so the next frame is the route's to re-claim instead of the stall clock's to end.
+
+**And the retry no longer needs the pixels to move.** A modal is static by nature, so "the frame has not
+changed" cannot decide that a click was heard — it is exactly what a panel that ignored a click looks
+like. The 01:04 run refused its retry on that ground and had no action left; the retry now goes out
+regardless and the log says which frame it went into (`had moved` / `had not moved`).
+
+Tests: `tests/opener.test.ts` (the map frame is refused by the gate and by the fixed path; four panels
+still named), `tests/world.test.ts` (the retry fires on a static frame; the second timeout presses Esc
+before latching; the prompt's give-up clears with Esc too).
+

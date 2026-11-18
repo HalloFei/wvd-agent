@@ -327,6 +327,32 @@ describe('isOpenerPanel', () => {
     const opened = await jpegImage('after-pick.jpg');
     expect(isOpenerPanel(opened.data, opened.width)).toBe(false);
   });
+
+  it('refuses the dungeon map that named itself the panel, twice, in one night', async () => {
+    // Live 2026-11-17 07:35 and 2026-11-18 01:07: the loop observed `chest-open 1.00` for minutes on a
+    // frame whose own snapshot is the 第三区-城内2F map, tapped the configured card into it, and the
+    // opener's latch then refused every action until the stall clock. Both runs died there.
+    //
+    // A map frame passes the band and the raw title ink (its black fill, its white lattice through the
+    // title box: 438 px). What it cannot fake is the title's **shape**: the panel's 由谁打开? is glyph
+    // strokes (19 ink rows, no run wider than 8 px), the lattice is four straight lines (3 rows, 81-px
+    // runs). Measured on the frame the 01:07 run died on.
+    const bytes = await readFile(new URL('../testdata/screens/2026-11-18-map-named-chest-open/map-3f-2f.jpg', import.meta.url));
+    const decoded = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true });
+    const image = { data: new Uint8Array(decoded.data), width: decoded.width, height: decoded.height };
+    expect(isOpenerPanel(image.data, image.width)).toBe(false);
+
+    // And through the live path: the fixed-mode perceiver answers `unknown` at 0, so no route acts.
+    const frame: Frame = {
+      atMs: 1_000,
+      width: image.width,
+      height: image.height,
+      toRgba: async (): Promise<RgbaImage> => image,
+    };
+    const observation = await new ChestPerceiver({ openerMode: 'fixed', openerSlot: 'bottom-right' }).observe(frame);
+    expect(observation.screen).toBe('unknown');
+    expect(observation.confidence).toBe(0);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------

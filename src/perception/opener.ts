@@ -101,6 +101,15 @@ const PANEL_BAND_MEAN_MAX = 80;
 const TITLE_BOX = { x0: 890, x1: 1018, y0: 630, y1: 658 } as const;
 const TITLE_INK_LUMA = 150;
 const TITLE_INK_MIN = 400;
+/**
+ * The title's shape, as well as its ink: a row counts when it carries this much ink, the title needs
+ * this many such rows, and no run of ink may be longer than this. Glyph strokes against a lattice
+ * line — see `isOpenerPanel` for the measurement that put these here (2026-11-18: panels 19 rows /
+ * 8-px runs, the dungeon map 3 rows / 81-px runs).
+ */
+const TITLE_GLYPH_ROW_INK = 20;
+const TITLE_GLYPH_ROWS_MIN = 8;
+const TITLE_RUN_MAX = 24;
 
 /**
  * The card grid: three columns and two rows of 165 × 110 px cards. The second row starts at 853: its
@@ -818,13 +827,31 @@ export function isOpenerPanel(data: Uint8Array, width: number): boolean {
   }
   if (sum / count > PANEL_BAND_MEAN_MAX) return false;
 
+  // The title's **shape**, not just its ink. The map draws white lattice lines through this box, so a
+  // bare ink count passes on a map (measured 2026-11-18 on the 第三区-城内2F frame that stopped two
+  // runs): 438 px of ink is enough, and it is four straight lines. The panel's title is glyph strokes:
+  // a few pixels wide and 19 rows tall, against 81-px runs and 3 rows of lattice. Measured on the four
+  // panel fixtures (rows 19, widest run 8, ink ~700) and the four map frames that reach this point
+  // (rows 3, widest 81, ink 368-438) — so the gate asks for both, with three times the margin on each.
   let ink = 0;
+  let rows = 0;
+  let widestRun = 0;
   for (let y = TITLE_BOX.y0; y < TITLE_BOX.y1; y += 1) {
+    let rowInk = 0;
+    let run = 0;
     for (let x = TITLE_BOX.x0; x < TITLE_BOX.x1; x += 1) {
-      if (pixelLuma(data, width, x, y) >= TITLE_INK_LUMA) ink += 1;
+      if (pixelLuma(data, width, x, y) >= TITLE_INK_LUMA) {
+        rowInk += 1;
+        run += 1;
+        if (run > widestRun) widestRun = run;
+      } else {
+        run = 0;
+      }
     }
+    ink += rowInk;
+    if (rowInk >= TITLE_GLYPH_ROW_INK) rows += 1;
   }
-  return ink >= TITLE_INK_MIN;
+  return ink >= TITLE_INK_MIN && rows >= TITLE_GLYPH_ROWS_MIN && widestRun <= TITLE_RUN_MAX;
 }
 
 /**
