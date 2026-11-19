@@ -2537,3 +2537,52 @@ claim that "the press disarmed every bar" is withdrawn until a run's log carries
 landing verdict. The next soak answers it directly: `landed=false` on a 39-px bar is a miss, and the 解除
 click that follows is the fallback doing its job — which is what the QTE's own second-attempt rule is for.
 
+
+### 2026-11-19 — the carry is a distance, not a time: 62 presses, R² 0.01
+
+Operator's question: *is tau constant or varying for each chest open? … can we fit marker speed and tau into a
+line or curve?* Fitted from the 62 audited presses of run `.tmp/runs/2026-11-18-soak-99c` (plot:
+`.tmp/qte-tau-fit.png`):
+
+| fit | equation | R² |
+| --- | --- | --- |
+| tau vs \|v\|, linear | tau = 97.9 − 0.0669·\|v\| ms | **0.21** |
+| tau vs \|v\|, quadratic | tau = 33.8 + 0.121·\|v\| − 0.00012·\|v\|² ms | **0.25** |
+| **v·tau vs \|v\|, linear** | **v·tau = 38.5 − 0.0092·\|v\| px** | **0.01** |
+
+So tau is **not** a function of speed (75–79 % of the variance unexplained; at 600 px/s it ranges 2–116 ms),
+and "for this velocity, that tau" is not a prediction the data supports. What *is* stable is the
+**distance**: v·tau is flat at a median **33.6 px** (R² 0.01, slope ≈ 0), and both bands agree once
+expressed that way (fast: 31 ms × 950 px/s = 29 px; slow: 66 ms × 490 px/s = 33 px). The residual is a fixed
+spatial offset in the direction of travel — the marker we read, or the zone centre we aim at, sits ~34 px
+from where the game counts it.
+
+**Why the old model over-corrected.** The code carried a *time* and multiplied it by the **current** bar's
+speed: `carryPx = v · tau`. Same bar, right by construction; a tau measured on a slower bar applied to a
+fast one over-corrects by the speed ratio — the signature of the two *early* misses in that run (banded
+presses at 993 and 1 214 px/s landing 65 ms short).
+
+**What landed**
+
+- `policy/qte.ts` `QteCarryBook`: a session's carry **distance**, starting at the measured prior
+  `QTE_CARRY_PRIOR_PX = 34` and refitted by `noteQteCarry` from every press — the plan applied `carry`,
+  the park returned `rest`, so the truth that press saw was `carry + rest` (along the travel direction),
+  folded in at α 0.25 and clamped to ±120 px.
+- `actions/qte.ts`: `QteTimingOptions.carryTauS` → `carryPx` (a distance; `planTap` already took one), and a
+  **probe now aims with the prior instead of zero** — a zero carry was a guaranteed overshoot of exactly the
+  offset. The probe keeps its purpose (the stop band is not trusted before this session has a sample) and
+  its park still teaches the book.
+- `world.ts`: the book replaces `#qteCarryTauS`, survives chest boundaries (the offset is the game's, not the
+  chest's — the per-chest reset is what forced a blind probe on every fast chest), and every press logs
+  `carry=<px> errMs=<signed>` beside the zone and the landing, so the next fit is a grep.
+- `worlds.wvd.qtePriorCarryTauS` (0.05 s) → `worlds.wvd.qtePriorCarryPx` (34 px), config + spec mirror.
+
+Expected on the same data: the probe's zero-carry presses were 12/19 landed; with a prior carry of 64–70 ms
+(= 62–68 px at ~960 px/s) they score 15/19, with no banded press touched. The scatter (±40 px) remains — at
+1 000 px/s a ±40 ms jitter is ±40 px against a ~45 px half-zone — so this removes the *systematic* error,
+not the noise.
+
+Tests: `tests/qte-bar.test.ts` (the book: prior, the truth a press shows, the clamp, convergence),
+`tests/qte.test.ts` (the prior is a distance and does not scale with speed), `tests/qte-loop.test.ts` (the
+carry constants restated as distances; a probe plans 116 ms out where a zero carry made it 166),
+`tests/world.test.ts` (the book refits from a press and the next call sees it).

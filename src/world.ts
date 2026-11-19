@@ -88,7 +88,16 @@ import {
   type ChestSightBook,
 } from './policy/chest-sight.ts';
 import { isExpectedFloor } from './tasks/steps.ts';
-import { NEW_QTE_BAR, nextQteBarStep, noteQtePress, noteQteResolved, type QteBarBook } from './policy/qte.ts';
+import {
+  NEW_QTE_BAR,
+  NEW_QTE_CARRY,
+  nextQteBarStep,
+  noteQteCarry,
+  noteQtePress,
+  noteQteResolved,
+  type QteBarBook,
+  type QteCarryBook,
+} from './policy/qte.ts';
 import { OPERATION_PACE_MS, Pacer, STABLE_FRAMES } from './policy/pacing.ts';
 import { BattleSequence } from './policy/battle-sequence.ts';
 import {
@@ -957,7 +966,13 @@ export class WvdWorld implements World {
    * park, and the input leg from the press's round trip. Cleared when a new chest starts; the config
    * values are the prior until the bar has been measured (operator rule 2026-11-05).
    */
-  #qteCarryTauS: number | null = null;
+  /**
+   * The QTE's carry **distance**, as this session has learned it (policy/qte.ts `QteCarryBook`): a fixed
+   * screen-px offset along the travel direction, refitted from every press's park. It survives chests —
+   * the offset is the game's registration, not the chest's (2026-11-19: `v*tau` is flat at ~34 px and
+   * R2 0.01 against speed, while the time `tau` is not a function of speed at all).
+   */
+  #qteCarry: QteCarryBook = NEW_QTE_CARRY;
   #qteLatencyMs: number | null = null;
   /** Character-page close taps sent for the page on screen; the page's own name re-arms them. */
   #pageCloseTries = 0;
@@ -2436,8 +2451,9 @@ export class WvdWorld implements World {
       this.#openingTapWarned = false;
     }
     if (observation.screen === 'chest-prompt') {
-      // A chest's prompt starts a new bar: its measured carry and input leg do not carry over.
-      this.#qteCarryTauS = null;
+      // A chest's prompt starts a new bar: the input leg is re-measured on it. The carry **distance** is
+      // not reset — it is the game's registration offset, learned across the session (2026-11-19); a
+      // per-chest reset is what forced a blind probe on every fast chest.
       this.#qteLatencyMs = null;
     }
     if (observation.screen !== 'main-character-dead') this.#deathEscalated = false;
@@ -3520,14 +3536,15 @@ export class WvdWorld implements World {
         // time now (there is no brake switch): measured, else the measured prior.
         latencyMs: this.#qteLatencyMs ?? cfg.qteLatencyMs,
         budgetMs: cfg.qteSubLoopMs,
-        carryTauS: this.#qteCarryTauS ?? Math.max(0, cfg.qtePriorCarryTauS),
+        // The carry is a **distance** (2026-11-19): the book's estimate, refitted from every park.
+        carryPx: this.#qteCarry.px,
         // A prior is not a measurement: a bar faster than the corpus is pressed as a probe until this
-        // run has measured a slide (operator, 2026-11-07).
-        carryMeasured: this.#qteCarryTauS !== null,
+        // run has its own sample (operator, 2026-11-07) — the probe now aims with the prior distance.
+        carryMeasured: this.#qteCarry.samples > 0,
         latencySpreadMs: QTE_LATENCY_SPREAD_MS,
-        // The band is only as honest as the carry's source: the prior before this bar has a park,
-        // the bar's own measured value after (operator rule 2026-11-05, calibrated 2026-11-06).
-        carrySpreadPx: this.#qteCarryTauS === null ? QTE_CARRY_SPREAD_PX : QTE_MEASURED_CARRY_SPREAD_PX,
+        // The band is only as honest as the carry's source: wide before this run has a park, tighter
+        // once its own presses have measured the offset (operator rule 2026-11-05).
+        carrySpreadPx: this.#qteCarry.samples === 0 ? QTE_CARRY_SPREAD_PX : QTE_MEASURED_CARRY_SPREAD_PX,
       });
     } catch (error) {
       this.#host?.log.warn(`wvd: the chest QTE could not be timed: ${message(error)}`);
@@ -3580,7 +3597,15 @@ export class WvdWorld implements World {
       // Feed the bar's measured terms back: the park's carry for the next plan, the press's round
       // trip as the input leg. Only a settled park yields a carry; an unsettled one leaves the
       // previous sample (or the prior) in place.
-      if (outcome.tauS !== null) this.#qteCarryTauS = outcome.tauS;
+      // The carry as a distance: the plan applied `carryPx`, the park landed `restX − target` past the
+      // aim, so the truth this press saw is the sum, along the travel direction (policy/qte.ts).
+      if (outcome.restX !== null && outcome.restSettled && Number.isFinite(outcome.v) && outcome.v !== 0) {
+        this.#qteCarry = noteQteCarry(
+          this.#qteCarry,
+          outcome.carryPx,
+          Math.sign(outcome.v) * (outcome.restX - outcome.target),
+        );
+      }
       const roundTripMs = outcome.ackAtMs - outcome.pressAtMs;
       if (Number.isFinite(roundTripMs) && roundTripMs > 0) this.#qteLatencyMs = roundTripMs;
     }
@@ -3616,9 +3641,16 @@ export class WvdWorld implements World {
     const zone = outcome.zone;
     const landed = zone !== null && outcome.restSettled && outcome.restX !== null
       && outcome.restX >= zone.from && outcome.restX <= zone.to;
+    // The signed timing error, ms: (park − target)/v. It is what the carry book reads, and it is the
+    // number that separates "the press was late" from "the model was wrong" (2026-11-19: misses were
+    // +83 ms against hits' +20 ms, while the *distance* is what stays constant across speeds).
+    const errMs = outcome.restX === null || outcome.v === 0
+      ? null
+      : ((outcome.restX - outcome.target) / outcome.v) * 1_000;
     this.#host?.log.info(
       `wvd: chest QTE pressed: v=${outcome.v} delayMs=${outcome.atMs} target=${outcome.target} `
         + `zone=${zone === null ? 'unread' : `${zone.to - zone.from}px ${zone.from}..${zone.to}`} `
+        + `carry=${Math.round(outcome.carryPx)}px errMs=${errMs === null ? 'unread' : Math.round(errMs)} `
         + `tapX=${outcome.tapX} restX=${outcome.restX === null ? 'unread' : outcome.restX} `
         + `settled=${outcome.restSettled} ${zone === null ? '' : `landed=${landed}`} `
         + `delayActualMs=${Math.round(outcome.delayActualMs)} `

@@ -86,7 +86,7 @@ export interface WvdConfigSection extends WorldSection {
    * recorded parks, 0.05 s. After a press the bar's own measured park replaces it. There is no brake
    * switch or deceleration constant — the plan's one slide term is a measured time.
    */
-  qtePriorCarryTauS: number;
+  qtePriorCarryPx: number;
   qteAttemptsFallback: number;
   /** How long the QTE timing sub-loop may hold the tick before it gives up, milliseconds. */
   qteSubLoopMs: number;
@@ -147,7 +147,7 @@ export const WVD_DEFAULTS: WvdConfigSection = {
   rerollLeadRatio: 0.5,
   // The measured input leg: 61–76 ms over the 2026-11-04/05 presses (median 63.5), so 64.
   qteLatencyMs: 64,
-  qtePriorCarryTauS: 0.05,
+  qtePriorCarryPx: 34,
   qteAttemptsFallback: 2,
   qteSubLoopMs: 4000,
   lootTapIntervalMs: 400,
@@ -292,7 +292,7 @@ export const WVD_CONFIG_GROUP: ConfigGroup = {
       'worlds.wvd.qteLatencyMs': {
         type: 'integer', title: 'QTE 输入延迟', description: '实测的输入延迟，毫秒。', minimum: 1,
       },
-      'worlds.wvd.qtePriorCarryTauS': {
+      'worlds.wvd.qtePriorCarryPx': {
         type: 'number', title: 'QTE 滑行先验',
         description: '每根新杆第一次按压的滑行时间先验，秒；测过停位后改用该杆自己的滑行。默认 0.05 秒（2026-11-06 停位数据的中位数）。',
         minimum: 0,

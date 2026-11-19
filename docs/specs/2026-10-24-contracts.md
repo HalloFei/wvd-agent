@@ -663,7 +663,7 @@ object (§0 rule 3).
 | `maxRerolls` | integer | `3` | chest | QTE rerolls per chest, floor chests only |
 | `rerollLeadRatio` | number 0–1 | `0.5` | chest | reroll when lead exceeds this fraction of the zone |
 | `qteLatencyMs` | integer | `64` | chest | measured input leg (61–76 ms over the 2026-11-04/05 presses) |
-| `qtePriorCarryTauS` | number | `0.05` | chest | the slide time a bar's **first** press is planned with (the median of the ten recorded parks); after a press the bar's own park replaces it |
+| `qtePriorCarryPx` | number | `34` | chest | the carry **distance** a session's first press is planned with, screen px (median `v·tau` over 62 presses, 2026-11-19: the distance is flat against speed, R² 0.01, while the time is not, R² 0.21); after a press the session's own park refits it |
 | `qteAttemptsFallback` | integer | `2` | chest | used when the counter is unreadable |
 | `qteSubLoopMs` | integer | `4000` | chest | how long the QTE sub-loop may hold the tick before it gives up |
 | `lootTapIntervalMs` | integer | `400` | chest | between loot taps; the pacing primitive's 700 ms is the floor (effective interval = max(700 ms, this)) |
@@ -683,7 +683,7 @@ object (§0 rule 3).
 | `escalateSettleMs` | integer | `5000` | escalation | an unnamed screen must persist this long before the loop asks; `0` asks on the first frame |
 | `stopHotkey` | string | `Ctrl+Alt+W` | engine | global stop, registered natively by the child |
 
-`qteLatencyMs` and `qtePriorCarryTauS` are **measured** values, calibrated 2026-11-06 on the recorded
+`qteLatencyMs` and `qtePriorCarryPx` are **measured** values — the latency calibrated 2026-11-06 on the recorded
 press corpus (257 presses; `docs/status.md` carries the numbers): the input leg is 61–76 ms (median
 64) and the prior slide is 0.05 s, the corpus median. There is **no brake switch and no deceleration
 constant** — the plan's one slide term is a measured time (the bar's park, else this prior). The old

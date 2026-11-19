@@ -229,7 +229,7 @@ describe('timeQte', () => {
     expect(sampler.passedPrevious.slice(0, 3)).toEqual([undefined, 700, 720]);
   });
 
-  it('presses the braked plan the 2026-10-24 recording measured (carryTauS: 610 / 6_000)', async () => {
+  it('presses the braked plan the 2026-10-24 recording measured (carryPx: 61.61, the 610 px/s bar x 0.1017 s)', async () => {
     // The same bar with the switch on: the 61.6 px carry puts the left zone's centre behind the
     // stop (740 + 36.4 + 61.6 = 838), so the plan aims at the right zone's 1111 and waits 450.5 ms —
     // the expectation this test had before the switch defaulted off.
@@ -247,7 +247,7 @@ describe('timeQte', () => {
 
     const out = await timeQte({
       sampler, now: clock.now, wait: clock.wait, press,
-      latencyMs: 60, budgetMs: 4000, carryTauS: 610 / 6_000, carryMeasured: true,
+      latencyMs: 60, budgetMs: 4000, carryPx: 61.61, carryMeasured: true,
     });
 
     expect(out.ok).toBe(true);
@@ -294,7 +294,7 @@ describe('timeQte', () => {
     expect(out.restX).toBe(820);
   });
 
-  it('presses the braked late landing (carryTauS: 610 / 6_000)', async () => {
+  it('presses the braked late landing (carryPx: 61.61, the 610 px/s bar x 0.1017 s)', async () => {
     // With the switch on, the same bar at 704.4 has its planned instant 9.9 ms away
     // ((808 − 704.4 − 97.58)/606), just behind the 10 ms sample cost; the predicted landing adds the
     // 61.6 px carry to the 42.4 px of age and input leg and parks at 808.4 — the pre-switch test.
@@ -313,7 +313,7 @@ describe('timeQte', () => {
 
     const out = await timeQte({
       sampler, now: clock.now, wait: clock.wait, press,
-      latencyMs: 60, budgetMs: 4000, carryTauS: 610 / 6_000, carryMeasured: true,
+      latencyMs: 60, budgetMs: 4000, carryPx: 61.61, carryMeasured: true,
     });
 
     expect(out.ok).toBe(true);
@@ -440,7 +440,7 @@ describe('timeQte', () => {
     const { press } = recordingPress(clock);
     const out = await timeQte({
       sampler, now: clock.now, wait: clock.wait, press,
-      latencyMs: 60, budgetMs: 4000, carryTauS: 0.2,
+      latencyMs: 60, budgetMs: 4000, carryPx: 121.21,
     });
     expect(out.ok).toBe(true);
     if (!out.ok) return;
@@ -492,7 +492,7 @@ describe('timeQte', () => {
     expect(presses[0]).toBeCloseTo(66 + out.atMs, 1);
   });
 
-  it('keeps the braked 51 ms a stale frame leaves (carryTauS: 610 / 6_000)', async () => {
+  it('keeps the braked 51 ms a stale frame leaves (carryPx: 61.61, the 610 px/s bar x 0.1017 s)', async () => {
     // The pre-switch expectation for the same test: the carry makes the right zone the only
     // reachable target and its plan is 450.5 ms out, so 466 ms of clock leaves 50.5 ms of lead.
     const clock = virtualClock(0);
@@ -522,7 +522,7 @@ describe('timeQte', () => {
 
     const out = await timeQte({
       sampler, now: clock.now, wait: clock.wait, press,
-      latencyMs: 60, budgetMs: 4000, carryTauS: 610 / 6_000, carryMeasured: true,
+      latencyMs: 60, budgetMs: 4000, carryPx: 61.61, carryMeasured: true,
     });
 
     expect(out.ok).toBe(true);
@@ -568,7 +568,7 @@ describe('timeQte', () => {
     expect(presses).toHaveLength(1);
   });
 
-  it('presses the braked 1 242 px/s bar 55 ms out (carryTauS: 610 / 6_000)', async () => {
+  it('presses the braked 1 242 px/s bar 55 ms out (carryPx: 126.32, the 1 242 px/s bar x 0.1017 s)', async () => {
     // With the carry the plan is 64.5 ms out, so the 10 ms sample cost leaves 54.5 ms — the
     // pre-switch expectation.
     const clock = virtualClock(0);
@@ -588,7 +588,7 @@ describe('timeQte', () => {
 
     const out = await timeQte({
       sampler, now: clock.now, wait: clock.wait, press,
-      latencyMs: 60, budgetMs: 4000, carryTauS: 610 / 6_000, carryMeasured: true,
+      latencyMs: 60, budgetMs: 4000, carryPx: 126.32, carryMeasured: true,
     });
 
     expect(out.ok).toBe(true);
@@ -602,9 +602,10 @@ describe('timeQte', () => {
 
   it('spends a fast bar on a probe press that measures the slide, when no slide is known', async () => {
     // Operator, 2026-11-07: a bar above the corpus gate with no measured carry is pressed as a probe —
-    // the press aims the marker at the zone centre **on arrival** (no carry), so the park it produces is
-    // the slide at this speed, and the next plan uses it. Same bar as the test above at 1 242 px/s; with
-    // no carry the plan is 166 ms out instead of 64.5.
+    // the pass buys the measurement the stop band does not trust yet. Since 2026-11-19 the probe aims
+    // with the **prior distance** instead of zero: a zero carry is a guaranteed overshoot of exactly
+    // that distance, and the probe's own park still teaches the book. Same bar as the test above at
+    // 1 242 px/s; with the 62.12 px prior the plan is 116 ms out, where a zero carry made it 166.
     const clock = virtualClock(0);
     const sampler = scriptedSampler(
       [
@@ -622,7 +623,7 @@ describe('timeQte', () => {
 
     const out = await timeQte({
       sampler, now: clock.now, wait: clock.wait, press,
-      latencyMs: 60, budgetMs: 4000, carryTauS: 0.05,
+      latencyMs: 60, budgetMs: 4000, carryPx: 62.12,
     });
 
     expect(out.ok).toBe(true);
@@ -630,7 +631,8 @@ describe('timeQte', () => {
     expect(out.probe).toBe(true);
     expect(out.target).toBe(1111);
     expect(out.tapX).toBe(830);
-    expect(out.atMs).toBeCloseTo(166.2, 0);
+    // The prior carry is 62.12 px = 50 ms of travel at 1 242 px/s, so the aim is 116 ms out.
+    expect(out.atMs).toBeCloseTo(116.2, 0);
     expect(presses).toHaveLength(1);
   });
 
@@ -667,7 +669,7 @@ describe('timeQte', () => {
     expect(presses).toEqual([76]);         // 66 ms reading + the 10 ms sample cost
   });
 
-  it('presses the braked late landing past the plan instant (carryTauS: 610 / 6_000)', async () => {
+  it('presses the braked late landing past the plan instant (carryPx: 126.32, the 1 242 px/s bar x 0.1017 s)', async () => {
     // With the carry the same reading at 960 has its planned instant 49.9 ms behind (the lead is
     // 201 px against a 151 px gap), so the late press is taken: 960 + 213 px parks at 1 173, inside
     // [999,1223] — the pre-switch expectation.
@@ -688,7 +690,7 @@ describe('timeQte', () => {
 
     const out = await timeQte({
       sampler, now: clock.now, wait: clock.wait, press,
-      latencyMs: 60, budgetMs: 4000, carryTauS: 610 / 6_000, carryMeasured: true,
+      latencyMs: 60, budgetMs: 4000, carryPx: 126.32, carryMeasured: true,
     });
 
     expect(out.ok).toBe(true);

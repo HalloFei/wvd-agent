@@ -9,8 +9,13 @@ import {
   nextQteBarStep,
   noteQtePress,
   noteQteResolved,
+  NEW_QTE_CARRY,
+  noteQteCarry,
   QTE_BLIND_TAP_AT,
   QTE_BLIND_TAP_MS,
+  QTE_CARRY_ALPHA,
+  QTE_CARRY_MAX_PX,
+  QTE_CARRY_PRIOR_PX,
   QTE_FALLBACK_AFTER,
   QTE_MAX_TRIES_PER_BAR,
   type QteBarBook,
@@ -38,6 +43,40 @@ function run(ticks: readonly number[], button: { x: number; y: number } | null =
   }
   return { kinds, book, points };
 }
+
+describe('the carry book (2026-11-19)', () => {
+  it('starts at the measured prior: 34 px, a distance, with no samples', () => {
+    expect(NEW_QTE_CARRY.px).toBe(QTE_CARRY_PRIOR_PX);
+    expect(NEW_QTE_CARRY.samples).toBe(0);
+  });
+
+  it('learns the truth a press saw: the applied carry plus the miss that remained', () => {
+    // The plan applied 62 px and the marker parked 1 px past the target, so the game added 63 px.
+    const next = noteQteCarry(NEW_QTE_CARRY, 62, 1);
+    expect(next.px).toBeCloseTo(34 + QTE_CARRY_ALPHA * (63 - 34), 9);
+    expect(next.samples).toBe(1);
+    // A negative truth (an *early* park) pulls the book down: the offset can be either sign.
+    const early = noteQteCarry(NEW_QTE_CARRY, 62, -65);
+    expect(early.px).toBeLessThan(NEW_QTE_CARRY.px);
+  });
+
+  it('is clamped, and ignores a press whose park could not be read', () => {
+    expect(noteQteCarry(NEW_QTE_CARRY, 1_000, 1_000).px).toBe(QTE_CARRY_MAX_PX);
+    expect(noteQteCarry(NEW_QTE_CARRY, -1_000, -1_000).px).toBe(-QTE_CARRY_MAX_PX);
+    expect(noteQteCarry(NEW_QTE_CARRY, Number.NaN, 1)).toBe(NEW_QTE_CARRY);
+    expect(noteQteCarry(NEW_QTE_CARRY, 62, Number.POSITIVE_INFINITY)).toBe(NEW_QTE_CARRY);
+  });
+
+  it('settles on the offset every press shows', () => {
+    // Every press reveals the same truth: the plan applied `book.px`, and the park came back
+    // `30 - book.px` past the target — i.e. applied + rest = 30 px of real carry each time.
+    let book = NEW_QTE_CARRY;
+    for (let press = 0; press < 40; press += 1) book = noteQteCarry(book, book.px, 30 - book.px);
+    expect(book.samples).toBe(40);
+    expect(book.px).toBeGreaterThan(29.9);
+    expect(book.px).toBeLessThanOrEqual(30.001);
+  });
+});
 
 describe('the bar book', () => {
   it('presses while the bar has budget, and counts only presses', () => {

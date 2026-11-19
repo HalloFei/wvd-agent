@@ -169,6 +169,12 @@ export interface QteTiming {
    * Null only when neither a plan nor a predicted landing named one (a press that had no zone).
    */
   readonly zone: QteZone | null;
+  /**
+   * The carry **distance** the plan applied, screen px (magnitude; it always acts along the travel
+   * direction). It is what `noteQteCarry` needs to learn the truth: `applied + (restX − target)` along
+   * the travel is the distance the game actually adds.
+   */
+  readonly carryPx: number;
   readonly tapX: number;          // the marker's position on the planning reading
   readonly restX: number | null;  // where it parked, when the bar was still there to read
   /**
@@ -244,6 +250,8 @@ export type QteRecordEvent =
     readonly target?: number;
     /** The bar's own zone for this encounter (20–600 px; 2026-11-18), when a press was aimed into one. */
     readonly zone?: QteZone | null;
+    /** The carry distance the plan applied (2026-11-19), screen px. */
+    readonly carryPx?: number;
     readonly restX?: number | null;
     readonly restSettled?: boolean;
     readonly tauS?: number | null;
@@ -273,15 +281,19 @@ export interface QteTimingOptions {
    */
   readonly record?: QteRecordSink | undefined;
   /**
-   * The bar's carry time, seconds: measured from its own park when it has one (the caller feeds the
-   * previous outcome's `tauS` back), else the measured prior the World passes for a bar's first
-   * press (`worlds.wvd.qtePriorCarryTauS`). The plan's one slide term.
+   * The bar's carry **distance**, screen px along the direction of travel: the caller's session book
+   * (`policy/qte.ts` `QteCarryBook`), which starts at the measured prior and refits from every press.
+   *
+   * It is a distance, not a time (2026-11-19): over 62 presses the time `tau` is not a function of speed
+   * (linear R2 0.21) while `v*tau` is flat (median 33.6 px, R2 0.01), so the carry does not scale with
+   * the bar's speed and multiplying a tau from another bar by this bar's speed is the wrong shape.
    */
-  readonly carryTauS?: number | undefined;
+  readonly carryPx?: number | undefined;
   /**
-   * Whether `carryTauS` is a **measured** slide (an earlier press's park) or only the prior. A bar whose
-   * speed passes `PROBE_SPEED_GATE_PX_PER_S` with no measured slide is pressed as a probe: the model
-   * has never seen that speed, and one pass buys the measurement (operator, 2026-11-07).
+   * Whether the caller's session has measured a carry of its own (its book has samples). A bar whose
+   * speed passes `PROBE_SPEED_GATE_PX_PER_S` before any sample is pressed as a probe: the stop band is
+   * not trusted yet, so the pass is spent measuring (operator, 2026-11-07) — but it now aims with the
+   * prior distance instead of zero, because a zero carry overshoots by exactly that distance.
    */
   readonly carryMeasured?: boolean | undefined;
   /** ± uncertainty of the input leg, ms, for the stop band (operator rule 2026-11-05). */
@@ -312,8 +324,13 @@ export type QteTimer = (options: QteTimingOptions) => Promise<QteOutcome>;
 export async function timeQte(options: QteTimingOptions): Promise<QteOutcome> {
   const {
     sampler, press, now, wait, latencyMs, budgetMs, record,
-    carryTauS, carryMeasured = false, latencySpreadMs = 0, carrySpreadPx = 0,
+    carryPx: carryBookPx, carryMeasured = false, latencySpreadMs = 0, carrySpreadPx = 0,
   } = options;
+  // The carry is a **distance** (2026-11-19). planTap applies the sign of v itself, so the magnitude is
+  // what travels; a caller with no book gets no carry at all, which is the honest answer, not a guess.
+  const carryMagnitudePx = carryBookPx !== undefined && Number.isFinite(carryBookPx)
+    ? Math.abs(carryBookPx)
+    : undefined;
 
   // A mis-typed number must not become a press, and an unbounded loop is the one failure this
   // module could not report as a value: refuse both before the first sample.
@@ -370,9 +387,9 @@ export async function timeQte(options: QteTimingOptions): Promise<QteOutcome> {
     // arrival — no carry, no band — so the park that follows is the slide at this speed, and the next
     // bar is planned with it. A bar inside the corpus keeps the measured stop-band plan.
     const probe = !carryMeasured && Math.abs(v) > PROBE_SPEED_GATE_PX_PER_S;
-    const carryPx = probe
-      ? 0
-      : carryTauS !== undefined && Number.isFinite(carryTauS) ? v * carryTauS : undefined;
+    // A probe keeps its purpose (the band is not trusted before the session has a sample) but no longer
+    // throws the carry away: a zero carry is a guaranteed overshoot of the whole offset at speed.
+    const carryPx = carryMagnitudePx;
     const plan = planTap({
       markerX: reading.markerX,
       v,
@@ -456,7 +473,7 @@ export async function timeQte(options: QteTimingOptions): Promise<QteOutcome> {
       : null;
     record?.({ kind: 'rest', restX: rest.restX, settled: rest.restSettled, tauS });
     record?.({
-      kind: 'outcome', ok: true, v, target, zone, restX: rest.restX, restSettled: rest.restSettled, tauS,
+      kind: 'outcome', ok: true, v, target, zone, carryPx, restX: rest.restX, restSettled: rest.restSettled, tauS,
     });
     return {
       ok: true,
@@ -464,6 +481,7 @@ export async function timeQte(options: QteTimingOptions): Promise<QteOutcome> {
       atMs: plannedAtMs,
       target,
       zone,
+      carryPx: carryPx ?? 0,
       tapX: reading.markerX,
       restX: rest.restX,
       restSettled: rest.restSettled,

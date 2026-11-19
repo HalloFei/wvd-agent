@@ -40,6 +40,7 @@ import { closeCharacterPage } from '../src/actions/heal.ts';
 import { timeQte, type QteTimer, type QteTimingOptions } from '../src/actions/qte.ts';
 import { WVD_DEFAULTS, type WvdConfigSection } from '../src/config.ts';
 import { MAX_PRESS_HOLD_MS } from '../src/contracts.ts';
+import { QTE_CARRY_PRIOR_PX } from '../src/policy/qte.ts';
 import { routePolicy } from '../src/policy/route.ts';
 import { createTaskPolicy } from '../src/tasks/policy.ts';
 import { classify } from '../src/policy/session.ts';
@@ -841,7 +842,7 @@ describe('the chest QTE', () => {
       seen.push(options);
       await options.press();
       return {
-      ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
+      ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, carryPx: 62, tapX: 700, restX: 809, restSettled: true,
       pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
     };
     };
@@ -856,7 +857,7 @@ describe('the chest QTE', () => {
     // and the loop itself no longer has a lead floor to pass in.
     expect(seen[0]!.budgetMs).toBe(WVD_DEFAULTS.qteSubLoopMs);
     // A bar with no measured park is planned with the measured prior slide, not with a switch.
-    expect(seen[0]!.carryTauS).toBeCloseTo(WVD_DEFAULTS.qtePriorCarryTauS, 9);
+    expect(seen[0]!.carryPx).toBe(QTE_CARRY_PRIOR_PX);
     // The disarm is Space (0x39), held for the configured duration — a key, not a tap, not a literal.
     expect(actuator.calls).toEqual([`key ${DISARM_SCAN} ${WVD_DEFAULTS.pressHoldMs}`]);
     // The success line is #18's fit input: the plan's delay is `delayMs` (every `atMs` is a clock
@@ -870,6 +871,10 @@ describe('the chest QTE', () => {
     // so the line has to carry it or a landing cannot be judged afterwards).
     expect(pressed[0]!.message).toContain('zone=228px 694..922');
     expect(pressed[0]!.message).toContain('landed=true');
+    // The carry the plan applied and the signed timing error (2026-11-19: the two numbers a future
+    // carry fit reads; restX 809 against target 808 at 606 px/s is +1.65 ms).
+    expect(pressed[0]!.message).toContain('carry=62px');
+    expect(pressed[0]!.message).toContain('errMs=2');
   });
 
   it('names a landing outside the zone this encounter drew, however wide the corpus zone was', async () => {
@@ -878,7 +883,7 @@ describe('the chest QTE', () => {
     // case that matters — a park 74 px off the centre is *inside* the corpus's 224-px zone and outside
     // this bar's 39-px one, so the press line has to carry the width it was judged against.
     const timing: QteTimer = async () => ({
-      ok: true, v: -996, atMs: 106, target: 808, zone: { from: 789, to: 828 }, tapX: 976.5,
+      ok: true, v: -996, atMs: 106, target: 808, zone: { from: 789, to: 828 }, carryPx: 34, tapX: 976.5,
       restX: 733.5, restSettled: true, pressAtMs: 0, ackAtMs: 0, delayActualMs: 106, inputMs: 75, tauS: 0.0466,
     });
     const { world, host } = makeWorld({ observation: qteBar, timing });
@@ -946,7 +951,7 @@ describe('the chest QTE', () => {
     const timing: QteTimer = async (options) => {
       await options.press();
       return {
-        ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
+        ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, carryPx: 62, tapX: 700, restX: 809, restSettled: true,
         pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
       };
     };
@@ -978,7 +983,7 @@ describe('the chest QTE', () => {
     // The passes are **real presses** on a bar that stays (2026-11-18: the book counts presses, so a
     // refusing sub-loop no longer spends them — a bar that has answered starts over instead).
     const timing: QteTimer = async () => ({
-      ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
+      ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, carryPx: 62, tapX: 700, restX: 809, restSettled: true,
       pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
     });
     const { world, host, actuator, clock } = makeWorld({ observation: qteBar, timing });
@@ -1083,7 +1088,7 @@ describe('the chest QTE', () => {
       const pressed = await options.press();
       return pressed.ok
         ? {
-          ok: true, v: 0, atMs: 0, target: 0, zone: null, tapX: 0, restX: null, restSettled: false,
+          ok: true, v: 0, atMs: 0, target: 0, zone: null, carryPx: 0, tapX: 0, restX: null, restSettled: false,
           pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
         }
         : { ok: false, reason: 'press-refused' };
@@ -1148,15 +1153,15 @@ describe('the chest QTE', () => {
     expect(warned[0]!.message).toContain('2560x1440');
   });
 
-  it('feeds the bar\'s measured carry and input leg into the next QTE call', async () => {
-    // Operator rule 2026-11-05: the park's carry time and the press's round trip become the next
-    // plan's terms for this bar; the config is only the prior before anything is measured.
+  it('feeds the press\'s measured carry distance and input leg into the next QTE call', async () => {
+    // Operator rule 2026-11-05, reshaped 2026-11-19: the park now teaches a **distance** (the applied
+    // carry plus the miss that remained), and the press's round trip remains the input leg.
     const seen: QteTimingOptions[] = [];
     const timing: QteTimer = async (options) => {
       seen.push(options);
       await options.press();
       return {
-        ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
+        ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, carryPx: 62, tapX: 700, restX: 809, restSettled: true,
         pressAtMs: 0, ackAtMs: 64, delayActualMs: 120, inputMs: 60, tauS: 0.2,
       };
     };
@@ -1166,7 +1171,7 @@ describe('the chest QTE', () => {
     await world.tick();
     expect(seen).toHaveLength(1);
     // A bar with no park yet is planned with the measured prior slide; the park replaces it below.
-    expect(seen[0]!.carryTauS).toBeCloseTo(WVD_DEFAULTS.qtePriorCarryTauS, 9);
+    expect(seen[0]!.carryPx).toBe(QTE_CARRY_PRIOR_PX);
     // The band is as honest as the carry's source (calibrated 2026-11-06): the prior is the ten parks'
     // ±0.08 s of slide (45 px), the bar's own park narrows it to 12 px.
     expect(seen[0]!.carrySpreadPx).toBe(45);
@@ -1175,7 +1180,10 @@ describe('the chest QTE', () => {
     clock.advance(100);
     await world.tick();
     expect(seen).toHaveLength(2);
-    expect(seen[1]!.carryTauS).toBeCloseTo(0.2, 6);
+    // The press applied 62 px and parked 1 px past the target (restX 809 vs target 808, travelling with
+    // v > 0), so the truth it saw was 63 px; the book folds it in at alpha 0.25: 34 + 0.25*(63-34).
+    expect(seen[1]!.carryPx).toBeCloseTo(34 + 0.25 * (62 + 1 - 34), 6);
+    expect(seen[1]!.carryMeasured).toBe(true);
     expect(seen[1]!.latencyMs).toBeCloseTo(64, 6);
     expect(seen[1]!.carrySpreadPx).toBe(12);
   });
@@ -1187,7 +1195,7 @@ describe('the chest QTE', () => {
     const timing: QteTimer = async (options) => {
       seen.push(options);
       return {
-        ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
+        ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, carryPx: 62, tapX: 700, restX: 809, restSettled: true,
         pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
       };
     };
@@ -1210,7 +1218,7 @@ describe('the chest QTE', () => {
       seen.push(options);
       await options.press();
       return {
-      ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, tapX: 700, restX: 809, restSettled: true,
+      ok: true, v: 606, atMs: 120, target: 808, zone: { from: 694, to: 922 }, carryPx: 62, tapX: 700, restX: 809, restSettled: true,
       pressAtMs: 0, ackAtMs: 0, delayActualMs: 0, inputMs: null, tauS: null,
     };
     };

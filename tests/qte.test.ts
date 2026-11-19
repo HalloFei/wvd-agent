@@ -5,7 +5,7 @@ import type { Frame, Observation, Perceiver, PixelRect, QteZone, RgbaImage } fro
 import { cropBgra } from '../src/engine/crop.mjs';
 import { ChestPerceiver, parseQte, qteWindow } from '../src/perception/chest.ts';
 import { CompositePerceiver } from '../src/perception/composite.ts';
-import { planTap, predictRest, qteVelocity } from '../src/policy/qte.ts';
+import { planTap, predictRest, qteVelocity, QTE_CARRY_PRIOR_PX } from '../src/policy/qte.ts';
 import { WVD_DEFAULTS } from '../src/config.ts';
 
 /**
@@ -649,16 +649,24 @@ describe('predictRest', () => {
  * 610 px/s, and the plan's slide term is that number. These are the pre-switch expectations, kept so
  * the model's arithmetic cannot drift silently.
  */
-describe('the calibrated prior (2026-11-06)', () => {
-  it('is 0.05 s of slide, and the plan takes it as carryPx = |v|·tau', () => {
-    // The config hands the World the prior; the plan's one slide term is |v| times it.
-    expect(WVD_DEFAULTS.qtePriorCarryTauS).toBe(0.05);
-    const carryPx = 610 * WVD_DEFAULTS.qtePriorCarryTauS;
-    expect(carryPx).toBeCloseTo(30.5, 9);
-    // stop = 800 + 610·0.075 + 30.5 = 876.25 → (1111 − 876.25)/610 = 384.84 ms.
-    const plan = planTap({ markerX: 800, v: 610, zones: ZONES, ...TAP, carryPx });
+describe('the carry prior (2026-11-19)', () => {
+  it('is a distance, 34 px, and the plan takes it as it is — no speed scaling', () => {
+    // Until 2026-11-19 the config held a *time* (0.05 s) and the plan multiplied it by the bar's speed.
+    // The 62 presses of run soak-99c falsified that shape: tau is not a function of speed (linear R2
+    // 0.21, quadratic 0.25) while the distance v*tau is flat (median 33.6 px, R2 0.01). So the prior is
+    // a distance and the plan uses it unchanged at any speed.
+    expect(QTE_CARRY_PRIOR_PX).toBe(34);
+    expect(WVD_DEFAULTS.qtePriorCarryPx).toBe(QTE_CARRY_PRIOR_PX);
+    const plan = planTap({ markerX: 800, v: 610, zones: ZONES, ...TAP, carryPx: 34 });
     expect(plan).not.toBeNull();
-    expect(plan!.atMs).toBeCloseTo(384.84, 1);
+    // stop = 800 + 610*0.075 + 34 = 879.75 -> (1111 - 879.75)/610 = 379.1 ms; a time-multiplied prior
+    // would have been 30.5 px and 384.84 ms.
+    expect(plan!.atMs).toBeCloseTo(379.1, 1);
+    const fast = planTap({ markerX: 800, v: 1_242, zones: ZONES, ...TAP, carryPx: 34 });
+    expect(fast).not.toBeNull();
+    // The same 34 px at 1 242 px/s: (1111 - 800 - 1_242*0.075 - 34)/1_242 = 148.0 ms — the distance does
+    // not grow with speed, which is the point.
+    expect(fast!.atMs).toBeCloseTo(148.0, 1);
   });
 });
 

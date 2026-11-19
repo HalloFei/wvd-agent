@@ -132,7 +132,7 @@ describe('WVD World definition', () => {
     // only as a bare `misconfigured` — while zero is a legal "no floor". A latency or decel of zero
     // is not a measurement, so both minima stay 1.
     expect(properties['worlds.wvd.qteLatencyMs']).toMatchObject({ type: 'integer', minimum: 1 });
-    expect(properties['worlds.wvd.qtePriorCarryTauS']).toMatchObject({ type: 'number', minimum: 0 });
+    expect(properties['worlds.wvd.qtePriorCarryPx']).toMatchObject({ type: 'number', minimum: 0 });
     expect(properties['worlds.wvd.rerollLeadRatio']).toMatchObject({ type: 'number', minimum: 0, maximum: 1 });
     // The battle sequence's pace: its floor is the pacing primitive's 700 ms, and it is the config's
     // minimum rather than a silent clamp — a value under it is refused where it is written.
@@ -160,7 +160,7 @@ describe('WVD World definition', () => {
       mapOpenTimeoutMs: 3000, openerPanelTimeoutMs: 10000, openerSlot: 'bottom-middle',
       simplifiedRest: true,
       willpowerFloor: 60, maxRerolls: 5, rerollLeadRatio: 0.5,
-      qteLatencyMs: 64, qtePriorCarryTauS: 0.05,
+      qteLatencyMs: 64, qtePriorCarryPx: 34,
       qteAttemptsFallback: 2, qteSubLoopMs: 4000,
       autoBattleEnableAttempts: 3, fightTimeoutMs: 180000, escalateMaxPerHour: 20, escalateTimeoutMs: 90000, escalateSettleMs: 5000, stopHotkey: 'Ctrl+Alt+W',
       battleStepMs: 1000, battleSettleMs: 1000, battleOpenerTimeoutMs: 10000,

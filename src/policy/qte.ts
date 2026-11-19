@@ -231,6 +231,61 @@ export function qteVelocity(previous: QteSample, last: QteSample, now: QteSample
 }
 
 // ---------------------------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------------------------
+// The carry, as a **distance** (2026-11-19)
+// ---------------------------------------------------------------------------------------------
+//
+// The model's carry is one number: how far past the press the marker keeps going before it parks.
+// Until 2026-11-19 it was modelled as a *time* (`carryTauS`) and turned into pixels by multiplying by
+// the current bar's speed. Measured over the 62 presses of run `.tmp/runs/2026-11-18-soak-99c`:
+//
+// - tau itself is not a function of speed: a linear fit gives R2 0.21, a quadratic 0.25 (75-79 % of the
+//   variance unexplained), so "for this velocity, that tau" is not a prediction the data supports;
+// - the **distance** v*tau is flat: median 33.6 px, fitted slope -0.009 px per px/s, **R2 0.01**.
+//
+// So the residual is a fixed spatial offset in the direction of travel — the marker we read, or the
+// zone centre we aim at, sits ~34 px from where the game counts it — and multiplying a tau measured on
+// one bar by another bar's speed is the wrong shape: it over-corrects fast bars by the speed ratio
+// (the two *early* misses of that run, at 993 and 1214 px/s, are exactly that).
+//
+// The book below carries the distance. It starts at the measured prior and refits from every press:
+// the plan applied `carry`, the park landed `err` past the target, so the truth that press saw was
+// `carry + err` (along the travel direction).
+
+/**
+ * The carry distance before this session has measured one, screen px. Measured 2026-11-19: the median
+ * of v*tau over 62 presses of one session, 33.6 px. One night, one machine — a prior, not a constant.
+ */
+export const QTE_CARRY_PRIOR_PX = 34;
+
+/** The book's clamp: a carry outside this is a misread, not a slide. */
+export const QTE_CARRY_MAX_PX = 120;
+
+/** How much each press moves the estimate: a bar's park is noisy (±40 px), so no single one decides. */
+export const QTE_CARRY_ALPHA = 0.25;
+
+/** The carry distance this session has learned, and how many presses taught it. */
+export interface QteCarryBook {
+  readonly px: number;
+  readonly samples: number;
+}
+
+/** A session that has measured nothing yet: the prior, with a sample count of 0 (the probe still runs). */
+export const NEW_QTE_CARRY: QteCarryBook = { px: QTE_CARRY_PRIOR_PX, samples: 0 };
+
+/**
+ * One press's evidence: the carry the plan applied, and where the marker actually parked relative to
+ * the target, both **along the direction of travel** in screen px. The truth that press saw is
+ * `appliedPx + restPx`; it is folded in as an exponential average so one noisy park cannot swing it.
+ */
+export function noteQteCarry(book: QteCarryBook, appliedPx: number, restPx: number): QteCarryBook {
+  if (!Number.isFinite(appliedPx) || !Number.isFinite(restPx)) return book;
+  const truth = appliedPx + restPx;
+  const px = book.px + QTE_CARRY_ALPHA * (truth - book.px);
+  return { px: Math.max(-QTE_CARRY_MAX_PX, Math.min(QTE_CARRY_MAX_PX, px)), samples: book.samples + 1 };
+}
+
 // The bar's own book: presses, the second attempt, and the blind poke
 // ---------------------------------------------------------------------------------------------
 //
