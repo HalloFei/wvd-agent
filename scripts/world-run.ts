@@ -128,9 +128,11 @@ const cfg = {
   cycles: CYCLES,
   sessionMaxMinutes: SESSION_MINUTES,
   stallStopSeconds: STALL_SECONDS,
-  // A death is a stop, not a question: this harness runs unattended, and a question nobody answers
-  // only holds the loop until it times out.
-  stopOnDeath: true,
+  // A death is a stop, not a question, by default: this harness runs unattended, and a question nobody
+  // answers only holds the loop until it times out. `WVD_STOP_ON_DEATH=0` turns both deaths into the
+  // loop's own resume (the revive QTE's close X is tapped and the farm carries on) — the operator's
+  // "only stop when stall" run (2026-11-18): a death is then a fact in the log, not the end.
+  stopOnDeath: process.env.WVD_STOP_ON_DEATH !== '0',
   openerSlot: OPENER_SLOT.slot,
   simplifiedRest: SIMPLIFIED_REST.enabled,
   healAfterChests: HEAL_AFTER_CHESTS.count,
@@ -158,6 +160,9 @@ if (OPENER_SLOT.warning !== null) console.warn(OPENER_SLOT.warning);
 if (SIMPLIFIED_REST.warning !== null) console.warn(SIMPLIFIED_REST.warning);
 if (HEAL_AFTER_CHESTS.warning !== null) console.warn(HEAL_AFTER_CHESTS.warning);
 console.log('simplified rest: ' + String(SIMPLIFIED_REST.enabled) + '; heal after chests: ' + String(HEAL_AFTER_CHESTS.count));
+// A death's policy is said at start: a run that resumes from a revive prompt and one that stops on it
+// look identical until the first death, and the operator's runs differ by exactly this.
+console.log('a party/member death: ' + (cfg.stopOnDeath ? 'stops the session' : 'is resumed (the revive prompt is closed)'));
 console.log('map anchor: ' + MAP_ANCHOR);
 console.log('opener slot: ' + OPENER_SLOT.slot
   + (OPENER_SLOT.warning === null ? '' : ' (WVD_OPENER_SLOT refused, default kept)'));
