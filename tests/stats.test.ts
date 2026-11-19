@@ -1,6 +1,60 @@
 import { describe, expect, it } from 'vitest';
 import { RunStats, averageOf, formatSpan, reportStats } from '../src/stats.ts';
 
+describe('the flicker that inflated the counts (2026-11-19)', () => {
+  it('counts one battle through the loot card and heal prompts that alternate with combat', () => {
+    // Run 2026-11-19-soak-99: 34 battles in the summary for the 4 the log's named screens show. The
+    // flicker is the game's: a loot card, a heal prompt and the 3-D view alternate with `combat` for a
+    // frame while it animates. A battle closes only after a sustained second out of it.
+    const stats = new RunStats();
+    stats.observe('combat', 'battle', 0);
+    for (let tick = 1; tick < 300; tick += 1) {
+      // A 10 Hz battle: combat, one frame of something else, combat again — 30 s of it.
+      const other = tick % 3 === 0;
+      stats.observe(other ? 'chest-opening' : 'combat', other ? 'chest' : 'battle', tick * 100);
+    }
+    // Still one battle, and the session's end closes it (a run that stops inside a battle reports it).
+    stats.finish(30_000);
+    expect(stats.summary().battles.count).toBe(1);
+  });
+
+  it('ends the battle once the party has really left it', () => {
+    const stats = new RunStats();
+    stats.observe('combat', 'battle', 0);
+    for (let tick = 1; tick <= 20; tick += 1) stats.observe('dungeonmap', 'dungeon', tick * 100);
+    const summary = stats.summary();
+    expect(summary.battles.count).toBe(1);
+    expect(summary.battles.totalMs).toBe(1_000);      // closed at the tenth tick out, 1 s after the start
+  });
+
+  it('counts one chest when the panel is pressed twice for the same encounter', () => {
+    // A trapped chest can draw its 由谁打开? panel again after the QTE, and the World presses the card
+    // a second time (7 presses for 5 prompts in run 2026-11-19-soak-99). Same encounter, one chest.
+    const stats = new RunStats();
+    stats.observe('chest-prompt', 'chest', 0);
+    stats.observe('chest-open', 'chest', 100);
+    stats.opened(100);
+    stats.observe('chest-qte', 'chest', 200);
+    stats.observe('chest-open', 'chest', 300);
+    stats.opened(300);                                   // the same chest's panel, pressed again
+    stats.observe('drop-item-claim', 'chest', 400);
+    stats.observe('dungeon', 'dungeon', 500);
+    expect(stats.summary().chests.count).toBe(1);
+  });
+
+  it('still counts a new chest after the party left the last one', () => {
+    const stats = new RunStats();
+    stats.observe('chest-prompt', 'chest', 0);
+    stats.opened(0);
+    stats.observe('dungeon', 'dungeon', 1_000);
+    stats.observe('chest-prompt', 'chest', 2_000);
+    stats.opened(2_000);
+    stats.observe('dungeon', 'dungeon', 3_000);
+    expect(stats.summary().chests.count).toBe(2);
+  });
+});
+
+
 describe('the run stats', () => {
   it('counts a chest at its open, and measures it from its first screen to the screen it is over on', () => {
     const stats = new RunStats();
@@ -57,8 +111,10 @@ describe('the run stats', () => {
     stats.observe('combat', 'battle', 1_000);
     stats.observe('unknown', 'battle', 1_500);
     stats.observe('combat', 'battle', 9_000);
-    stats.observe('dungeon', 'dungeon', 12_000);
-    expect(stats.summary().battles).toEqual({ count: 1, totalMs: 11_000 });
+    // A battle ends after a sustained second out of it (BATTLE_DWELL_TICKS, 2026-11-19), so the map
+    // frames that follow the victory are part of the wait for its end, not a close on the first one.
+    for (let tick = 1; tick <= 10; tick += 1) stats.observe('dungeon', 'dungeon', 12_000 + tick * 100);
+    expect(stats.summary().battles).toEqual({ count: 1, totalMs: 12_000 });
   });
 
   it('counts separate intervals separately and averages them', () => {

@@ -2586,3 +2586,31 @@ Tests: `tests/qte-bar.test.ts` (the book: prior, the truth a press shows, the cl
 `tests/qte.test.ts` (the prior is a distance and does not scale with speed), `tests/qte-loop.test.ts` (the
 carry constants restated as distances; a probe plans 116 ms out where a zero carry made it 166),
 `tests/world.test.ts` (the book refits from a press and the next call sees it).
+
+### 2026-11-19 23:1x — the run summary counted 34 battles for 4, and 7 chests for 5
+
+Operator: *it cannot be 7 chest and 34 battles in 2 cycles only — the log is mis counting again.* Right, and the
+two numbers had two different causes.
+
+**The battles: the mode flickers, and every flip was a battle.** The log's own named screens show **4 battle
+spans** (22:54:10–22:54:36 ends at `chest-open`, 22:57:10–22:57:58 at `chest-prompt`, 23:00:21–23:01:35 at
+`chest-opening`, 23:03:05 to the stop), and `report.json`'s per-cycle numbers agree (2 + 2). The summary's 34
+came from the unfinished third cycle: while a battle animates, the loot card, a heal prompt and the 3-D view
+alternate with `combat` for a frame, the mode's two-frame exit rule lets those frames flip it, and `RunStats`
+closed and reopened the battle on every flip.
+
+Fixed: a battle interval closes only after **BATTLE_DWELL_TICKS (10) consecutive non-battle ticks** — one
+second, far longer than any flicker and far shorter than a battle. A run that stops inside a battle still
+reports it (`finish`).
+
+**The chests: one encounter, several presses.** The count is the opener press (operator rule 2026-11-10), and
+a trapped chest can draw its 由谁打开? panel again after the QTE, so the World presses the card a second time:
+the log has **7 opener presses for 5 chest prompts**, and the 7 was the presses. Fixed: `opened()` counts the
+first press of an **encounter**; a second press while the chest's screens are still up only times it.
+
+What this changes for the reader: per-cycle numbers were already right, so the fix is visible in the summary
+and in the partial cycle a stop interrupts — the two places an inflated count used to appear.
+
+Tests: `tests/stats.test.ts` — a flickering 30 s battle counts once (and the session's end closes it); the
+party leaving really ends it after the dwell; a panel pressed twice for one encounter counts once; a new
+chest after leaving the last one still counts.

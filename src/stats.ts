@@ -26,6 +26,18 @@ const CHEST_SCREENS: ReadonlySet<ScreenId> = new Set<ScreenId>(['chest-prompt', 
 /** The screens that mean the chest is over: the loop is back on the map or the 3-D view. */
 const CHEST_DONE_SCREENS: ReadonlySet<ScreenId> = new Set<ScreenId>(['dungeon', 'dungeonmap', 'town', 'worldmap', 'dungeon-select', 'combat']);
 
+/**
+ * Ticks of continuous **non-battle** the stats must see before a battle interval closes.
+ *
+ * The World's mode is fed once per tick, and a battle's own screens flicker: the loot card, a heal
+ * prompt and the 3-D view alternate with `combat` for a frame or two while the game animates, and the
+ * mode's two-frame exit rule lets those frames flip it. Each flip used to close the battle and start a
+ * new one — run 2026-11-19-soak-99 reported **34 battles** for the **4** the log's own named screens
+ * show, and the per-cycle numbers (2 and 2) were right because those cycles did not flicker. One
+ * second of sustained non-battle is far longer than any flicker and far shorter than a battle.
+ */
+const BATTLE_DWELL_TICKS = 10;
+
 /** One counted thing: how many, and how long they took in total. */
 export interface StatSpan {
   readonly count: number;
@@ -74,6 +86,8 @@ export class RunStats {
   #totalBattles: StatSpan = EMPTY;
   #chestSinceMs: number | null = null;
   #battleSinceMs: number | null = null;
+  /** Consecutive ticks of non-battle while a battle interval is open (see BATTLE_DWELL_TICKS). */
+  #battleOutTicks = 0;
   /** When the current cycle began (the session start, then the last boundary): its duration's start. */
   #startedAtMs: number | null = null;
   /** The current chest interval was opened (the opener press): only then does it count and time. */
@@ -94,10 +108,19 @@ export class RunStats {
       this.#chestOpened = false;
     }
     const battle = mode === 'battle';
-    if (battle && this.#battleSinceMs === null) this.#battleSinceMs = now;
-    else if (!battle && this.#battleSinceMs !== null) {
-      this.#battles = add(this.#battles, now - this.#battleSinceMs);
-      this.#battleSinceMs = null;
+    if (battle) {
+      if (this.#battleSinceMs === null) this.#battleSinceMs = now;
+      this.#battleOutTicks = 0;
+    } else if (this.#battleSinceMs !== null) {
+      // A battle ends only after the party has been out of it for a sustained second: a battle's own
+      // loot card, heal prompt or fade alternates with `combat` for a frame, and counting those flips
+      // is what turned four battles into thirty-four (run 2026-11-19-soak-99).
+      this.#battleOutTicks += 1;
+      if (this.#battleOutTicks >= BATTLE_DWELL_TICKS) {
+        this.#battles = add(this.#battles, now - this.#battleSinceMs);
+        this.#battleSinceMs = null;
+        this.#battleOutTicks = 0;
+      }
     }
   }
 
@@ -107,6 +130,11 @@ export class RunStats {
    */
   opened(now: number): void {
     this.#chestSinceMs ??= now;
+    // One encounter is one chest, however many presses it takes: a trapped chest can draw its panel
+    // again after the QTE and the World presses the card a second time (run 2026-11-19-soak-99: 7
+    // presses for 5 chest prompts). The interval is already open for this chest, so this is the same
+    // chest being reopened, not a new one.
+    if (this.#chestOpened) return;
     this.#chestOpened = true;
     this.#chests = { count: this.#chests.count + 1, totalMs: this.#chests.totalMs };
   }
@@ -124,6 +152,7 @@ export class RunStats {
     if (this.#battleSinceMs !== null) {
       this.#battles = add(this.#battles, now - this.#battleSinceMs);
       this.#battleSinceMs = null;
+      this.#battleOutTicks = 0;
     }
   }
 

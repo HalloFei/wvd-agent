@@ -2034,7 +2034,9 @@ describe('a walk stays in flight through the screens it produces', () => {
 
     await world.tick();                                   // the first battle
     perceiver.observation = dungeonView;
-    for (let index = 0; index < 6; index += 1) { clock.advance(500); await world.tick(); }
+    // A battle is completed only after a sustained second out of it (BATTLE_DWELL_TICKS, 2026-11-19):
+    // ten ticks of the map, so the first battle is counted before the second one starts.
+    for (let index = 0; index < 12; index += 1) { clock.advance(500); await world.tick(); }
     expect(healed()).toBe(0);
 
     perceiver.observation = combatView;                   // the second battle completes the count
