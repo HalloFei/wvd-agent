@@ -125,8 +125,10 @@ export class RunStats {
   }
 
   /**
-   * The World's opener press succeeded: **one successful press is one chest opened** (operator,
-   * 2026-11-10). The count is this event, never the span the loop happened to see.
+   * The World's opener click was **answered**: one answered click is one chest opened (operator,
+   * 2026-11-10). The count is this event, never the span the loop happened to see — and never the
+   * press itself: a panel that ignores the click sends presses and opens nothing, and run
+   * 2026-11-24-soak-99b reported 57 chests for the 24 its finished cycles hold (2026-11-25).
    */
   opened(now: number): void {
     this.#chestSinceMs ??= now;

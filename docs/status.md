@@ -2614,3 +2614,50 @@ and in the partial cycle a stop interrupts — the two places an inflated count 
 Tests: `tests/stats.test.ts` — a flickering 30 s battle counts once (and the session's end closes it); the
 party leaving really ends it after the dwell; a panel pressed twice for one encounter counts once; a new
 chest after leaving the last one still counts.
+
+### 2026-11-25 — the farm walked back to the same chest for twenty minutes
+
+Run `.tmp/runs/2026-11-24-soak-99b` (11 cycles in 58 min, `main` @ `ef546a9`, stopped by the operator's
+hotkey at 00:38:08). A battle at 00:16 left two members down; the revive chooser reads as `unknown`
+(0.20), the escalation timed out, one Esc cleared it, and the party finished the fight. From 00:18 on,
+every chest's `由谁打开?` panel ignored the fixed bottom-right card at 1139,908: click, 10 s, one retry,
+10 s, Esc, open the map, walk back to the same chest — **33 passes in twenty minutes**.
+
+Two things made that a deadlock rather than a cost:
+
+- **Every pass counted as progress.** Each pass's walk lands on `chest-prompt`, and entering a chest
+  screen is `advanced` in `#measureProgress`, so the stall clock was refreshed every ~35 s and never
+  fired. The route re-derived `move` at the same chest pixel every time: the only thing on its skip
+  list was a chest the game would not *walk* to.
+- **The count was the press, not the chest.** `stats.opened` ran when the tap returned `ok` — the click
+  reaching the game, not the panel answering it. `running` said **57 chests** where the eleven finished
+  cycles hold **24**; 57 − 24 is exactly the 33 unanswered passes.
+
+The fix is in the loop's book-keeping, and adds no contract shape:
+
+- `#claimedChest` carries **the pixel the route's walk aimed at** into the opener's presses, so a panel
+  that never answers is skipped by the same pixel identity the route already uses for chests (2026-11-15).
+- `#openerGaveUp` runs on the Esc fallback (the click and its one retry spent): the chest joins
+  `RouteState.unreachable`, whose doc in `contracts.ts` and the spec now name both causes — the walk the
+  game has no path for, and the panel that never answered the click. The route aims at the next chest, or
+  at the exit when none is left.
+- **Two chests in a row** whose panel never answers end the session
+  (`the opener panel has not answered a click on 2 chests in a row; the party cannot open chests`). It is
+  the `ORIENT_TRAVEL_TRIES` shape, and the stop the operator's supervisor policy asks for ("shutdown when
+  the farm is hard stuck"). The counter resets on an answered click, so a healthy farm is never one flaky
+  chest away from stopping. The tick stops with the session: `#advanceInFlight` returns `#running`.
+- The count moved to `#openerClickAnswered` — the card press **answered** by the screen it produces —
+  which is what "one successful press is one chest opened" (2026-11-10) meant. The 2026-11-19 note's
+  "the count is the opener press" is corrected here.
+
+Tests: `tests/world.test.ts` — the skip (the next walk is the other chest; the failed one is logged by its
+pixel), the count (an unanswered click leaves the run at 0, an answered one counts 1), and the stop (the
+second chest ends the session with its reason). `pnpm vitest run tests/world.test.ts tests/stats.test.ts
+tests/route.test.ts tests/console.test.ts` reports 259 passed and 0 failed, `pnpm typecheck` is clean, and
+the full suite ran after the change (AGENTS.md §5, end of task).
+
+**Not fixed here, and not claimed:** the death itself. The revive chooser (`请选择要使用逆转右手的伙伴`)
+is still unnamed — it reads `unknown` 0.20 and is cleared with one Esc — so `stopOnDeath` cannot fire on
+the multi-dead case. That is the revive module's work (`t-mvy6dvsw-wadn9l`, whose card already records the
+multi-dead template). This change bounds what the gap costs: a farm that cannot open chests now stops
+within a couple of minutes instead of cycling all night.

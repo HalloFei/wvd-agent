@@ -553,11 +553,13 @@ export interface RouteState {
   readonly willpower: readonly number[];
   readonly chestsRemaining: number;
   /**
-   * The **screen pixels** of the chests whose walk the farm gave up on this cycle: the tap raised no
-   * 自动移動 element and the party did not move, so the game has no path there. A chest is one of
-   * these when its glyph pixel is within 24 px of an entry (`policy/chest-pixel.ts`). The route
-   * never aims at one again, and a map whose chests are all here is done — the next stage is the
-   * exit (rest, then a fresh cycle). Operator rule, 2026-11-02; pixel identity 2026-11-15.
+   * The **screen pixels** of the chests the farm gave up on this cycle. Two causes: the walk raised
+   * no 自动移動 element and the party did not move, so the game has no path there (operator rule
+   * 2026-11-02); or the `由谁打开?` panel ignored the click and its one retry, so the chest cannot
+   * be opened (2026-11-25). A chest is one of these when its glyph pixel is within 24 px of an
+   * entry (`policy/chest-pixel.ts`). The route never aims at one again, and a map whose chests are
+   * all here is done — the next stage is the exit (rest, then a fresh cycle). Pixel identity
+   * 2026-11-15; the opener's cause added 2026-11-25.
    */
   readonly unreachable: readonly Point[];
 }

@@ -615,6 +615,19 @@ const OPENING_TAP_EVERY_MS = 2_000;
 const OPENER_PANEL_HOLD_FRAMES = 4;
 
 /**
+ * Chests in a row whose `由谁打开?` panel ignored the click before the session ends.
+ *
+ * The panel's own budget is one click and one retry (`FROZEN_FRACTION`, `openerPanelTimeoutMs`); when
+ * both go into a modal that never answers, the farm has no other way to open a chest. Live
+ * 2026-11-25 00:18-00:37: after two members died, every chest's panel ignored the fixed bottom-right
+ * card — 33 passes, twenty minutes — because each pass's walk landed on `chest-prompt` and that
+ * arrival is what the stall clock counts as progress. One unanswered panel now puts that chest on
+ * the cycle's skip list; two chests in a row is not a transient, so the session ends and says why
+ * instead of cycling a floor it cannot farm (the same shape as `ORIENT_TRAVEL_TRIES`).
+ */
+const OPENER_STUCK_EPISODES = 2;
+
+/**
  * The fraction of sampled cells that must move before a frame counts as **redrawn**, for the opener
  * click's one retry. A live scene flickers ~1.3 % of the cells per frame (the measurement behind
  * `frames/stillness.ts`); a capture that hands back its last buffer moves **0 %** — the frozen feed of
@@ -814,9 +827,11 @@ interface InFlight {
   /** The map readout at press time, so a party walking under an open map is not "no effect". */
   readonly readAtPress: MapRead | null;
   /**
-   * The **screen pixel** a `move` was aimed at: the chest glyph's point on the frame the route read.
-   * A walk that never started is a chest the game cannot path to, and this is what lets the loop name
-   * it and skip it next time (operator rule 2026-11-02; pixel identity 2026-11-15).
+   * The **screen pixel** this command is about. For a `move` it is the chest glyph's point on the
+   * frame the route read: a walk that never started is a chest the game cannot path to, and this is
+   * what lets the loop name it and skip it next time (operator rule 2026-11-02; pixel identity
+   * 2026-11-15). For the opener's card press it is the chest the party walked to, so a panel that
+   * never answers is skipped by the same pixel instead of being walked back to forever (2026-11-25).
    */
   readonly target: Point | null;
   /**
@@ -1169,6 +1184,14 @@ export class WvdWorld implements World {
    * Set while the panel is on screen and cleared when it leaves (or a choice succeeds).
    */
   #openerRefusal: string | null = null;
+  /**
+   * The chest pixel the last walk was aimed at: the chest the party is standing at, when the
+   * opener's panel is the screen. The route reads chests as pixels (operator rule 2026-11-15), so a
+   * panel that never answers is skipped by the one the walk named, not by a coordinate of its own.
+   */
+  #claimedChest: Point | null = null;
+  /** Chests in a row whose opener panel never answered the click (see `OPENER_STUCK_EPISODES`). */
+  #openerStuck = 0;
   /** Push timestamps inside the hourly window; the count is a query, not a counter. */
   #escalationPushes: number[] = [];
   #escalationCooldownUntilMs = 0;
@@ -1524,6 +1547,8 @@ export class WvdWorld implements World {
       this.#inFlight = null;
       this.#failed = new Set(); this.#failedAtMs = new Map();
       this.#openerRefusal = null;
+      this.#claimedChest = null;
+      this.#openerStuck = 0;
       this.#escalationCooldownUntilMs = 0;
       this.#lastStopReason = null;
       this.#lastFailed = false;
@@ -2635,12 +2660,22 @@ export class WvdWorld implements World {
    * again.
    */
   #openerClickAnswered(screen: ScreenId, now: number): void {
+    const within = this.#inFlight;
     // The click's prediction came true on the chest's own screen: that screen's reads are worth more.
     if (this.#inFlight !== null) this.#trust.confirmed(this.#inFlight.fromScreen);
     this.#inFlight = null;
     this.#lastProgressAtMs = now;
     this.#failed.clear();
     this.#host?.log.info(`wvd: open-chest took effect: the screen is now ${screen}`);
+    // The card press answered is **one chest opened** (operator rule 2026-11-10). The press alone is
+    // not: a panel that ignores the click sent 33 presses and opened nothing (2026-11-25), and the run
+    // report counts chests, not clicks. The count, its span and the heal's chest event are this
+    // moment — and the opener answered a chest, so the stuck count starts over.
+    if (within !== null && within.fromScreen === 'chest-open') {
+      this.#stats.opened(now);
+      this.#openerStuck = 0;
+      this.#claimedChest = null;
+    }
   }
 
   /**
@@ -2754,14 +2789,16 @@ export class WvdWorld implements World {
           if (!pressed.ok) this.#host?.log.warn(`wvd: the Esc that clears the panel was refused (${pressed.reason})`);
         }
         this.#inFlight = null;
-        this.#markFailed('open-chest');
         this.#host?.log.warn(
           'wvd: the opener panel never answered the click; pressing Esc to clear it, then not clicking it '
             + 'again until the farm advances',
           { waitedMs, timeoutMs },
         );
+        await this.#openerGaveUp(inFlight.target, { waitedMs, timeoutMs });
       }
-      return this.#inFlight !== null;
+      // Still waiting releases the tick as before. A give-up that ended the session (the second
+      // chest in a row) stops it here too: nothing is decided from a frame after the stop.
+      return this.#running;
     }
 
     const isWalk = inFlight.kind !== 'open-map';
@@ -2987,6 +3024,49 @@ export class WvdWorld implements World {
     this.#host?.log.warn(
       `wvd: the chest at ${target.x},${target.y} cannot be walked to (${why}); skipping it this cycle`,
       evidence,
+    );
+  }
+
+  /**
+   * The opener panel never answered the click, and its one retry is spent. This chest cannot be
+   * opened this cycle, so it goes on the same pixel skip list a chest the game will not walk to
+   * goes on (operator rule 2026-11-02): the route aims at another chest, or at the exit when none is
+   * left, instead of walking back to this one for the rest of the night.
+   *
+   * Live 2026-11-25 00:18-00:37 (run 2026-11-24-soak-99b): two members died to a battle, the panel
+   * then ignored the fixed bottom-right card on every chest, and the loop spent twenty minutes
+   * re-walking the same chest — 33 presses, 57 chests counted for 24. A second chest in a row is
+   * the party's own state (two cards down, a coordinate that no longer lands), not a transient: the
+   * session ends and says so, which is the stop the operator's supervisor policy expects.
+   *
+   * `target` is the chest's screen pixel, carried by the press from the walk that reached it. When
+   * the panel was never reached by a walk of this loop's, there is no pixel to skip; the stop below
+   * still bounds it.
+   */
+  async #openerGaveUp(target: Point | null, evidence: Record<string, number>): Promise<void> {
+    // The latch the existing rule gives every unanswered command, kept for a panel the loop might
+    // still be looking at: one episode does not re-press what it just stopped pressing.
+    this.#markFailed('open-chest');
+    this.#openerStuck += 1;
+    if (target === null) {
+      this.#host?.log.warn(
+        'wvd: the opener panel never answered the click, and no walk named the chest to skip',
+        evidence,
+      );
+    } else {
+      const known = this.#unreachable.some((pixel) => sameChestAt(pixel, target));
+      if (!known) this.#unreachable.push(target);
+      this.#host?.log.warn(
+        `wvd: the chest at ${target.x},${target.y} did not open: the opener panel never answered the `
+          + 'click; skipping it this cycle',
+        evidence,
+      );
+    }
+    if (this.#openerStuck < OPENER_STUCK_EPISODES) return;
+    await this.#endSession(
+      `the opener panel has not answered a click on ${this.#openerStuck} chests in a row; the party `
+        + 'cannot open chests',
+      { report: true },
     );
   }
 
@@ -3243,6 +3323,9 @@ export class WvdWorld implements World {
     this.#failed = new Set(); this.#failedAtMs = new Map();
     this.#willpower = [];
     this.#openerRefusal = null;
+    // The chest the last walk named belongs to the cycle it was walked in. `#openerStuck` does not:
+    // a farm whose chests will not open is the same farm on the next visit.
+    this.#claimedChest = null;
     this.#escalationCooldownUntilMs = 0;
     // Per-cycle QTE/battle state: a give-up or a partly spent reroll budget in one cycle must not
     // silence the next cycle's bar.
@@ -3798,7 +3881,9 @@ export class WvdWorld implements World {
         // tap at a fixed point; the panel is the configured card in production (no member read), or a
         // choice among parsed cards when a test or diagnostic supplies them.
         if (fromScreen === 'chest-prompt') {
-          await this.#press('open-chest', fromScreen, () => this.#commands.acceptChestPrompt());
+          // The chest the party walked to travels with both presses: a panel that never answers is
+          // skipped by that pixel, which is the same pixel the route would aim at again.
+          await this.#press('open-chest', fromScreen, () => this.#commands.acceptChestPrompt(), this.#claimedChest);
           return;
         }
         const panel = this.#lastObservation?.screen === 'chest-open' ? this.#lastObservation.opener : null;
@@ -3842,11 +3927,11 @@ export class WvdWorld implements World {
             `wvd: opening the chest with the fixed ${slot.id} card at ${slot.centre.x},${slot.centre.y} `
               + '(worlds.wvd.openerSlot)',
           );
-          const pressedFixed = await this.#press(
+          await this.#press(
             'open-chest',
             fromScreen,
             () => tapOpenerCard(session.actuator, index),
-            null,
+            this.#claimedChest,
             () => tapOpenerCard(session.actuator, index),
           );
           // The scene the click was sent into, remembered now: the retry below may only fire on a
@@ -3855,8 +3940,8 @@ export class WvdWorld implements World {
           if (this.#inFlight !== null && this.#inFlight.signature === null && context !== undefined) {
             this.#inFlight.signature = await this.#signatureOf(context.frame);
           }
-          // One successful press is one chest opened (operator rule 2026-11-10).
-          if (pressedFixed !== null && pressedFixed.ok) this.#stats.opened(this.#now());
+          // The press is not the chest: run 2026-11-24-soak-99b counted 57 chests for 24 because
+          // every unanswered press counted one. The count is the answered click's (2026-11-25).
           return;
         }
         const choice = chooseOpener(panel, this.#cfg.willpowerFloor);
@@ -3898,10 +3983,12 @@ export class WvdWorld implements World {
           `wvd: opening the chest with ${choice.member.name} (陷阱解除 ${choice.member.disarm}, `
             + `陷阱发现 ${choice.member.detect}) at the ${slot.id} card, ${centre.x},${centre.y}`,
         );
-        const pressed = await this.#press('open-chest', fromScreen, () => tapOpenerCard(session.actuator, choice.index));
-        // One successful press is one chest opened (operator, 2026-11-10): the run's count, its
-        // average and the heal's chest events are this event, not the span the loop happened to see.
-        if (pressed !== null && pressed.ok) this.#stats.opened(this.#now());
+        await this.#press(
+          'open-chest',
+          fromScreen,
+          () => tapOpenerCard(session.actuator, choice.index),
+          this.#claimedChest,
+        );
         return;
       }
       case 'loot': {
@@ -4909,6 +4996,9 @@ export class WvdWorld implements World {
     }
     if (fromScreen === null) return result;
     const now = this.#now();
+    // A walk is the route's chest decision, so the pixel it aims at is the chest the party is about
+    // to stand at: the opener's presses carry it, and a panel that never answers is skipped by it.
+    if (kind === 'move') this.#claimedChest = target;
     this.#inFlight = {
       kind,
       fromScreen,

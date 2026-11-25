@@ -3469,6 +3469,159 @@ describe("the opener's fixed slot", () => {
     )).toBe(true);
     expect(world.isRunning()).toBe(true);
   });
+
+  // Live 2026-11-25 00:18-00:37 (run 2026-11-24-soak-99b): a battle left two members down, and from
+  // then on the 由谁打开? panel ignored the fixed bottom-right card. Every pass cost 20 s, ended with
+  // one Esc, and the route re-opened the map and walked back to the same chest — 33 times, twenty
+  // minutes, until the operator pressed the stop hotkey. Nothing in the loop said "this chest will
+  // not open". These three tests pin the bound: one unanswered panel puts that chest on the cycle's
+  // skip list, a chest counts only when its click is answered, and two chests in a row end the run.
+  const nearChest: Point = { x: 780, y: 648 };
+  const farChest: Point = { x: 636, y: 936 };
+  const twoChests: Observation = {
+    screen: 'dungeonmap',
+    atMs: 100,
+    confidence: 0.9,
+    map: {
+      floorTitle: 'B1F',
+      titleKey: '0001c00003e6c00003efe00003874000',
+      player: { x: 19, y: 21 },
+      anchor: { at: { x: 960, y: 540 }, cell: { x: 19, y: 21 }, kind: 'chevron' },
+      icons: [{ kind: 'chest', at: null, screen: nearChest }, { kind: 'chest', at: null, screen: farChest }],
+    },
+  };
+
+  /** Are the last two actuator calls the walk's, aimed at `at`? */
+  function aimedAt(actuator: ScriptedActuator, at: Point): boolean {
+    const calls = actuator.calls.slice(-2);
+    const expected = walkCalls(mapOf(twoChests), at);
+    return calls.length === expected.length && calls.every((call, index) => call === expected[index]);
+  }
+
+  it('skips the chest for the cycle when its panel never answers, and aims at the other one', async () => {
+    const { world, host, perceiver, actuator, clock } = makeWorld({
+      observation: twoChests,
+      cfg: { openerSlot: 'bottom-right', openerPanelTimeoutMs: 400, escalateTimeoutMs: 60_000 },
+    });
+    await started(world, host);
+
+    await world.tick();                                   // the walk to the nearest chest
+    expect(aimedAt(actuator, nearChest)).toBe(true);
+
+    perceiver.observation = chestPrompt;
+    clock.advance(100);
+    await world.tick();                                   // arrival, then 打开
+    expect(actuator.calls.slice(-1)).toEqual(['tap 955,858']);
+
+    perceiver.observation = fixedPanel;
+    for (let index = 0; index < 5; index += 1) {
+      clock.advance(300);
+      await world.tick();                                 // the panel's hold, then the card click
+    }
+    expect(actuator.calls.slice(-1)).toEqual(['tap 1139,908']);
+
+    // The panel did not answer: one retry of the same card, then one Esc clears the modal.
+    clock.advance(500);
+    await world.tick();
+    expect(actuator.calls.slice(-1)).toEqual(['tap 1139,908']);
+    clock.advance(500);
+    await world.tick();
+    expect(actuator.calls.slice(-1)).toEqual(['key 1 60']);
+    expect(host.logRecords.some((record) => record.level === 'warn'
+      && record.message.includes('the chest at 780,648 did not open'))).toBe(true);
+
+    // The map again: the chest the farm just failed to open is on this cycle's skip list, so the
+    // next walk is the other chest — not the same pixel for the rest of the night.
+    perceiver.observation = twoChests;
+    clock.advance(900);
+    await world.tick();                                 // the map's first frame: the pacer starts
+    clock.advance(100);
+    await world.tick();                                 // the walk
+    expect(aimedAt(actuator, farChest)).toBe(true);
+  });
+
+  it('does not count a chest whose click was never answered, and counts one that was', async () => {
+    const statsOf = async (world: WvdWorld): Promise<number> => {
+      const result = await world.invoke('wvd-console', 'stats') as {
+        readonly ok: boolean;
+        readonly value?: { readonly running: { readonly chests: { readonly count: number } } };
+      };
+      if (!result.ok || result.value === undefined) throw new Error('the stats panel refused');
+      return result.value.running.chests.count;
+    };
+
+    // The click went out and was never answered: the run opened no chest, whatever the press count.
+    const unanswered = makeWorld({
+      observation: fixedPanel,
+      cfg: { openerSlot: 'bottom-right', openerPanelTimeoutMs: 400, escalateTimeoutMs: 60_000 },
+    });
+    await started(unanswered.world, unanswered.host);
+    for (let index = 0; index < 4; index += 1) {
+      await unanswered.world.tick();
+      unanswered.clock.advance(100);
+    }
+    expect(unanswered.actuator.calls).toEqual(['tap 1139,908']);
+    unanswered.clock.advance(500);
+    await unanswered.world.tick();                        // the retry
+    unanswered.clock.advance(500);
+    await unanswered.world.tick();                        // the Esc: the panel never answered
+    expect(await statsOf(unanswered.world)).toBe(0);
+
+    // The same press on a panel that answers it is one chest opened.
+    const answered = makeWorld({
+      observation: chestPrompt,
+      cfg: { openerSlot: 'bottom-right', openerPanelTimeoutMs: 400, escalateTimeoutMs: 60_000 },
+    });
+    await started(answered.world, answered.host);
+    await answered.world.tick();                          // 打开
+    answered.perceiver.observation = fixedPanel;
+    for (let index = 0; index < 5; index += 1) {
+      answered.clock.advance(300);
+      await answered.world.tick();                        // the panel's hold, then the card click
+    }
+    expect(answered.actuator.calls).toEqual(['tap 955,858', 'tap 1139,908']);
+    answered.perceiver.observation = { screen: 'chest-opening', atMs: 200, confidence: 1 };
+    answered.clock.advance(100);
+    await answered.world.tick();                          // the click is answered
+    expect(await statsOf(answered.world)).toBe(1);
+  });
+
+  it('ends the session when two chests in a row never answer the opener click', async () => {
+    const { world, host, perceiver, actuator, clock } = makeWorld({
+      observation: twoChests,
+      cfg: { openerSlot: 'bottom-right', openerPanelTimeoutMs: 400, escalateTimeoutMs: 60_000 },
+    });
+    await started(world, host);
+
+    // Both chests on the floor ignore the click: each costs its retry and its Esc, and the second
+    // one is the stop — the party cannot open chests, and a farm that cannot open one is not farming.
+    for (const chest of [nearChest, farChest]) {
+      clock.advance(100);
+      await world.tick();                                 // the map's first frame: the pacer starts
+      clock.advance(100);
+      await world.tick();                                 // the walk to `chest`
+      expect(aimedAt(actuator, chest), 'walk aim').toBe(true);
+      perceiver.observation = chestPrompt;
+      clock.advance(100);
+      await world.tick();                                 // arrival, then 打开
+      perceiver.observation = fixedPanel;
+      for (let index = 0; index < 5; index += 1) {
+        clock.advance(300);
+        await world.tick();
+      }
+      clock.advance(500);
+      await world.tick();                                 // the retry
+      clock.advance(500);
+      await world.tick();                                 // the Esc
+      perceiver.observation = twoChests;
+      clock.advance(900);
+    }
+
+    expect(world.isRunning()).toBe(false);
+    const stopped = host.pushed.filter((pushed) => pushed.event.type === 'wvd.stopped');
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]!.event.text).toContain('the opener panel has not answered a click');
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
