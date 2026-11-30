@@ -225,22 +225,32 @@ export interface RevivePressOptions {
   readonly missBudget: number;
   /** The ring's stroke half-width: "completely inside" is `rV + w <= rF`. */
   readonly strokeHalfWidth: number;
+  /**
+   * The game's own interval between accepted taps (operator, 2026-12-01): a tap less than ~1 s after
+   * the last accepted one is ignored, so three taps in a second are one tap. Pressing inside it would
+   * spend an attempt the game never saw.
+   */
+  readonly tapCooldownMs: number;
 }
 
 export const REVIVE_DEFAULTS: RevivePressOptions = {
-  latencyMs: 64, warmupLoops: 3, missBudget: 2, strokeHalfWidth: 4,
+  latencyMs: 64, warmupLoops: 3, missBudget: 2, strokeHalfWidth: 4, tapCooldownMs: 1_000,
 };
 
-/** Presses and misses for one death: the miss count is the HP the trial has spent. */
+/**
+ * Presses and misses for one death, and when the last tap the game accepted was taken. The engage
+ * tap (the Right Hand interaction) is the one that opens the trial; it starts this clock too.
+ */
 export interface RevivePressBook {
   readonly presses: number;
   readonly misses: number;
+  readonly lastAtMs: number | null;
 }
 
-export const NEW_REVIVE_PRESS_BOOK: RevivePressBook = { presses: 0, misses: 0 };
+export const NEW_REVIVE_PRESS_BOOK: RevivePressBook = { presses: 0, misses: 0, lastAtMs: null };
 
 export type ReviveDecision =
-  | { readonly kind: 'wait'; readonly reason: 'no-gate' | 'no-speed' | 'warming-up' | 'outside-window' }
+  | { readonly kind: 'wait'; readonly reason: 'no-gate' | 'no-speed' | 'warming-up' | 'outside-window' | 'cooldown' }
   | { readonly kind: 'press'; readonly targetRadius: number; readonly predictedRadius: number }
   | { readonly kind: 'close'; readonly reason: 'empty-window' | 'misses-spent' };
 
@@ -254,6 +264,9 @@ export function chooseRevivePress(
   options: RevivePressOptions = REVIVE_DEFAULTS,
 ): ReviveDecision {
   if (book.misses >= options.missBudget) return { kind: 'close', reason: 'misses-spent' };
+  if (book.lastAtMs !== null && snapshot.atMs - book.lastAtMs < options.tapCooldownMs) {
+    return { kind: 'wait', reason: 'cooldown' };
+  }
   if (snapshot.rF === null) return { kind: 'wait', reason: 'no-gate' };
   if (snapshot.rMin === null || snapshot.s === null) return { kind: 'wait', reason: 'no-speed' };
   // Three sweeps first: `rMin` is only the ring's bottom once a sweep has finished below the gate,

@@ -72,6 +72,7 @@ import type {
 } from './contracts.ts';
 import { WVD_CONFIG_GROUP, WVD_ID, type WvdConfigSection } from './config.ts';
 import { DISARM_SCAN } from './actions/chest.ts';
+import type { ReviveQteResult } from './actions/revive.ts';
 import { LOOT_AUTO_AT, lootAutoOn } from './perception/loot-auto.ts';
 import { advanceMode, INITIAL_MODE, type ModeMemory } from './policy/mode.ts';
 import { nextPageCloseTries } from './policy/page-episode.ts';
@@ -158,6 +159,12 @@ export interface RouteCommands {
    * measured on both recorded frames; the World only decides the one press per death.
    */
   closeRevive(): Promise<ActionResult>;
+  /**
+   * Play the revive trial (operator, 2026-12-01): one tap engages it (the Right Hand interaction),
+   * then the two rings are sampled and one press is taken inside the gate. The World owns the
+   * decision to spend a death on it; the binding owns the clock, the rings and the press.
+   */
+  reviveQte(): Promise<ReviveQteResult>;
   /**
    * Walk to a screen point of the open map: the 自動移動 element already standing over it, or that
    * point's tap and then the element the tap raised; a click that raised nothing gets `R` and the
@@ -1769,6 +1776,15 @@ export class WvdWorld implements World {
         // attached, exactly as the main character's death does above.
         if (this.#cfg.stopOnDeath) {
           await this.#stopWithEvidence(session, frame, 'a party member is down (the revive QTE)');
+          return;
+        }
+        // 2026-12-01: the prompt is a trial, not a dialogue. One tap on it engages the revive
+        // (the Right Hand interaction); the trial then puts two rings up and judges a press by time.
+        // The action plays it end to end; the ✕ stays the bounded fallback, so a death can still
+        // never stall a cycle.
+        const played = await this.#commands.reviveQte();
+        if (played.ok) {
+          this.#host?.log.info(`wvd: a party member is down: revived (presses ${played.presses}, sweeps ${played.loops}, misses ${played.misses})`);
           return;
         }
         const tapped = await this.#commands.closeRevive();

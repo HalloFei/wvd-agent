@@ -97,6 +97,12 @@ export interface ReviveQteEnv {
   readonly budgetMs?: number;
   /** How long the rings may still be drawn after a press before that press is a miss. */
   readonly verifyMs?: number;
+  /**
+   * Tap once before sampling: the Right Hand of Reversal interaction that starts the trial
+   * (operator, 2026-12-01). Without it a prompt that has not been engaged shows no rings at all and
+   * the trial would never be seen.
+   */
+  readonly engage?: boolean;
   readonly options?: RevivePressOptions;
 }
 
@@ -110,6 +116,9 @@ export interface ReviveQteResult {
   readonly misses: number;
   /** Completed sweeps the tracker counted when the call ended. */
   readonly loops: number;
+  /** The engage tap's frame clock, and the first timing press's — the audit of their gap. */
+  readonly engagedAtMs: number | null;
+  readonly firstPressAtMs: number | null;
 }
 
 const DEFAULT_BUDGET_MS = 15_000;
@@ -131,11 +140,13 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
   let presses = 0;
   let misses = 0;
   let firstAtMs: number | null = null;
+  let engagedAtMs: number | null = null;
+  let firstPressAtMs: number | null = null;
   let emptyRun = 0;
   let pendingUntil: number | null = null;
 
   const result = (ok: boolean, reason: ReviveQteReason): ReviveQteResult => ({
-    ok, reason, presses, misses, loops: tracker.snapshot().loops,
+    ok, reason, presses, misses, loops: tracker.snapshot().loops, engagedAtMs, firstPressAtMs,
   });
 
   for (;;) {
@@ -146,12 +157,21 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
     if (reading.atMs - firstAtMs > budgetMs) return result(false, 'budget-spent');
     emptyRun = reading.peaks.length === 0 ? emptyRun + 1 : 0;
 
+    // The engage tap comes first and starts the game's own interval: the first timing press is at
+    // least a second behind it, whatever the rings do.
+    if (env.engage === true && engagedAtMs === null) {
+      const answer = await env.actuator.tap(REVIVE_TAP_AT);
+      if (!answer.ok) return result(false, 'press-refused');
+      engagedAtMs = reading.atMs;
+      book = { presses, misses, lastAtMs: reading.atMs };
+    }
+
     if (pendingUntil !== null) {
       if (emptyRun >= EMPTY_FRAMES) return result(true, 'resolved');
       if (reading.atMs >= pendingUntil) {
         // The rings are still drawn after the animation's own length: the press was outside the gate.
         misses += 1;
-        book = { presses, misses };
+        book = { presses, misses, lastAtMs: book.lastAtMs };
         pendingUntil = null;
       }
       continue;
@@ -167,7 +187,8 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
 
     const answer = await env.actuator.tap(REVIVE_TAP_AT);
     presses += 1;
-    book = { presses, misses };
+    if (firstPressAtMs === null) firstPressAtMs = reading.atMs;
+    book = { presses, misses, lastAtMs: reading.atMs };
     if (!answer.ok) return result(false, 'press-refused');
     pendingUntil = reading.atMs + verifyMs;
   }

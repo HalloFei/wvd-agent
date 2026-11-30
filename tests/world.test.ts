@@ -35,6 +35,7 @@ import type {
 } from '../src/contracts.ts';
 import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from '../src/actions/automove.ts';
 import { closeReviveQte } from '../src/actions/revive.ts';
+import type { ReviveQteResult } from '../src/actions/revive.ts';
 import { acceptChestPrompt, cancelQte, DISARM_SCAN, dismissLoot, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from '../src/actions/chest.ts';
 import { closeCharacterPage } from '../src/actions/heal.ts';
 import { timeQte, type QteTimer, type QteTimingOptions } from '../src/actions/qte.ts';
@@ -475,6 +476,8 @@ function makeWorld(options: {
    * sample this fake source (which has no bar) and refuse, never press — the honest default.
    */
   timing?: QteTimer;
+  /** The revive trial's outcome. The harness's default is a trial it could not play (no rings). */
+  reviveQte?: () => Promise<ReviveQteResult>;
 } = {}) {
   const source = options.source ?? new ScriptedSource();
   const perceiver = new ScriptedPerceiver(options.observation ?? dungeonMap);
@@ -540,6 +543,10 @@ function makeWorld(options: {
       openMap: () => openMap(actuator, cfg.pressHoldMs),
       openMapFallback: () => openMapByMinimap(actuator),
       closeRevive: () => closeReviveQte(actuator),
+      reviveQte: options.reviveQte ?? (async (): Promise<ReviveQteResult> => ({
+        ok: false, reason: 'capture-failed', presses: 0, misses: 0, loops: 0,
+        engagedAtMs: null, firstPressAtMs: null,
+      })),
       // The aim `main.ts` gives: the walkable glyph nearest the pixel the decision named, on the map
       // the scripted perceiver sees now. The harness has no frame source for the popup, so the walk
       // keeps its measured-rise path.
@@ -2670,6 +2677,27 @@ describe('the escalation exchange', () => {
     clock.advance(100);
     await world.tick();
     expect(actuator.calls.filter((call) => call === 'tap 1857,1004')).toHaveLength(2);
+    expect(world.isRunning()).toBe(true);
+  });
+
+  it('plays the revive trial when it can be won, and presses no ✕', async () => {
+    // 2026-12-01: the prompt is a trial. When the action reports it resolved, the World logs it and
+    // leaves the party alone — the ✕ is the fallback, not the answer.
+    const revive: Observation = { screen: 'revive-qte', atMs: 100, confidence: 0.85 };
+    const { world, host, actuator } = makeWorld({
+      observation: revive,
+      cfg: { stopOnDeath: false },
+      reviveQte: async () => ({
+        ok: true, reason: 'resolved', presses: 1, misses: 0, loops: 3, engagedAtMs: 0, firstPressAtMs: 1_200,
+      }),
+    });
+    await started(world, host);
+    await world.tick();
+    await world.tick();
+
+    // The binding owns the trial's taps; the World itself presses nothing.
+    expect(actuator.calls).toEqual([]);
+    expect(host.logRecords.some((line) => line.message.includes('revived (presses 1, sweeps 3'))).toBe(true);
     expect(world.isRunning()).toBe(true);
   });
 

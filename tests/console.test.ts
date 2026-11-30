@@ -207,6 +207,10 @@ function makeConsole(options: {
       openMap: () => openMap(actuator, cfg.pressHoldMs),
       openMapFallback: () => openMapByMinimap(actuator),
       closeRevive: () => closeReviveQte(actuator),
+      reviveQte: async () => ({
+        ok: false, reason: 'capture-failed', presses: 0, misses: 0, loops: 0,
+        engagedAtMs: null, firstPressAtMs: null,
+      }),
       // The aim `main.ts` gives, over this harness's scripted map: the chest glyph nearest the
       // requested pixel on the frame the map reader would see now (operator rule 2026-11-15).
       automoveToScreen: (at) => automoveToScreen(actuator, at, cfg.pressHoldMs, {

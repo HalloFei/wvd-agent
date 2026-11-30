@@ -70,7 +70,15 @@ describe('when to press', () => {
   });
 
   it('stops at the miss budget', () => {
-    expect(chooseRevivePress(snap(), { presses: 2, misses: REVIVE_DEFAULTS.missBudget }))
+    expect(chooseRevivePress(snap(), { presses: 2, misses: REVIVE_DEFAULTS.missBudget, lastAtMs: null }))
       .toEqual({ kind: 'close', reason: 'misses-spent' });
+  });
+
+  it('refuses a tap inside the game’s own interval between accepted taps', () => {
+    // Operator, 2026-12-01: taps less than ~1 s apart are ignored by the game — only the first counts.
+    const inside = { presses: 1, misses: 0, lastAtMs: 10_000 - 500 };
+    expect(chooseRevivePress(snap({ rV: 76 }), inside)).toEqual({ kind: 'wait', reason: 'cooldown' });
+    const ready = { presses: 1, misses: 0, lastAtMs: 10_000 - 1_000 };
+    expect(chooseRevivePress(snap({ rV: 76 }), ready).kind).toBe('press');
   });
 });

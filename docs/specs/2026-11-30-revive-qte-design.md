@@ -166,23 +166,28 @@ closes, miss budget stops, one press per loop. Live — the World's `revive-qte`
   requires the ring, but the doc sentence "0.000 on every other recorded screen" is now false and
   must be corrected where it is quoted.
 
-## 8. Open measurement that blocks the World wiring (2026-11-30)
+## 8. The input model (operator, 2026-12-01)
 
-The recording shows the **swirl prompt for 74.5 s with no rings at all**, then the ring trial for
-0.4–0.6 s. Two readings are possible and they wire differently:
+- **The prompt is engaged by a tap.** The first tap is the Right Hand of Reversal interaction; it
+  starts the trial. Without it the screen shows the swirl and no rings at all, which is why the
+  recording looked like a 74.5 s prompt followed by a 0.5 s trial. `reviveQte` therefore taps the
+  frame centre once before it samples (`engage: true`).
+- **Every tap inside the trial is a judged try**, so there is no "one press per life": a press that
+  misses may be followed by another.
+- **But the game ignores taps less than ~1 s apart** (operator: three taps in a second are one tap,
+  and only the first counts). The press book carries `lastAtMs` and `chooseRevivePress` refuses
+  inside `tapCooldownMs` = 1 000 ms; the engage tap starts that clock, so the first timing press is
+  at least a second behind it.
+- A tap outside the gate spends HP and slows the sweep (`s <- α·s`); a tap inside resolves the
+  revive. Not tapping is free — the prompt waited 74.5 s.
 
-- **H1, engage tap**: the swirl is the "use the Right Hand" interaction; one tap starts the trial,
-  and the trial's first frame is the ring pair. The World must tap once (the frame centre) and then
-  time its press.
-- **H2, self-starting**: the trial animates in on its own and the operator's taps are all timing
-  taps. The World must only sample and wait for rings.
-
-What the recording cannot separate: at 74.5 s the swirl and the soft ✕ window both change on the same
-frame, and the trial appears 1.5 s later. The engage tap is therefore a **hypothesis**, and the
-wiring lands with the safe half of it: sample for rings up to a short window, play the trial if they
-appear, otherwise close the ✕ exactly as today. The first live session answers H1 vs H2 and adds the
-engage tap if needed.
-
-Also still unmeasured, in the order the module needs them: `f(heart)` (the gate's radius against the
+Still unmeasured, in the order the module needs them: `f(heart)` (the gate's radius against the
 willpower value), `s` (the sweep's speed), `L` (the judgement latency), `α` (how much a miss slows
 the sweep), and the stroke half-width `w`.
+
+## 9. What the World does with a death now
+
+`world.ts`'s revive branch, with `stopOnDeath` off: two frames of `revive-qte` → `revealQte()`
+(engage, sample, press, verify) → on success the farm continues with the member back; on any failure
+the ✕ closes the prompt exactly as before. The sub-loop may hold the tick for up to 20 s, which is a
+death's cost, not a cycle's.

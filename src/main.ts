@@ -24,7 +24,8 @@ import {
   type Point,
 } from './contracts.ts';
 import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from './actions/automove.ts';
-import { closeReviveQte } from './actions/revive.ts';
+import { closeReviveQte, reviveQte, ringSampler } from './actions/revive.ts';
+import type { ReviveQteResult } from './actions/revive.ts';
 import { tapOpenerConfirm, tapOpenerSlot } from './actions/battle.ts';
 import { loadBattleOpeners } from './config/battle-openers.ts';
 import { locateSkillPanelConfirm } from './perception/battle-panel.ts';
@@ -322,6 +323,19 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       // The map key the game ignored is asked for once more by the minimap tap (2026-11-14).
       openMapFallback: () => openMapByMinimap(actuator),
       closeRevive: () => closeReviveQte(actuator),
+      // The trial, played on the live session's own frames (2026-12-01): the engage tap, three sweeps
+      // to fit the speed, one press inside the gate. A death is rare, so the sub-loop may hold the
+      // tick for it; the ✕ follows when the trial cannot be won.
+      reviveQte: (): Promise<ReviveQteResult> => {
+        const session = live;
+        if (session === null) {
+          return Promise.resolve({
+            ok: false, reason: 'capture-failed', presses: 0, misses: 0, loops: 0,
+            engagedAtMs: null, firstPressAtMs: null,
+          });
+        }
+        return reviveQte({ sampler: ringSampler(session.source), actuator, engage: true, budgetMs: 20_000 });
+      },
       // The walk finds the 自動移動 element instead of tapping a fixed 81 px above the click: near the
       // panel's top edge that rise lands on the title bar, and a chest with no path raises nothing
       // (measured 2026-11-02). The frame comes from the live session, like the orientation's travel.

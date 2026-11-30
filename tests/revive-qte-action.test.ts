@@ -65,6 +65,20 @@ describe('playing one revive trial', () => {
     expect(result.presses).toBe(1);
   });
 
+  it('taps once to engage and holds the game’s interval before the timing press', async () => {
+    const { taps, actuator } = tapRecorder();
+    const result = await reviveQte({
+      sampler: tape(series({ rF: 90, rStart: 300, rEnd: 40, s: 200, sweeps: 4 }), 4),
+      actuator,
+      engage: true,
+    });
+    expect(taps[0]).toEqual(REVIVE_TAP_AT);
+    expect(taps.length).toBe(2);
+    expect(result.ok).toBe(true);
+    // The engage tap and the timing press are at least a second apart: the game ignores the rest.
+    expect(result.firstPressAtMs! - result.engagedAtMs!).toBeGreaterThanOrEqual(1_000);
+  });
+
   it('counts a press whose rings stay as a miss and stops at the budget', async () => {
     const { taps, actuator } = tapRecorder();
     const result = await reviveQte({
