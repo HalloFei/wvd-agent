@@ -1,0 +1,22 @@
+{
+  "recorded": "2026-11-30T22:24:38+08:00",
+  "source": ".tmp/record/revive-live-20261130T222359/stills/00027.jpg",
+  "frame": "1920x1080; the judgment circle, ~76 s into the recording (revive trial began at ~74.5 s)",
+  "method": "circle fit: mean luma on the circle r minus mean luma of the annulus at r±6, 180 angles; centre searched over ±9 px at 1 px",
+  "centre": {
+    "x": 960,
+    "y": 539
+  },
+  "rF": 214,
+  "prominence": 114,
+  "secondEdge": {
+    "r": 71,
+    "prominence": 37,
+    "note": "soft amber hand-glow, not a crisp ring"
+  },
+  "commandScreen": {
+    "source": "stills/00038.jpg",
+    "closeX": 0.0557,
+    "note": "the close-X window fires above REVIVE_CLOSE_X_MIN (0.03) on a screen that is not the revive prompt; the ring gate is what separates them"
+  }
+}

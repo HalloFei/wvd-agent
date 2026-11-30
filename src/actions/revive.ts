@@ -1,23 +1,174 @@
 /**
- * The party's revive QTE (operator rule 2026-11-14: *resume* — the loop answers it, it does not stop).
+ * The party's revive QTE, the actions: play the timing trial, and close the prompt when the trial is
+ * not worth playing.
  *
- * When a member falls in battle the game puts a modal up: the battle view with the boss's HUD, a
- * pale-violet ring over the fallen member, and a **close X** in the bottom-right corner. The
- * perception has named the screen since 2026-11-05 (`perception/revive-qte.ts`: the ring and the X's
- * bright window), but the loop deliberately pressed nothing and stopped the session — a party death
- * was Coo's decision. The operator's ruling for the unattended farm is the opposite: close the prompt
- * and carry on.
+ * Two taps, one screen. `reviveQte` engages the trial (2026-11-30): it holds one clock over the two
+ * rings until a press lands or the budget is spent. `closeReviveQte` taps the modal's ✕ — the answer
+ * the loop gave before the trial was modelled, and still the bounded fallback, so a death can never
+ * stall a cycle (operator rule, 2026-11-14: *resume*).
  *
- * The X's point is **measured, not guessed**: the bright-pixel centroid in the bottom-right 7 % window
+ * The ✕'s point is **measured, not guessed**: the bright-pixel centroid in the bottom-right 7 % window
  * of both recorded frames — `testdata/battle-2026-11-02/revive-qte.jpg` and the escalation snapshot of
- * the 2026-11-14 20:26 death — is (1857,1004) at 1920x1080, within 1 px of each other.
+ * the 2026-11-14 20:26 death — is (1857,1004) at 1920x1080, within 1 px of each other. That window is
+ * not exclusive to this prompt (the battle command screen scores 0.0557 on it, measured 2026-11-30);
+ * the ring is what names the screen.
+ *
+ * ## Why this is an action and not a policy
+ *
+ * `policy/revive-qte.ts` is pure — a snapshot in, a decision out. This module owns the things a
+ * decision cannot: the sampling loop, the one tap, and the verify window after it. Keeping the loop
+ * here is what lets the policy be tested with hand-built snapshots and this loop with a scripted
+ * tape of readings, no pixels either side.
+ *
+ * ## The seam
+ *
+ * `ReviveSampler` is one reading of the trial on the frame's own clock, exactly like the chest QTE's
+ * `QteSampler`: `ringSampler` is the production one (frame -> `reviveRingFacts`), and the tests feed
+ * the readings a trial would have produced. A sampler that cannot look returns `null`; that is the
+ * capture failure, and it is not retried here — the World's next tick decides.
+ *
+ * ## What counts as resolved
+ *
+ * The trial is over when the rings are gone: after a press that is success, before a press that is
+ * the prompt closing itself. Both are read from the pixels' own answer (no peaks for two frames), not
+ * from the screen name — the name needs the swirl and the ✕, and the ✕'s window false-positives on
+ * the battle command screen (measured 2026-11-30).
+ *
+ * ## What counts as a miss
+ *
+ * A press whose rings are still drawn `verifyMs` later. The judgement is immediate, the animation
+ * that redraws the ring is not, so the verify window is the animation's own length and not a guess at
+ * the latency. A miss spends HP and the next press is taken at the slower speed the tracker re-fits.
+ *
+ * ## The bounds
+ *
+ * `budgetMs` caps the whole call, the policy caps the warm-up and the misses, and every exit is a
+ * value. The caller decides whether the ✕ follows; this module never presses it.
  */
-import type { ActionResult, Actuator, Point } from '../contracts.ts';
+import type { ActionResult, Actuator, Frame, FrameSource, Point } from '../contracts.ts';
+import { reviveRingFacts } from '../perception/revive-ring.ts';
+import type { RingPeak } from '../perception/revive-ring.ts';
+import {
+  NEW_REVIVE_PRESS_BOOK, REVIVE_DEFAULTS, ReviveRingTracker, chooseRevivePress,
+  type RevivePressOptions, type ReviveRingReading,
+} from '../policy/revive-qte.ts';
+
+/** Where the trial's tap goes: the frame centre, the point the two rings are drawn around. */
+export const REVIVE_TAP_AT: Point = { x: 960, y: 540 };
 
 /** The revive modal's close X, the bright centroid of its window on both recorded frames. */
 export const REVIVE_CLOSE_AT: Point = { x: 1_857, y: 1_004 };
 
-/** Close the revive QTE: one tap on the modal's X, the only control the screen offers. */
+/** Close the revive QTE: one tap on the modal's X — the bounded fallback when the trial is not played. */
 export async function closeReviveQte(actuator: Actuator): Promise<ActionResult> {
   return actuator.tap(REVIVE_CLOSE_AT);
+}
+
+/** One reading of the trial, on the frame's own clock. `null` is a capture that could not look. */
+export interface ReviveSampler {
+  sample(): Promise<ReviveRingReading | null>;
+}
+
+/** The production sampler: the engine's newest frame, measured for rings. */
+export function ringSampler(source: FrameSource): ReviveSampler {
+  return {
+    async sample(): Promise<ReviveRingReading | null> {
+      let frame: Frame;
+      try {
+        frame = await source.capture();
+      } catch {
+        return null;
+      }
+      let peaks: readonly RingPeak[];
+      try {
+        peaks = reviveRingFacts(await frame.toRgba()).peaks;
+      } catch {
+        return null;
+      }
+      return { atMs: frame.atMs, peaks };
+    },
+  };
+}
+
+export interface ReviveQteEnv {
+  readonly sampler: ReviveSampler;
+  readonly actuator: Actuator;
+  /** Whole-call cap: the trial, three warm-up sweeps and the presses have to fit in this. */
+  readonly budgetMs?: number;
+  /** How long the rings may still be drawn after a press before that press is a miss. */
+  readonly verifyMs?: number;
+  readonly options?: RevivePressOptions;
+}
+
+export type ReviveQteReason =
+  | 'resolved' | 'closed' | 'misses-spent' | 'budget-spent' | 'capture-failed' | 'press-refused';
+
+export interface ReviveQteResult {
+  readonly ok: boolean;
+  readonly reason: ReviveQteReason;
+  readonly presses: number;
+  readonly misses: number;
+  /** Completed sweeps the tracker counted when the call ended. */
+  readonly loops: number;
+}
+
+const DEFAULT_BUDGET_MS = 15_000;
+const DEFAULT_VERIFY_MS = 800;
+/** Empty frames that end the trial: one is a frame mid-animation, two is the trial gone. */
+const EMPTY_FRAMES = 2;
+
+/**
+ * Play one revive trial, from the first ring to the press that lands or the budget that runs out.
+ * Never throws: a sampler that cannot look, an actuator that refuses and every bound are reasons.
+ */
+export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
+  const options = env.options ?? REVIVE_DEFAULTS;
+  const budgetMs = env.budgetMs ?? DEFAULT_BUDGET_MS;
+  const verifyMs = env.verifyMs ?? DEFAULT_VERIFY_MS;
+  const tracker = new ReviveRingTracker();
+
+  let book = NEW_REVIVE_PRESS_BOOK;
+  let presses = 0;
+  let misses = 0;
+  let firstAtMs: number | null = null;
+  let emptyRun = 0;
+  let pendingUntil: number | null = null;
+
+  const result = (ok: boolean, reason: ReviveQteReason): ReviveQteResult => ({
+    ok, reason, presses, misses, loops: tracker.snapshot().loops,
+  });
+
+  for (;;) {
+    const reading = await env.sampler.sample();
+    if (reading === null) return result(false, 'capture-failed');
+    const snapshot = tracker.observe(reading);
+    if (firstAtMs === null) firstAtMs = reading.atMs;
+    if (reading.atMs - firstAtMs > budgetMs) return result(false, 'budget-spent');
+    emptyRun = reading.peaks.length === 0 ? emptyRun + 1 : 0;
+
+    if (pendingUntil !== null) {
+      if (emptyRun >= EMPTY_FRAMES) return result(true, 'resolved');
+      if (reading.atMs >= pendingUntil) {
+        // The rings are still drawn after the animation's own length: the press was outside the gate.
+        misses += 1;
+        book = { presses, misses };
+        pendingUntil = null;
+      }
+      continue;
+    }
+
+    if (emptyRun >= EMPTY_FRAMES && snapshot.rF !== null) return result(false, 'closed');
+
+    const decision = chooseRevivePress(snapshot, book, options);
+    if (decision.kind === 'close') {
+      return result(false, decision.reason === 'misses-spent' ? 'misses-spent' : 'closed');
+    }
+    if (decision.kind !== 'press') continue;
+
+    const answer = await env.actuator.tap(REVIVE_TAP_AT);
+    presses += 1;
+    book = { presses, misses };
+    if (!answer.ok) return result(false, 'press-refused');
+    pendingUntil = reading.atMs + verifyMs;
+  }
 }

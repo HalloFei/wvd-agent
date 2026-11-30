@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import type { ActionResult, Actuator, Point } from '../src/contracts.ts';
+import {
+  REVIVE_TAP_AT, type ReviveSampler, reviveQte,
+} from '../src/actions/revive.ts';
+import type { ReviveRingReading } from '../src/policy/revive-qte.ts';
+
+const DT = 1000 / 30;
+
+function series(o: { rF: number; rStart: number; rEnd: number; s: number; sweeps: number }) {
+  const frames: ReviveRingReading[] = [];
+  let t = 0;
+  for (let sweep = 0; sweep < o.sweeps; sweep += 1) {
+    for (let r = o.rStart; r >= o.rEnd; r -= (o.s * DT) / 1000) {
+      const radius = Math.round(r);
+      const peaks = Math.abs(radius - o.rF) < 6
+        ? [{ radius: o.rF, prominence: 110 }]
+        : [{ radius, prominence: 110 }, { radius: o.rF, prominence: 100 }];
+      frames.push({ atMs: Math.round(t), peaks });
+      t += DT;
+    }
+  }
+  return frames;
+}
+
+/** A sampler that walks a scripted tape and then reports nothing at all. */
+function tape(frames: ReviveRingReading[], emptyTail: number): ReviveSampler {
+  let index = 0;
+  return {
+    async sample() {
+      if (index < frames.length) {
+        const frame = frames[index]!;
+        index += 1;
+        return frame;
+      }
+      const atMs = frames.length === 0 ? 0 : frames[frames.length - 1]!.atMs + (index - frames.length + 1) * DT;
+      index += 1;
+      if (index - frames.length > emptyTail) return null;
+      return { atMs: Math.round(atMs), peaks: [] };
+    },
+  };
+}
+
+function tapRecorder() {
+  const taps: Point[] = [];
+  const actuator: Actuator = {
+    async tap(point: Point): Promise<ActionResult> { taps.push(point); return { ok: true }; },
+    async doubleTap(): Promise<ActionResult> { return { ok: true }; },
+    async holdKey(): Promise<ActionResult> { return { ok: true }; },
+    async drag(): Promise<ActionResult> { return { ok: true }; },
+  };
+  return { taps, actuator };
+}
+
+describe('playing one revive trial', () => {
+  it('presses once, at the frame centre, and reports the trial resolved', async () => {
+    const { taps, actuator } = tapRecorder();
+    const result = await reviveQte({
+      sampler: tape(series({ rF: 90, rStart: 300, rEnd: 40, s: 200, sweeps: 4 }), 4),
+      actuator,
+    });
+    expect(taps).toEqual([REVIVE_TAP_AT]);
+    expect(result.ok).toBe(true);
+    expect(result.reason).toBe('resolved');
+    expect(result.presses).toBe(1);
+  });
+
+  it('counts a press whose rings stay as a miss and stops at the budget', async () => {
+    const { taps, actuator } = tapRecorder();
+    const result = await reviveQte({
+      sampler: tape(series({ rF: 90, rStart: 300, rEnd: 40, s: 200, sweeps: 9 }), 4),
+      actuator,
+      verifyMs: 300,
+    });
+    expect(taps.length).toBe(2);
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe('misses-spent');
+    expect(result.misses).toBe(2);
+  });
+});
