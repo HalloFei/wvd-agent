@@ -165,3 +165,24 @@ closes, miss budget stops, one press per loop. Live — the World's `revive-qte`
   0.03, where the 11-02 frames measured 0.000. The screen name stays correct because it also
   requires the ring, but the doc sentence "0.000 on every other recorded screen" is now false and
   must be corrected where it is quoted.
+
+## 8. Open measurement that blocks the World wiring (2026-11-30)
+
+The recording shows the **swirl prompt for 74.5 s with no rings at all**, then the ring trial for
+0.4–0.6 s. Two readings are possible and they wire differently:
+
+- **H1, engage tap**: the swirl is the "use the Right Hand" interaction; one tap starts the trial,
+  and the trial's first frame is the ring pair. The World must tap once (the frame centre) and then
+  time its press.
+- **H2, self-starting**: the trial animates in on its own and the operator's taps are all timing
+  taps. The World must only sample and wait for rings.
+
+What the recording cannot separate: at 74.5 s the swirl and the soft ✕ window both change on the same
+frame, and the trial appears 1.5 s later. The engage tap is therefore a **hypothesis**, and the
+wiring lands with the safe half of it: sample for rings up to a short window, play the trial if they
+appear, otherwise close the ✕ exactly as today. The first live session answers H1 vs H2 and adds the
+engage tap if needed.
+
+Also still unmeasured, in the order the module needs them: `f(heart)` (the gate's radius against the
+willpower value), `s` (the sweep's speed), `L` (the judgement latency), `α` (how much a miss slows
+the sweep), and the stroke half-width `w`.
