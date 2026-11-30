@@ -187,7 +187,7 @@ the sweep), and the stroke half-width `w`.
 
 ## 9. What the World does with a death now
 
-`world.ts`'s revive branch, with `stopOnDeath` off: two frames of `revive-qte` → `revealQte()`
+`world.ts`'s revive branch, with `stopOnDeath` off: two frames of `revive-qte` → `reviveQte()`
 (engage, sample, press, verify) → on success the farm continues with the member back; on any failure
 the ✕ closes the prompt exactly as before. The sub-loop may hold the tick for up to 20 s, which is a
 death's cost, not a cycle's.
