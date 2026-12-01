@@ -15,8 +15,13 @@
  */
 import type { GameMode, Observation } from '../contracts.ts';
 
-/** Modes that own the screen until their named end: one frame of something else does not leave them. */
-const MODAL: ReadonlySet<GameMode> = new Set<GameMode>(['battle', 'chest']);
+/**
+ * Modes that own the screen until their named end: one frame of something else does not leave them.
+ * Exported because a caller that may act on an unnamed frame must know which modes hold one
+ * (`policy/danger.ts`, 2026-12-02).
+ */
+export const MODAL_MODES: ReadonlySet<GameMode> = new Set<GameMode>(['battle', 'chest']);
+const MODAL = MODAL_MODES;
 
 /** How many consecutive named frames of another mode it takes to leave a modal mode. */
 export const MODE_EXIT_FRAMES = 2;

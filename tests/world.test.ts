@@ -1949,6 +1949,46 @@ describe('a walk stays in flight through the screens it produces', () => {
     expect(healSteps).toEqual(['card', 'sparkle']);
   });
 
+  it('does not heal while the battle or the chest owns the screen, and heals once the mark has held', async () => {
+    // Operator's rule (2026-12-02): the heal belongs AFTER the battle. A tap into a battle's frames
+    // opens nothing — 2026-12-01 00:29:00 started an episode while the mode was battle, and it waited
+    // two minutes for a page that could not exist. The mode machine holds a modal mode through unnamed
+    // frames, so the licence waits for the frame's own evidence to hold (policy/danger.ts,
+    // DANGER_HOLD_MS) before it releases the mode's claim.
+    const { world, host, perceiver, clock, healSteps } = makeWorld({
+      observation: dungeonView,
+      party: { read: async () => true },
+    });
+    await started(world, host);
+    const starts = (): number => host.logRecords.filter((record) => record.message.includes('the heal starts')).length;
+
+    // The chest owes the heal, then the frame is the battle's (mode battle) under the danger ink.
+    perceiver.observation = openerPanel;
+    for (let index = 0; index < 2; index += 1) { clock.advance(1_000); await world.tick(); }
+    perceiver.observation = { screen: 'drop-item-claim', atMs: 100, confidence: 1 };
+    for (let index = 0; index < 2; index += 1) { clock.advance(100); await world.tick(); }
+    // Two named battle frames: a modal mode is left only by named frames, and this is the mode the
+    // episode started into on 2026-12-01 (00:28:51 `combat | battle`).
+    perceiver.observation = combatView;
+    for (let index = 0; index < 2; index += 1) { clock.advance(1_000); await world.tick(); }
+    perceiver.observation = unknownButSeen;
+
+    // Two frames of the mark are enough on the farm view, and not enough here: the battle owns the
+    // screen. A second of it is still the battle's.
+    for (let index = 0; index < 2; index += 1) { clock.advance(500); await world.tick(); }
+    expect(starts()).toBe(0);
+    clock.advance(2_000);
+    await world.tick();
+    expect(starts()).toBe(0);
+
+    // Past the hold the frame's evidence outlives the mode's memory: the heal starts, once.
+    await tickUntilLogged(world, host, clock, 'the heal starts');
+    expect(starts()).toBe(1);
+    expect(host.logRecords.some((record) => record.message.includes('battle'))).toBe(true);
+    await world.tick();
+    expect(healSteps).toEqual(['card']);
+  });
+
   it('heals on an unnamed frame whose strip is in the danger ink, instead of stalling', async () => {
     // 2026-12-01 02:49:20 (run soak-100 seg-01): the low-HP vignette dims the evidence the farm view is
     // named by, so the loop answered 'unknown 0.20' for 1 383 ticks, pressed Esc five times into a frame

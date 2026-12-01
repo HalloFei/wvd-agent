@@ -17,7 +17,13 @@
  * evidence - the page is closing, and a second episode would take the frame from its own close.
  * Three seconds is far inside the stall clock's first escalation (a quarter of stallStopSeconds,
  * 30 s at the defaults), so waiting it out cannot be mistaken for a stall.
+ *
+ * The **state machine comes first** (operator, 2026-12-02): while a battle or a chest owns the screen
+ * the heal cannot act, so the licence waits for the mode's own end — or for the frame's evidence to
+ * outlast it (`DANGER_HOLD_MS`), because the mode holds a modal mode through unnamed frames by design.
  */
+import type { GameMode } from '../contracts.ts';
+import { MODAL_MODES } from './mode.ts';
 
 /** How long the danger ink may outlive a finished heal, ms (operator, 2026-12-01: ~3 s). */
 export const DANGER_LIFT_MS = 3_000;
@@ -30,6 +36,19 @@ export const DANGER_LIFT_MS = 3_000;
  */
 export const DANGER_CONFIRM_FRAMES = 2;
 
+/**
+ * How long the mark must hold while a **modal** mode (battle, chest) still claims the screen, ms.
+ *
+ * The operator's rule (2026-12-02): *the heal needs to take place after the battle* — a tap into a
+ * battle's frames opens nothing, and 2026-12-01 00:29:00 started an episode while the mode was
+ * `battle` and then waited two minutes for a page that could not exist. The mode machine holds a
+ * modal mode through unnamed frames **by design**, so a stale `battle` cannot be the answer forever
+ * either: three seconds of a drawn, marked strip with no battle on screen is longer than any battle
+ * animation and its loot/EXP sequence (those frames are named; the unnamed gap is under a second), so
+ * the frame's evidence releases the mode's claim.
+ */
+export const DANGER_HOLD_MS = 3_000;
+
 /** What one tick knows about a licence. Every field is a fact the caller already holds. */
 export interface DangerFacts {
   /** The frame no recogniser named. A named screen starts the heal by its own route. */
@@ -40,6 +59,10 @@ export interface DangerFacts {
   readonly owed: boolean;
   /** Consecutive frames this session's read has answered `danger`, this one included. */
   readonly dangerFrames: number;
+  /** How long that streak has held, ms (the World's clock, from its first true read). */
+  readonly dangerForMs: number;
+  /** The game's own mode (policy/mode.ts): a modal mode must be released by evidence, not by a tick. */
+  readonly mode: GameMode;
   /** Since the last episode ended, ms; null when none has ended this session. */
   readonly sinceHealMs: number | null;
 }
@@ -48,6 +71,8 @@ export interface DangerFacts {
 export function dangerLicence(facts: DangerFacts): boolean {
   if (!facts.unnamed || !facts.danger || !facts.owed) return false;
   if (facts.dangerFrames < DANGER_CONFIRM_FRAMES) return false;
+  // The state machine first: a battle or a chest owns the screen until its own end.
+  if (MODAL_MODES.has(facts.mode) && facts.dangerForMs < DANGER_HOLD_MS) return false;
   if (facts.sinceHealMs !== null && facts.sinceHealMs < DANGER_LIFT_MS) return false;
   return true;
 }

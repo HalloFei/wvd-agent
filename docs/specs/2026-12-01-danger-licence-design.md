@@ -126,11 +126,26 @@ the band set failing any of the three clauses above.
 ### The door
 
 ```
-dangerLicence({ unnamed, danger, owed, dangerFrames, sinceHealMs })
+dangerLicence({ unnamed, danger, owed, dangerFrames, dangerForMs, mode, sinceHealMs })
   unnamed && danger && owed
     && dangerFrames >= DANGER_CONFIRM_FRAMES (2)
+    && (mode is not modal || dangerForMs >= DANGER_HOLD_MS)
     && (sinceHealMs === null || sinceHealMs >= DANGER_LIFT_MS)
 ```
+
+**The state machine comes first** (operator, 2026-12-02: *the heal needs to take place after the
+battle*). A battle or a chest owns the screen until its own end, and a tap into their frames opens
+nothing: at 00:29:00 the licence fired while the mode was `battle`, and the episode then waited two
+minutes for a page that could not exist. So a **modal** mode (`policy/mode.ts`, now exported as
+`MODAL_MODES`) refuses the licence until `DANGER_HOLD_MS = 3 000` of the mark has held with no battle
+on screen.
+
+Why the hold, and not a hard refusal: the mode machine is *designed* to hold a modal mode through
+unnamed frames, so a stale `battle` would block the heal exactly when the vignette is up for minutes —
+the original deadlock again, from the other side. Three seconds is longer than a battle's animation
+and its loot/EXP sequence (those frames are named; the unnamed gap is under a second) and shorter than
+the stall clock's first escalation. The mode's claim, the frame's evidence, and the stall clock are
+now three bounds in the right order.
 
 **Two frames, not one** (correction of 2026-12-02). The operator's own rule — *one frame may not be
 the answer* (2026-11-14) — and the debt arms on exactly the frame that is worst for this read: the
@@ -152,7 +167,9 @@ itself stays the schedule's: the licence opens no episode when nothing is owed.
 - it does not heal on the licence alone: the episode's four steps keep their own facts; a **licensed**
   episode whose card's taps open no page ends `failed` (*the licence opened no page*) instead of
   walking on to close a page it never opened — the 00:29 wedge, where it waited two minutes for one;
-- it does not touch the route: on a licensed frame the only command is the heal's.
+- it does not touch the route: on a licensed frame the only command is the heal's;
+- it does not act while a battle or a chest owns the screen: the state machine is asked first, and only
+  three seconds of the frame's own evidence may release it.
 
 ## Tests
 
@@ -163,7 +180,8 @@ itself stays the schedule's: the licence opens no episode when nothing is owed.
 | · the same frame at 60 % exposure still reads danger | an absolute threshold (the failure found live in this change) |
 | · a cheat lid, the opening and the QTE bar read no danger (2026-12-02) | a read with no strip evidence: the live false licence of 00:29 |
 | · a battle column over the strip refuses the licence | a tap into a dimmed battle |
-| `tests/danger.test.ts` · the clauses, the two-frame hold and the lift boundary | the door opening on one frame, or when it must not |
+| `tests/danger.test.ts` · the clauses, the two-frame hold, the modal-mode hold and the lift boundary | the door opening on one frame, during a battle or a chest, or when it must not |
+| `tests/world.test.ts` · the battle holds the door shut for the hold, then it opens once | a heal started into a battle (the 00:29:00 defect) |
 | `tests/heal-session.test.ts` · the card sends from a licensed frame; a licensed card that opens no page fails | the CARD step waiting for a settled view, and the 00:29 wedge |
 | `tests/world.test.ts` · an unnamed, owed, dangerous frame heals and never escalates | the 1 383-tick stall itself |
 

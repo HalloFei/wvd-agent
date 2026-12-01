@@ -2758,3 +2758,18 @@ restored for one run, 28 passed after.
 **Still open:** the live cure. The vignette frame itself has never been captured — the loop snapshots
 only on an escalation and this state escalates nothing — so the acceptance run is a session that
 reaches the state, logs `the heal starts (…) — … danger ink`, and then `healed the party`.
+
+**Fourth defect, the operator's own reading of the log (2026-12-02): the module fired *during the
+battle*.** At 00:29:00 the state machine said `battle` — the run's last named screen was `combat` at
+00:28:51 — and an episode started there: a tap into a battle's frames opens nothing, and the loop
+cannot leave a battle before the battle ends. The heal belongs *after* it.
+
+Fix: the licence asks the state machine first (`policy/danger.ts` reads `MODAL_MODES` from
+`policy/mode.ts`). A battle or a chest refuses the licence until `DANGER_HOLD_MS = 3 000` of the mark
+has held `. The hold exists because the mode machine holds a modal mode through unnamed frames by
+design: a hard refusal would deadlock the other way round when the vignette is up for minutes. Three
+seconds is longer than a battle's animation and its loot/EXP sequence (named frames; the unnamed gap is
+under a second) and shorter than the stall clock's first escalation (30 s).
+
+Proved the same way: the two new tests were watched failing with the mode gate removed (2 failed), then
+green with it (15 passed in the danger selection), `pnpm typecheck` clean.

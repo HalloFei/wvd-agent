@@ -1066,6 +1066,8 @@ export class WvdWorld implements World {
   #healedAtMs: number | null = null;
   /** Consecutive unnamed frames the strip has read in the danger ink (policy/danger.ts). */
   #dangerFrames = 0;
+  /** When that streak began, on the loop's clock: a modal mode is released by how long it has held. */
+  #dangerSinceMs: number | null = null;
   #unsubscribe: (() => void) | null = null;
   #running = false;
   #starting = false;
@@ -1625,6 +1627,7 @@ export class WvdWorld implements World {
       this.#healDanger = false;
       this.#healedAtMs = null;
       this.#dangerFrames = 0;
+      this.#dangerSinceMs = null;
       this.#healWaitOn = null;
       this.#rearmBattle();
       this.#record('started', 'the session started');
@@ -2030,12 +2033,22 @@ export class WvdWorld implements World {
     // The mark must hold: a transition frame after a battle is exactly when the debt arms, and it is
     // the frame least like the farm view (policy/danger.ts, DANGER_CONFIRM_FRAMES).
     const stripDanger = healOwed && unnamedFrame && await this.#partyDanger(frame);
-    this.#dangerFrames = stripDanger ? this.#dangerFrames + 1 : 0;
+    if (stripDanger) {
+      this.#dangerFrames += 1;
+      this.#dangerSinceMs ??= now;
+    } else {
+      this.#dangerFrames = 0;
+      this.#dangerSinceMs = null;
+    }
     const licensed = stripDanger && dangerLicence({
       unnamed: unnamedFrame,
       owed: healOwed,
       danger: true,
       dangerFrames: this.#dangerFrames,
+      dangerForMs: this.#dangerSinceMs === null ? 0 : now - this.#dangerSinceMs,
+      // The state machine's claim: a modal mode owns the screen until its own end, or until the
+      // frame's evidence has outlasted it (DANGER_HOLD_MS).
+      mode: this.#mode.mode,
       sinceHealMs: this.#healedAtMs === null ? null : now - this.#healedAtMs,
     });
     if (this.#heal === null && !waiting && this.#healSchedule.owed
@@ -2051,6 +2064,7 @@ export class WvdWorld implements World {
         this.#heal.enter(now, observation.screen === 'character-page');
         this.#healDanger = licensed;
         this.#dangerFrames = 0;
+        this.#dangerSinceMs = null;
         this.#healWaitOn = null;
         this.#uncoverTries = 0;
         this.#leaveHealRefused = false;
@@ -2060,7 +2074,10 @@ export class WvdWorld implements World {
         this.#lastProgressAtMs = now;
         this.#host?.log.info(
           `wvd: the heal starts (${due.cause})${observation.screen === 'character-page' ? ' on a page already up' : ''}`
-          + (licensed ? ' — the frame is unnamed and the party strip carries the danger ink' : ''),
+          + (licensed
+            ? ' — the frame is unnamed and the party strip carries the danger ink'
+              + ` (mode ${this.#mode.mode}, the mark held ${Math.round((this.#dangerSinceMs === null ? 0 : now - this.#dangerSinceMs) / 100) / 10}s)`
+            : ''),
         );
       }
     }
@@ -2094,6 +2111,7 @@ export class WvdWorld implements World {
           this.#heal = null;
           this.#healDanger = false;
           this.#dangerFrames = 0;
+          this.#dangerSinceMs = null;
           // The danger ink outlives the heal by ~3 s while the vignette lifts (operator's measurement):
           // the window is opened whether the heal was verified or not, because the red is the game's
           // and the strip is the only thing that can see it go.
@@ -2111,6 +2129,7 @@ export class WvdWorld implements World {
           this.#heal = null;
           this.#healDanger = false;
           this.#dangerFrames = 0;
+          this.#dangerSinceMs = null;
           this.#healedAtMs = now;
           this.#healWaitOn = null;
           this.#uncoverTries = 0;
@@ -3492,6 +3511,7 @@ export class WvdWorld implements World {
     this.#heal = null;
     this.#healDanger = false;
     this.#dangerFrames = 0;
+    this.#dangerSinceMs = null;
     this.#healWaitOn = null;
     // A fresh cycle asks the game again: the floor's chests may have been reset by the new visit.
     this.#chestProbe = null;
