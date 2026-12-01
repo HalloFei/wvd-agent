@@ -157,11 +157,6 @@ export interface RouteCommands {
    */
   openMapFallback(): Promise<ActionResult>;
   /**
-   * The party revive QTE's close X (operator rule, 2026-11-14: *resume*). The point is the action's,
-   * measured on both recorded frames; the World only decides the one press per death.
-   */
-  closeRevive(): Promise<ActionResult>;
-  /**
    * Play the revive trial (operator, 2026-12-01): one tap engages it (the Right Hand interaction),
    * then the two rings are sampled and one press is taken inside the gate. The World owns the
    * decision to spend a death on it; the binding owns the clock, the rings and the press.
@@ -1867,12 +1862,13 @@ export class WvdWorld implements World {
           this.#host?.log.info(`wvd: a party member is down: revived (presses ${played.presses}, sweeps ${played.loops}, misses ${played.misses})`);
           return;
         }
-        // Why the play failed is the diagnosis the next run needs: the reason, the presses it took
-        // and the sweeps it measured, before the fallback spends its one tap.
-        this.#host?.log.warn(`wvd: a party member is down: the revive trial did not land (${played.reason}, presses ${played.presses}, sweeps ${played.loops}, misses ${played.misses}); closing the prompt`);
-        const tapped = await this.#commands.closeRevive();
-        if (tapped.ok) this.#host?.log.info('wvd: a party member is down: closed the revive prompt; the farm continues');
-        else this.#host?.log.warn(`wvd: the revive prompt's close was refused (${tapped.reason})`);
+        // Operator ruling 2026-12-02: **a member who stays down is not a state the script may run on.**
+        // The ✕ used to dismiss the prompt and carry on with a dead member; now the run stops on this
+        // frame and the runner powers the machine down. The diagnosis goes out first, so the log says
+        // which trial was lost and how.
+        this.#host?.log.warn(`wvd: a party member is down: the revive trial did not land (${played.reason}, presses ${played.presses}, sweeps ${played.loops}, misses ${played.misses})`);
+        await this.#stopWithEvidence(session, frame, 'the revive trial failed and a member is still down');
+        return;
       }
       return;
     }

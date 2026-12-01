@@ -34,7 +34,6 @@ import type {
   BattleOpener,
 } from '../src/contracts.ts';
 import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from '../src/actions/automove.ts';
-import { closeReviveQte } from '../src/actions/revive.ts';
 import type { ReviveQteResult } from '../src/actions/revive.ts';
 import type { ReviveFullResult } from '../src/actions/revive-full.ts';
 import { acceptChestPrompt, cancelQte, DISARM_SCAN, dismissLoot, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from '../src/actions/chest.ts';
@@ -547,7 +546,6 @@ function makeWorld(options: {
       // that the loop ignored would show up here (Important 2).
       openMap: () => openMap(actuator, cfg.pressHoldMs),
       openMapFallback: () => openMapByMinimap(actuator),
-      closeRevive: () => closeReviveQte(actuator),
       reviveQte: options.reviveQte ?? (async (): Promise<ReviveQteResult> => ({
         ok: false, reason: 'capture-failed', presses: 0, misses: 0, loops: 0,
         engagedAtMs: null, firstPressAtMs: null,
@@ -2736,35 +2734,32 @@ describe('the escalation exchange', () => {
     expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stuck')).toBe(false);
   });
 
-  it('closes a party member\'s revive prompt and carries on, one press per death', async () => {
-    // Operator rule 2026-11-14: *resume* — the loop answers the revive QTE. The modal's close X is
-    // measured at (1857,1004) on both recorded frames; two frames make a death, one press closes it,
-    // the farm continues, and a later death is a fresh press.
+  it('ends the session, pressing nothing, when the revive trial does not land', async () => {
+    // Operator ruling 2026-12-02: a member who stays down is not a state the script may run on. The ✕
+    // fallback is gone — a failed trial stops the run on the frame, and the runner powers the machine
+    // down, so no session can continue with a dead member in the party.
     const revive: Observation = { screen: 'revive-qte', atMs: 100, confidence: 0.85 };
-    const { world, host, actuator, clock, perceiver } = makeWorld({ observation: revive, cfg: { stopOnDeath: false } });
+    const { world, host, actuator } = makeWorld({
+      observation: revive,
+      cfg: { stopOnDeath: false },
+      reviveQte: async () => ({
+        ok: false, reason: 'misses-spent', presses: 3, misses: 3, loops: 2,
+        engagedAtMs: 0, firstPressAtMs: 1_200,
+      }),
+    });
     await started(world, host);
 
     await world.tick();                                  // one frame: the modal may still be drawing
+    expect(world.isRunning()).toBe(true);
+    await world.tick();                                  // two frames: the trial is played and lost
+
+    expect(world.isRunning()).toBe(false);
+    // The binding owns the trial's taps; the World presses nothing — not even the ✕.
     expect(actuator.calls).toEqual([]);
-    await world.tick();                                  // two frames: a member is down
-    expect(actuator.calls).toEqual(['tap 1857,1004']);
-    expect(world.isRunning()).toBe(true);
-    expect(host.logRecords.some((line) => line.message.includes('closed the revive prompt'))).toBe(true);
-
-    await world.tick();                                  // one press per death, not per tick
-    expect(actuator.calls).toEqual(['tap 1857,1004']);
-
-    // The prompt clears and the battle resumes; a later death is a fresh one.
-    perceiver.observation = dungeonView;
-    clock.advance(100);
-    await world.tick();
-    perceiver.observation = revive;
-    clock.advance(100);
-    await world.tick();
-    clock.advance(100);
-    await world.tick();
-    expect(actuator.calls.filter((call) => call === 'tap 1857,1004')).toHaveLength(2);
-    expect(world.isRunning()).toBe(true);
+    const note = host.pushed.find((pushed) => pushed.event.type === 'wvd.note');
+    expect(note?.event.text).toContain('the revive trial failed and a member is still down');
+    expect(host.logRecords.some((line) => line.message.includes('the revive trial did not land'))).toBe(true);
+    expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stopped')).toBe(true);
   });
 
   it('plays the revive trial when it can be won, and presses no ✕', async () => {
@@ -6031,13 +6026,16 @@ describe('the recovery', () => {
   });
 
   it('answers a revive QTE itself and never presses the map into it', async () => {
-    // Operator rule 2026-11-14 replaced the "ask Coo" rule: the World closes the revive prompt with the
-    // modal's measured X and carries on, whichever way stopOnDeath is set. What still holds is the old
-    // lesson behind this case: the recovery fallback must never press the map key into that screen.
+    // Operator rule 2026-12-02: the trial is played and, when it lands, the farm carries on. What still
+    // holds is the old lesson behind this case: the recovery fallback must never press the map key into
+    // that screen.
     const revive: Observation = { screen: 'revive-qte', atMs: 100, confidence: 0.85 };
     const { world, host, actuator, clock } = makeWorld({
       observation: revive,
       cfg: { stopOnDeath: false, stallStopSeconds: 2, escalateTimeoutMs: 25 },
+      reviveQte: async () => ({
+        ok: true, reason: 'resolved', presses: 1, misses: 0, loops: 3, engagedAtMs: 0, firstPressAtMs: 1_200,
+      }),
     });
     await started(world, host);
     const calls = actuator.calls.length;
@@ -6045,10 +6043,10 @@ describe('the recovery', () => {
     clock.advance(600);
     await world.tick();                    // one revive frame is a modal still drawing
     clock.advance(600);
-    await world.tick();                    // the second: the close X, one press
+    await world.tick();                    // the second: the trial is played
 
     const presses = actuator.calls.slice(calls);
-    expect(presses).toEqual(['tap 1857,1004']);
+    expect(presses).toEqual([]);           // the binding owns the trial's taps, the World sends none
     expect(presses).not.toContain('key 34 60');
     expect(world.isRunning()).toBe(true);
     expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stuck')).toBe(false);

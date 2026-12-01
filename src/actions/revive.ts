@@ -3,9 +3,10 @@
  * not worth playing.
  *
  * Two taps, one screen. `reviveQte` engages the trial (2026-11-30): it holds one clock over the two
- * rings until a press lands or the budget is spent. `closeReviveQte` taps the modal's ✕ — the answer
- * the loop gave before the trial was modelled, and still the bounded fallback, so a death can never
- * stall a cycle (operator rule, 2026-11-14: *resume*).
+ * rings until a press lands or the budget is spent. `closeReviveQte` taps the modal's ✕ and leaves the
+ * member down: since the operator's 2026-12-02 ruling (**no session may run with a dead member**) the
+ * World no longer presses it — a failed trial stops the run — and it remains a measured control for a
+ * hand or a probe, not a policy.
  *
  * The ✕'s point is **measured, not guessed**: the bright-pixel centroid in the bottom-right 7 % window
  * of both recorded frames — `testdata/battle-2026-11-02/revive-qte.jpg` and the escalation snapshot of

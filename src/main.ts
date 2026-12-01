@@ -24,7 +24,7 @@ import {
   type Point,
 } from './contracts.ts';
 import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from './actions/automove.ts';
-import { closeReviveQte, reviveQte, ringSampler } from './actions/revive.ts';
+import { reviveQte, ringSampler } from './actions/revive.ts';
 import { riseAgainFull, type ReviveFullResult } from './actions/revive-full.ts';
 import { createReviveFileRecorder } from './actions/revive-record.ts';
 import type { ReviveQteResult } from './actions/revive.ts';
@@ -325,7 +325,6 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       openMap: () => openMap(actuator, pressHoldMs()),
       // The map key the game ignored is asked for once more by the minimap tap (2026-11-14).
       openMapFallback: () => openMapByMinimap(actuator),
-      closeRevive: () => closeReviveQte(actuator),
       // The trial, played on the live session's own frames (2026-12-01): the engage tap, three sweeps
       // to fit the speed, one press inside the gate. A death is rare, so the sub-loop may hold the
       // tick for it; the ✕ follows when the trial cannot be won.
