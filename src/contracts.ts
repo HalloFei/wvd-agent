@@ -50,6 +50,12 @@ export type ScreenId =
   | 'chest-open' | 'chest-qte' | 'chest-opening' | 'drop-item-claim' | 'loading' | 'chest-prompt'
   | 'dungeon-select' | 'character-page' | 'main-character-dead' | 'revive-qte' | 'harken-menu'
   /**
+   * The party wipe's full revival (再起之火, operator 2026-12-01): the red field, the counter of lit
+   * flames and the 再起 / 接受死亡 rows. Named so the loop spends a charge and rises instead of pacing on
+   * an unnamed frame until the stall clock stops the segment (2026-12-01 22:42).
+   */
+  | 'party-wipe'
+  /**
    * The harken's blessing choice (2026-11-11): the 加护 rows and 什么也不做, no 归还. The choices are
    * random and change daily, so the loop never reads them - it always takes the **first row**.
    */

@@ -73,6 +73,7 @@ import type {
 import { WVD_CONFIG_GROUP, WVD_ID, type WvdConfigSection } from './config.ts';
 import { DISARM_SCAN } from './actions/chest.ts';
 import type { ReviveQteResult } from './actions/revive.ts';
+import type { ReviveFullResult } from './actions/revive-full.ts';
 import { LOOT_AUTO_AT, lootAutoOn } from './perception/loot-auto.ts';
 import { advanceMode, INITIAL_MODE, type ModeMemory } from './policy/mode.ts';
 import { nextPageCloseTries } from './policy/page-episode.ts';
@@ -166,6 +167,13 @@ export interface RouteCommands {
    * decision to spend a death on it; the binding owns the clock, the rings and the press.
    */
   reviveQte(): Promise<ReviveQteResult>;
+  /**
+   * Spend one 再起之火 on the party wipe (operator, 2026-12-01): the binding re-reads the screen, presses
+   * 再起 once when a charge is left, and waits for the rise animation to clear it. `exhausted` means no
+   * charge is left and **nothing was pressed** — the World ends the session on it, and the runner powers
+   * the machine down. One call per wipe: the World owns that flag, the binding owns the clock.
+   */
+  reviveFull(): Promise<ReviveFullResult>;
   /**
    * Walk to a screen point of the open map: the 自動移動 element already standing over it, or that
    * point's tap and then the element the tap raised; a click that raised nothing gets `R` and the
@@ -483,6 +491,8 @@ const BATTLE_STABLE_READS = 2;
 /** The QTE bar's own book lives in policy/qte.ts: presses, the second attempt, and the blind poke. */
 /** Frames the revive QTE must stay up: one is a modal still drawing, two is a member down. */
 const PARTY_DOWN_FRAMES = 2;
+/** How long the wipe's rise animation is absorbed: measured 2026-12-01, the rise then `combat` at 1.0. */
+const WIPE_SETTLE_MS = 5_000;
 /**
  * Frames the death scene must stay up (operator, 2026-11-15). The rule that names it is the game's own
  * greyscale treatment (`perception/death.ts`: greyscale, luma 20..140), and a **fade to black passes
@@ -987,6 +997,8 @@ export class WvdWorld implements World {
   /** Consecutive frames of the death scene: a fade passes through it, the scene stays. */
   #deathFrames = 0;
   /** Consecutive frames of the revive QTE: the modal has to stay up, not flicker. */
+  #wipeFrames = 0;
+  #wipeAnswered = false;
   #reviveFrames = 0;
   /** The revive QTE's close was pressed for this death (one press per death, not per tick). */
   #reviveAnswered = false;
@@ -1189,6 +1201,8 @@ export class WvdWorld implements World {
   #settleUntilMs = 0;
   /** The screen the settle started from: the frame that still shows it is not the load finishing. */
   #settleFrom: ScreenId | null = null;
+  /** The settle window absorbs unnamed frames too: a wipe's rise animation reads unnamed while it plays. */
+  #settleAbsorbsUnknown = false;
   /** The loot card's tap clock and count, so a modal that never leaves is bounded (lootTap*). */
   #lootTapAtMs: number | null = null;
   #lootTaps = 0;
@@ -1599,6 +1613,7 @@ export class WvdWorld implements World {
       this.#orientTravelFailures = 0;
       this.#orientClimbs = 0;
       this.#settleUntilMs = 0;
+      this.#settleAbsorbsUnknown = false;
       this.#blankSinceMs = null;
       // The heal's debt is a session's, and so is its baseline: the run stats' counts start at what
       // they were before this session, so the first completed battle/chest is one event, not many.
@@ -1745,8 +1760,11 @@ export class WvdWorld implements World {
       // A named frame ends the window — unless it is the very screen the command was sent from,
       // which is the tap that has not landed yet (live 2026-11-02: the still-visible Dungeon Select
       // list re-armed the travel three times).
-      if (observation.confidence <= 0 || observation.screen === this.#settleFrom) return;
+      if (observation.confidence <= 0
+        || observation.screen === this.#settleFrom
+        || (this.#settleAbsorbsUnknown && observation.screen === 'unknown')) return;
       this.#settleUntilMs = 0;
+      this.#settleAbsorbsUnknown = false;
     }
 
     if (this.#cfg.sessionMaxMinutes > 0 && now - this.#sessionStartedAtMs >= this.#cfg.sessionMaxMinutes * 60_000) {
@@ -1776,6 +1794,43 @@ export class WvdWorld implements World {
         this.#deathEscalated = true;
         this.#host?.log.warn('wvd: the main character died; asking Coo what to do');
         await this.#escalate(session, frame, observation, now);
+      }
+      return;
+    }
+
+    // A **party wipe** is the full revival screen (再起之火, operator 2026-12-01): the red field with the
+    // lit-flame counter, 再起 and 接受死亡. Its branch sits here — before the revive QTE and before the
+    // unnamed-frame ladder — and returns on every tick, so no chest, map, battle, heal or escalation can
+    // act on this frame while it is up. Two frames because one is a modal still drawing; **one press per
+    // wipe** (`#wipeAnswered`), because a lingering screen must not become a tap loop; and when the press
+    // lands, a settle window absorbs the rise animation, which reads unnamed and would otherwise feed the
+    // stall clock. With no charge left nothing is pressed at all: the session ends and the runner powers
+    // the machine down (operator ruling, same day).
+    if (observation.screen === 'party-wipe') {
+      this.#wipeFrames += 1;
+      if (this.#wipeFrames >= PARTY_DOWN_FRAMES && !this.#wipeAnswered) {
+        this.#wipeAnswered = true;
+        const answer = await this.#commands.reviveFull();
+        if (answer.reason === 'rose') {
+          this.#lastProgressAtMs = this.#now();
+          this.#settleUntilMs = this.#now() + WIPE_SETTLE_MS;
+          this.#settleFrom = 'party-wipe';
+          // The rise animation reads unnamed at 0.2 for a few seconds; this keeps it off the
+          // named-or-escalate ladder until a named screen (combat) ends the window.
+          this.#settleAbsorbsUnknown = true;
+          this.#host?.log.info(`wvd: the party was wiped: rose again, ${answer.charges} charge(s) left before the press`);
+          return;
+        }
+        if (answer.reason === 'exhausted') {
+          // The frame goes with the note, exactly as the two deaths above do: the runner reads this
+          // reason to power the machine down.
+          await this.#stopWithEvidence(session, frame, 'the party was wiped and no full revival is left');
+          return;
+        }
+        // A capture that could not look, or a press the game refused: retried on the next frame, still
+        // bounded by the stall clock outside this branch.
+        this.#wipeAnswered = false;
+        this.#host?.log.warn(`wvd: the party wipe was not answered (${answer.reason}); the next frame decides`);
       }
       return;
     }
@@ -2544,6 +2599,10 @@ export class WvdWorld implements World {
     }
     if (observation.screen !== 'main-character-dead') this.#deathEscalated = false;
     if (observation.screen !== 'main-character-dead') this.#deathFrames = 0;
+    if (observation.screen !== 'party-wipe') {
+      this.#wipeFrames = 0;
+      this.#wipeAnswered = false;
+    }
     if (observation.screen !== 'revive-qte') {
       this.#reviveFrames = 0;
       this.#reviveAnswered = false;

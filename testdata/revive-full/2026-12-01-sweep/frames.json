@@ -1,0 +1,111 @@
+{
+  "screen": "party-wipe",
+  "capturedAt": "2026-12-01T22:42:11+08:00",
+  "source": "engine capture, scripts/live.mjs shot (agent engine child, game window surface, 1920x1080 JPEG q~85)",
+  "gameStateWhenCaptured": {
+    "harnessScreen": "unknown",
+    "confidence": 0.2,
+    "mode": "chest",
+    "x": 21,
+    "y": 1,
+    "chestsLeft": 3
+  },
+  "note": "the harness names this frame unknown 0.20 and stalls; that is the gap this fixture exists to close",
+  "charges": {
+    "count": 3,
+    "lit": true
+  },
+  "measurements": {
+    "canvas": [
+      1920,
+      1080
+    ],
+    "background": "deep red, sample (100,100) = rgb(88,11,1); (1800,900) = rgb(135,13,0)",
+    "chargeFlames": {
+      "yRange": [
+        46,
+        88
+      ],
+      "boxes": [
+        [
+          856,
+          893
+        ],
+        [
+          940,
+          978
+        ],
+        [
+          1025,
+          1062
+        ]
+      ],
+      "centres": [
+        [
+          874.5,
+          67
+        ],
+        [
+          959,
+          67
+        ],
+        [
+          1043.5,
+          67
+        ]
+      ],
+      "size": [
+        38,
+        43
+      ],
+      "pitch": 84.5,
+      "detector": "yellow-green cluster: g>190 and r>150 and b<130, grouped by x with a <=6 px gap"
+    },
+    "optionRiseAgain": {
+      "label": "再起",
+      "rect": [
+        696,
+        484,
+        1222,
+        529
+      ],
+      "centre": [
+        959,
+        506
+      ],
+      "style": "white rounded 1 px outline, dark fill, label centred",
+      "meaning": "spend one 再起之火 and revive the whole party"
+    },
+    "optionAcceptDeath": {
+      "label": "接受死亡",
+      "textRect": [
+        915,
+        573,
+        1003,
+        593
+      ],
+      "centre": [
+        959,
+        583
+      ],
+      "style": "dark row, no outline",
+      "meaning": "stay dead; presumably the main-character death path"
+    },
+    "cornerIcon": {
+      "rect": [
+        1193,
+        995,
+        1238,
+        1057
+      ],
+      "note": "small green flame with a circled +, bottom-right: the item/shop affordance for more 再起之火; not operated by the loop"
+    }
+  },
+  "unmeasured": [
+    "the 0-charge state (does 再起 disappear, grey out, or stay tappable?)",
+    "the 1- and 2-charge states (only the 3 state is recorded)",
+    "what the game shows immediately after 再起 (dungeon with the party up? town? a heal prompt?)",
+    "whether 再起 restores HP/MP fully or partially",
+    "whether 接受死亡 from here is the same screen as the known main-character death (unknown 0.20)"
+  ]
+}

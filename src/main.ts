@@ -25,6 +25,7 @@ import {
 } from './contracts.ts';
 import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from './actions/automove.ts';
 import { closeReviveQte, reviveQte, ringSampler } from './actions/revive.ts';
+import { riseAgainFull, type ReviveFullResult } from './actions/revive-full.ts';
 import type { ReviveQteResult } from './actions/revive.ts';
 import { tapOpenerConfirm, tapOpenerSlot } from './actions/battle.ts';
 import { loadBattleOpeners } from './config/battle-openers.ts';
@@ -336,6 +337,16 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
           });
         }
         return reviveQte({ sampler: ringSampler(session.source), actuator, engage: true, budgetMs: 20_000 });
+      },
+      // The party wipe's full revival (2026-12-01): re-read the screen, spend **at most one** 再起之火,
+      // and wait for the rise to clear it. `exhausted` is a value and presses nothing; the World ends the
+      // session on it and the runner powers the machine down.
+      reviveFull: (): Promise<ReviveFullResult> => {
+        const session = live;
+        if (session === null) {
+          return Promise.resolve({ ok: false, reason: 'capture-failed', charges: 0 });
+        }
+        return riseAgainFull({ source: session.source, actuator, budgetMs: 8_000 });
       },
       // The walk finds the 自動移動 element instead of tapping a fixed 81 px above the click: near the
       // panel's top edge that rise lands on the title bar, and a chest with no path raises nothing

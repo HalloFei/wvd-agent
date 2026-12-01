@@ -36,6 +36,7 @@ import type {
 import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from '../src/actions/automove.ts';
 import { closeReviveQte } from '../src/actions/revive.ts';
 import type { ReviveQteResult } from '../src/actions/revive.ts';
+import type { ReviveFullResult } from '../src/actions/revive-full.ts';
 import { acceptChestPrompt, cancelQte, DISARM_SCAN, dismissLoot, pressBattleAuto, pressBattleSpeed, reenterChest, tapLoot } from '../src/actions/chest.ts';
 import { closeCharacterPage } from '../src/actions/heal.ts';
 import { timeQte, type QteTimer, type QteTimingOptions } from '../src/actions/qte.ts';
@@ -478,6 +479,7 @@ function makeWorld(options: {
   timing?: QteTimer;
   /** The revive trial's outcome. The harness's default is a trial it could not play (no rings). */
   reviveQte?: () => Promise<ReviveQteResult>;
+  reviveFull?: () => Promise<ReviveFullResult>;
   /** The party strip's danger read (`perception/party-strip.ts`), as `main.ts` binds it. */
   party?: { readonly read: (frame: Frame) => Promise<boolean> };
 } = {}) {
@@ -549,6 +551,9 @@ function makeWorld(options: {
       reviveQte: options.reviveQte ?? (async (): Promise<ReviveQteResult> => ({
         ok: false, reason: 'capture-failed', presses: 0, misses: 0, loops: 0,
         engagedAtMs: null, firstPressAtMs: null,
+      })),
+      reviveFull: options.reviveFull ?? (async () => ({
+        ok: false as const, reason: 'not-a-wipe' as const, charges: 0,
       })),
       // The aim `main.ts` gives: the walkable glyph nearest the pixel the decision named, on the map
       // the scripted perceiver sees now. The harness has no frame source for the popup, so the walk
@@ -2759,6 +2764,83 @@ describe('the escalation exchange', () => {
     expect(actuator.calls).toEqual([]);
     const note = host.pushed.find((pushed) => pushed.event.type === 'wvd.note');
     expect(note?.event.text).toContain('a party member is down');
+    expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stopped')).toBe(true);
+  });
+
+  it('spends one 再起之火 on a party wipe, once, and carries on', async () => {
+    // Operator ruling 2026-12-01: 再起 is the default option. The wipe branch owns the tick while the
+    // screen is up, so no chest, map, battle or escalation may act on it; two frames make a wipe, one
+    // press spends one charge, and a lingering screen is not a tap loop.
+    const wipe: Observation = { screen: 'party-wipe', atMs: 100, confidence: 0.9 };
+    let calls = 0;
+    const { world, host, actuator } = makeWorld({
+      observation: wipe,
+      cfg: { stopOnDeath: false, escalateTimeoutMs: 20 },
+      reviveFull: async () => { calls += 1; return { ok: true, reason: 'rose', charges: 3 }; },
+    });
+    await started(world, host);
+
+    await world.tick();                          // one frame: the screen may still be drawing
+    expect(calls).toBe(0);
+    await world.tick();                          // two frames: the wipe is answered
+    expect(calls).toBe(1);
+    await world.tick();                          // still up: one press per wipe
+    expect(calls).toBe(1);
+
+    expect(world.isRunning()).toBe(true);
+    // The branch returns on every tick, so nothing else ran: no input, no question.
+    expect(actuator.calls).toEqual([]);
+    expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stuck')).toBe(false);
+    expect(host.logRecords.some((line) => line.message.includes('rose again'))).toBe(true);
+  });
+
+  it('absorbs the rise animation instead of escalating on it', async () => {
+    // The rise reads unnamed at 0.2 for a few seconds (measured 2026-12-01 22:43). The wipe's settle
+    // window absorbs those frames: no `wvd.stuck`, no Esc ladder, just the wait for `combat`.
+    const wipe: Observation = { screen: 'party-wipe', atMs: 100, confidence: 0.9 };
+    const { world, host, clock, perceiver } = makeWorld({
+      observation: wipe,
+      cfg: { stopOnDeath: false, escalateTimeoutMs: 20 },
+      reviveFull: async () => ({ ok: true, reason: 'rose', charges: 3 }),
+    });
+    await started(world, host);
+    await world.tick();
+    await world.tick();                          // the press: the settle window arms here
+
+    perceiver.observation = unknownButSeen;      // the rise animation
+    clock.advance(200);
+    await world.tick();
+    clock.advance(200);
+    await world.tick();
+
+    expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stuck')).toBe(false);
+    expect(world.isRunning()).toBe(true);
+
+    // A named frame ends the window and the loop is back in business.
+    perceiver.observation = dungeonView;
+    clock.advance(200);
+    await world.tick();
+    expect(world.isRunning()).toBe(true);
+  });
+
+  it('ends the session and presses nothing when no 再起之火 is left', async () => {
+    // The operator's other half: with the chances spent, the machine is powered down. The World never
+    // presses 接受死亡 itself — the decision to give up is not the loop's.
+    const wipe: Observation = { screen: 'party-wipe', atMs: 100, confidence: 0.9 };
+    const { world, host, actuator } = makeWorld({
+      observation: wipe,
+      cfg: { stopOnDeath: false },
+      reviveFull: async () => ({ ok: false, reason: 'exhausted', charges: 0 }),
+    });
+    await started(world, host);
+
+    await world.tick();
+    await world.tick();
+
+    expect(world.isRunning()).toBe(false);
+    expect(actuator.calls).toEqual([]);
+    const note = host.pushed.find((pushed) => pushed.event.type === 'wvd.note');
+    expect(note?.event.text).toContain('no full revival is left');
     expect(host.pushed.some((pushed) => pushed.event.type === 'wvd.stopped')).toBe(true);
   });
 

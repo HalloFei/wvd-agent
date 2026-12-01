@@ -47,6 +47,7 @@ import { MessagePerceiver } from './message.ts';
 import { ChestPromptPerceiver } from './prompt.ts';
 import type { OcrReadout } from './readout-ocr.ts';
 import { ReviveQtePerceiver } from './revive-qte.ts';
+import { PartyWipePerceiver } from './party-wipe.ts';
 import type { SiteDescriptor } from './site.ts';
 
 /**
@@ -168,6 +169,9 @@ export function screenRecognisers(readers: {
     // party member's revive QTE is the battle's modal ring (2026-11-05), and a frame a chest, the
     // list or the dungeon already named must win before this one is asked.
     { perceiver: new ReviveQtePerceiver(), floor },
+    // The party wipe (再起之火, 2026-12-01) last of all: a full-screen red field with two label rows,
+    // and every screen above it must have had its turn before this one is asked.
+    { perceiver: new PartyWipePerceiver(), floor },
   ];
 }
 

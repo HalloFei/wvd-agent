@@ -44,8 +44,9 @@ describe('parseTask', () => {
 
     // The cycle ends asleep at the inn (operator rule 2026-11-06): the rest town's 旅店 control,
     // measured 2026-11-06, and the visit's bound (the whole visit measured 23 s). The operator's
-    // cadence is one rest per three cycles (2026-11-14): the other two end at the Dungeon Select page.
-    expect(task.rest).toEqual({ at: { x: 916, y: 488 }, timeoutMs: 90000, every: 3 });
+    // cadence is one rest per five cycles (2026-12-01, raised from 3 -> 4 -> 5 across the day): the
+    // other four end at the Dungeon Select page.
+    expect(task.rest).toEqual({ at: { x: 916, y: 488 }, timeoutMs: 90000, every: 5 });
   });
 
   it('parses a leave goal, and refuses the two exit forms at once', () => {

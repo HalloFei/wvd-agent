@@ -16,7 +16,7 @@ function state(observation: Observation, willpower: number[] = [80], chestsRemai
 function screen(
   kind:
     | 'town' | 'worldmap' | 'dungeon' | 'dungeon-select' | 'drop-item-claim' | 'loading' | 'unknown'
-    | 'main-character-dead' | 'revive-qte',
+    | 'main-character-dead' | 'revive-qte' | 'party-wipe',
   confidence = CONFIDENT,
 ): Observation {
   return { screen: kind, atMs: AT, confidence };
@@ -39,6 +39,7 @@ const identified: Record<Exclude<ScreenId, 'unknown'>, Observation> = {
   worldmap: screen('worldmap'),
   dungeon: screen('dungeon'),
   dungeonmap: dungeonMap(),
+  'party-wipe': screen('party-wipe'),
   combat: { screen: 'combat', atMs: AT, confidence: CONFIDENT },
   'skill-panel': { screen: 'skill-panel', atMs: AT, confidence: CONFIDENT },
   'chest-prompt': { screen: 'chest-prompt', atMs: AT, confidence: CONFIDENT },
