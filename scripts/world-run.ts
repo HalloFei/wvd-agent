@@ -162,7 +162,9 @@ if (HEAL_AFTER_CHESTS.warning !== null) console.warn(HEAL_AFTER_CHESTS.warning);
 console.log('simplified rest: ' + String(SIMPLIFIED_REST.enabled) + '; heal after chests: ' + String(HEAL_AFTER_CHESTS.count));
 // A death's policy is said at start: a run that resumes from a revive prompt and one that stops on it
 // look identical until the first death, and the operator's runs differ by exactly this.
-console.log('a party/member death: ' + (cfg.stopOnDeath ? 'stops the session' : 'is resumed (the revive prompt is closed)'));
+console.log('a party/member death: ' + (cfg.stopOnDeath
+  ? 'stops the session'
+  : 'is resumed (the trial is played; a failed trial ends the run)'));
 console.log('map anchor: ' + MAP_ANCHOR);
 console.log('opener slot: ' + OPENER_SLOT.slot
   + (OPENER_SLOT.warning === null ? '' : ' (WVD_OPENER_SLOT refused, default kept)'));
