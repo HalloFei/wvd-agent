@@ -121,6 +121,19 @@ export type ReviveRecordEvent =
 
 export type ReviveRecordSink = (event: ReviveRecordEvent) => void;
 
+/** One line of the trial, for the run log. The caller supplies the destination and the prefix. */
+export type ReviveLogSink = (line: string) => void;
+
+/** A number as the log quotes it: one decimal, no exponent, `-` where there is no measurement yet. */
+function f1(value: number | null): string {
+  return value === null || !Number.isFinite(value) ? '-' : value.toFixed(1);
+}
+
+/** The measured peaks as the log quotes them: `214:113,71:38`, or `-` when the frame had none. */
+function peaksText(peaks: readonly RingPeak[]): string {
+  return peaks.length === 0 ? '-' : peaks.map((peak) => peak.radius + ':' + peak.prominence).join(',');
+}
+
 export interface ReviveQteEnv {
   readonly sampler: ReviveSampler;
   readonly actuator: Actuator;
@@ -139,6 +152,12 @@ export interface ReviveQteEnv {
    * and the result go to it. Absent by default — a run that does not ask pays nothing for the pixels.
    */
   readonly record?: ReviveRecordSink;
+  /**
+   * The run log, one line per step (operator, 2026-12-01): every frame's state, every decision, the
+   * gate the model computed, the press with its carry and latency, a miss, and the reason it ended.
+   * Same shape as the chest QTE's press line — numbers only, nothing inferred.
+   */
+  readonly log?: ReviveLogSink;
   readonly options?: RevivePressOptions;
 }
 
@@ -181,6 +200,8 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
   let emptyRun = 0;
   let pendingUntil: number | null = null;
   let lastAtMs = 0;
+  let gateLoops = -1;
+  let lastDecision = '';
 
   // The recording is scratch: a sink that throws must not cost the trial, exactly as the chest's.
   const note = (event: ReviveRecordEvent): void => {
@@ -192,11 +213,34 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
     }
   };
 
+  // The run log gets one line per step: what the frame showed, what the model computed, what it did.
+  const say = (line: string): void => {
+    if (env.log === undefined) return;
+    try {
+      env.log(line);
+    } catch {
+      // the log must never cost the trial either
+    }
+  };
+  say(
+    'revive QTE: begin engage=' + (env.engage === true ? 'yes' : 'no')
+    + ' budgetMs=' + budgetMs + ' latencyMs=' + options.latencyMs
+    + ' warmupLoops=' + options.warmupLoops + ' missBudget=' + options.missBudget
+    + ' cooldownMs=' + options.tapCooldownMs,
+  );
+
   const result = (ok: boolean, reason: ReviveQteReason): ReviveQteResult => {
     const outcome: ReviveQteResult = {
       ok, reason, presses, misses, loops: tracker.snapshot().loops, engagedAtMs, firstPressAtMs,
     };
     note({ kind: 'end', atMs: lastAtMs, result: outcome });
+    say(
+      'revive QTE: end reason=' + reason + ' presses=' + presses + ' misses=' + misses
+      + ' sweeps=' + outcome.loops
+      + ' elapsedMs=' + (firstAtMs === null ? 0 : Math.round(lastAtMs - firstAtMs))
+      + ' engagedAtMs=' + (engagedAtMs === null ? '-' : engagedAtMs)
+      + ' firstPressAtMs=' + (firstPressAtMs === null ? '-' : firstPressAtMs),
+    );
     return outcome;
   };
 
@@ -210,6 +254,28 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
     if (reading.atMs - firstAtMs > budgetMs) return result(false, 'budget-spent');
     emptyRun = reading.peaks.length === 0 ? emptyRun + 1 : 0;
 
+    say(
+      'revive QTE: frame atMs=' + reading.atMs + ' peaks=' + peaksText(reading.peaks)
+      + ' rF=' + f1(snapshot.rF) + ' rV=' + f1(snapshot.rV) + ' s=' + f1(snapshot.s)
+      + ' loops=' + snapshot.loops + ' empty=' + emptyRun,
+    );
+    // Only after one sweep has finished: before that `rMin` is the ring's *start*, and the window it
+    // would print is negative by the whole diameter. The model's real window is a completed sweep's.
+    if (
+      snapshot.loops >= 1 && snapshot.rF !== null && snapshot.rMin !== null && snapshot.s !== null
+      && snapshot.loops !== gateLoops
+    ) {
+      gateLoops = snapshot.loops;
+      const windowPx = snapshot.rF - snapshot.rMin - 2 * options.strokeHalfWidth;
+      say(
+        'revive QTE: gate rF=' + f1(snapshot.rF) + ' rMin=' + f1(snapshot.rMin)
+        + ' s=' + f1(snapshot.s) + 'px/s window=' + f1(windowPx) + 'px'
+        + ' windowMs=' + (snapshot.s > 0 ? Math.round((windowPx / snapshot.s) * 1000) : '-')
+        + ' target=' + f1((snapshot.rF + snapshot.rMin) / 2)
+        + ' carry=' + f1((snapshot.s * options.latencyMs) / 1000) + 'px',
+      );
+    }
+
     // The engage tap comes first and starts the game's own interval: the first timing press is at
     // least a second behind it, whatever the rings do.
     if (env.engage === true && engagedAtMs === null) {
@@ -218,6 +284,7 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
       engagedAtMs = reading.atMs;
       book = { presses, misses, lastAtMs: reading.atMs };
       note({ kind: 'engage', atMs: reading.atMs });
+      say('revive QTE: engaged atMs=' + reading.atMs);
     }
 
     if (pendingUntil !== null) {
@@ -228,6 +295,7 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
         book = { presses, misses, lastAtMs: book.lastAtMs };
         pendingUntil = null;
         note({ kind: 'miss', atMs: reading.atMs });
+        say('revive QTE: miss atMs=' + reading.atMs + ' verifyMs=' + verifyMs);
       }
       continue;
     }
@@ -236,15 +304,31 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
 
     const decision = chooseRevivePress(snapshot, book, options);
     note({ kind: 'decision', atMs: reading.atMs, decision });
+    const decisionText = decision.kind === 'press'
+      ? 'press target=' + f1(decision.targetRadius) + ' predicted=' + f1(decision.predictedRadius)
+      : decision.kind === 'close' ? 'close(' + decision.reason + ')' : 'wait(' + decision.reason + ')';
+    if (decisionText !== lastDecision) {
+      lastDecision = decisionText;
+      say('revive QTE: decide ' + decisionText + ' atMs=' + reading.atMs);
+    }
     if (decision.kind === 'close') {
       return result(false, decision.reason === 'misses-spent' ? 'misses-spent' : 'closed');
     }
     if (decision.kind !== 'press') continue;
 
+    const gapMs = book.lastAtMs === null ? null : reading.atMs - book.lastAtMs;
     const answer = await env.actuator.tap(REVIVE_TAP_AT);
     presses += 1;
     if (firstPressAtMs === null) firstPressAtMs = reading.atMs;
     book = { presses, misses, lastAtMs: reading.atMs };
+    say(
+      'revive QTE: pressed atMs=' + reading.atMs + ' rV=' + f1(snapshot.rV)
+      + ' target=' + f1(decision.targetRadius) + ' predicted=' + f1(decision.predictedRadius)
+      + ' carry=' + f1(snapshot.s === null ? null : (snapshot.s * options.latencyMs) / 1000) + 'px'
+      + ' latencyMs=' + options.latencyMs
+      + ' gapMs=' + (gapMs === null ? '-' : Math.round(gapMs))
+      + ' answer=' + (answer.ok ? 'ok' : answer.reason),
+    );
     note({
       kind: 'press', atMs: reading.atMs,
       targetRadius: decision.targetRadius, predictedRadius: decision.predictedRadius,

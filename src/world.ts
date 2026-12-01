@@ -166,7 +166,7 @@ export interface RouteCommands {
    * then the two rings are sampled and one press is taken inside the gate. The World owns the
    * decision to spend a death on it; the binding owns the clock, the rings and the press.
    */
-  reviveQte(): Promise<ReviveQteResult>;
+  reviveQte(log: (line: string) => void): Promise<ReviveQteResult>;
   /**
    * Spend one 再起之火 on the party wipe (operator, 2026-12-01): the binding re-reads the screen, presses
    * 再起 once when a charge is left, and waits for the rise animation to clear it. `exhausted` means no
@@ -1856,7 +1856,7 @@ export class WvdWorld implements World {
         // (the Right Hand interaction); the trial then puts two rings up and judges a press by time.
         // The action plays it end to end; the ✕ stays the bounded fallback, so a death can still
         // never stall a cycle.
-        const played = await this.#commands.reviveQte();
+        const played = await this.#commands.reviveQte((line) => this.#host?.log.info(line));
         if (played.ok) {
           this.#host?.log.info(`wvd: a party member is down: revived (presses ${played.presses}, sweeps ${played.loops}, misses ${played.misses})`);
           return;

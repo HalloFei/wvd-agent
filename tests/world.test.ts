@@ -478,7 +478,7 @@ function makeWorld(options: {
    */
   timing?: QteTimer;
   /** The revive trial's outcome. The harness's default is a trial it could not play (no rings). */
-  reviveQte?: () => Promise<ReviveQteResult>;
+  reviveQte?: (log: (line: string) => void) => Promise<ReviveQteResult>;
   reviveFull?: () => Promise<ReviveFullResult>;
   /** The party strip's danger read (`perception/party-strip.ts`), as `main.ts` binds it. */
   party?: { readonly read: (frame: Frame) => Promise<boolean> };
@@ -2746,6 +2746,28 @@ describe('the escalation exchange', () => {
     expect(actuator.calls).toEqual([]);
     expect(host.logRecords.some((line) => line.message.includes('revived (presses 1, sweeps 3'))).toBe(true);
     expect(world.isRunning()).toBe(true);
+  });
+
+  it('passes the run log into the revive trial, so its steps land in the log', async () => {
+    // Operator, 2026-12-01: the reason must be in the run log, step by step, like the chest QTE's line.
+    const revive: Observation = { screen: 'revive-qte', atMs: 100, confidence: 0.85 };
+    const { world, host } = makeWorld({
+      observation: revive,
+      cfg: { stopOnDeath: false },
+      reviveQte: async (log) => {
+        log('revive QTE: frame atMs=10 rF=214.0 rV=300.0 s=250.0');
+        log('revive QTE: end reason=closed presses=0 misses=0 sweeps=1');
+        return {
+          ok: false, reason: 'closed', presses: 0, misses: 0, loops: 1, engagedAtMs: 0, firstPressAtMs: null,
+        };
+      },
+    });
+    await started(world, host);
+    await world.tick();
+    await world.tick();
+
+    expect(host.logRecords.some((line) => line.message.includes('revive QTE: frame atMs=10'))).toBe(true);
+    expect(host.logRecords.some((line) => line.message.includes('revive QTE: end reason=closed'))).toBe(true);
   });
 
   it('stops the session on a party death when stopOnDeath is set (the unattended run)', async () => {

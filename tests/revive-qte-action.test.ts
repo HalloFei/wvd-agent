@@ -97,6 +97,37 @@ describe('playing one revive trial', () => {
     expect(events.filter((event) => event.kind === 'frame').length).toBeGreaterThan(20);
   });
 
+  it('logs every step with the numbers the decision used', async () => {
+    const { actuator } = tapRecorder();
+    const lines: string[] = [];
+    await reviveQte({
+      sampler: tape(series({ rF: 90, rStart: 300, rEnd: 40, s: 200, sweeps: 4 }), 4),
+      actuator,
+      engage: true,
+      log: (line) => lines.push(line),
+    });
+    expect(lines[0]).toContain('revive QTE: begin engage=yes');
+    expect(lines.some((line) => line.match(/revive QTE: engaged atMs=\d+/))).toBe(true);
+    expect(lines.some((line) => line.match(/revive QTE: frame atMs=\d+ peaks=300:110,90:100 rF=90\.0 rV=/))).toBe(true);
+    // The gate line is the proposed function: gate, ring bottom, speed, window in px and ms, target, carry.
+    const gate = lines.find((line) => line.startsWith('revive QTE: gate'));
+    expect(gate).toBeDefined();
+    expect(gate!).toContain('rF=90.0');
+    // The fit is a least-squares regression over the sampled radii: it lands near 200, not on it.
+    const speed = /s=([0-9.]+)px\/s/.exec(gate!);
+    expect(speed).not.toBeNull();
+    expect(Number(speed![1])).toBeGreaterThan(190);
+    expect(Number(speed![1])).toBeLessThan(210);
+    expect(gate!).toContain('windowMs=');
+    expect(gate!).toMatch(/carry=1[12]\.[0-9]px/);
+    const pressed = lines.find((line) => line.startsWith('revive QTE: pressed'));
+    expect(pressed).toBeDefined();
+    expect(pressed!).toContain('target=65.0');
+    expect(pressed!).toContain('latencyMs=64');
+    expect(pressed!).toContain('gapMs=');
+    expect(lines[lines.length - 1]).toContain('revive QTE: end reason=resolved');
+  });
+
   it('counts a press whose rings stay as a miss and stops at the budget', async () => {
     const { taps, actuator } = tapRecorder();
     const result = await reviveQte({

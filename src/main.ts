@@ -329,7 +329,7 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       // The trial, played on the live session's own frames (2026-12-01): the engage tap, three sweeps
       // to fit the speed, one press inside the gate. A death is rare, so the sub-loop may hold the
       // tick for it; the ✕ follows when the trial cannot be won.
-      reviveQte: (): Promise<ReviveQteResult> => {
+      reviveQte: (log: (line: string) => void): Promise<ReviveQteResult> => {
         const session = live;
         if (session === null) {
           return Promise.resolve({
@@ -344,7 +344,7 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
           ? createReviveFileRecorder('.tmp/record/revive-' + new Date().toISOString().replace(/[:.]/g, '-'))
           : undefined;
         return reviveQte({
-          sampler: ringSampler(session.source), actuator, engage: true, budgetMs: 20_000, record,
+          sampler: ringSampler(session.source), actuator, engage: true, budgetMs: 20_000, record, log,
         });
       },
       // The party wipe's full revival (2026-12-01): re-read the screen, spend **at most one** 再起之火,

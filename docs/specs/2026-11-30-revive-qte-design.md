@@ -206,3 +206,23 @@ the chest QTE recorder's shape (`actions/qte-record.ts`, `WVD_RECORD_QTE`):
 - The sink is a function passed to `reviveQte`; a throwing or failing sink disables itself and never
   costs the trial.
 - `world.ts` now logs **why** a play failed (`reason`, presses, sweeps, misses) before the ✕.
+
+## 11. The trial logs its own steps (2026-12-01)
+
+A scratch recording is not enough to grade a play: the run log has to say why, at the moment it
+happens, in the chest QTE's own style (`chest QTE pressed: v=… target=… carry=… errMs=…`).
+`reviveQte` therefore takes a log sink and the World passes its logger through, so every line lands
+in `world.log` with the run's timestamp:
+
+| line | what it carries |
+| --- | --- |
+| `begin` | engage yes/no, budget, the latency prior, warm-up sweeps, miss budget, the game's cooldown |
+| `engaged` | the engage tap's frame clock |
+| `frame` | `atMs`, the measured peaks, `rF`, `rV`, `s`, sweeps, empty-run — one per sample |
+| `gate` | the proposed function, once per completed sweep: `rF`, `rMin`, `s px/s`, the window in px **and ms**, the target, the carry |
+| `decide` | on every change: `wait(reason)`, `press(target, predicted)`, `close(reason)` |
+| `pressed` | `rV`, target, predicted, carry, latency, `gapMs` since the last accepted tap, the actuator's answer |
+| `miss` | the verify window that proved the press outside the gate |
+| `end` | the reason, presses, misses, sweeps, elapsed, the engage and first-press clocks |
+
+Nothing in these lines is inferred: each number is the value the decision itself used.
