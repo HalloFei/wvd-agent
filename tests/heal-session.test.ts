@@ -4,8 +4,13 @@ import { HealSession, type HealFacts } from '../src/policy/heal-session.ts';
 /** Every fact at rest: no page, no dialog, an unnamed frame the episode must wait on. */
 const idle: HealFacts = {
   settled: false, page: false, pageAt: null, dialog: false, dialogAt: null, dialogCancelAt: null,
-  message: false, messageAt: null, pageGone: false, suspended: false, mapOpen: false,
+  message: false, messageAt: null, pageGone: false, suspended: false, mapOpen: false, danger: false,
 };
+/**
+ * The frame the low-HP vignette made unnameable whose strip carries the danger ink: no settled view,
+ * and the card is still the episode's first act (policy/danger.ts licensed it).
+ */
+const danger: HealFacts = { ...idle, danger: true };
 const settled: HealFacts = { ...idle, settled: true };
 /** The dungeon map in front of the episode: not a step, the frame it closes first (P1, 2026-11-10). */
 const map: HealFacts = { ...idle, mapOpen: true };
@@ -38,6 +43,17 @@ describe('the heal episode', () => {
     expect(session.next(page, 4_000)).toEqual({ kind: 'send', step: 'close' });
     send(session, 4_000);
     expect(session.next(pageGone, 5_000)).toEqual({ kind: 'done', unverified: false });
+  });
+
+  it('sends the card from a licensed danger frame: the farm view is unnameable, not absent', () => {
+    // The vignette dims the evidence that names the farm view, so `settled` can never hold while the
+    // party is hurt. The licence is the World's answer to that (policy/danger.ts); the card tap is the
+    // same fixed point it always was, and the page that follows proves itself by its own template.
+    const session = new HealSession();
+    session.enter(0);
+    expect(session.next(danger, 1_000)).toEqual({ kind: 'send', step: 'card' });
+    send(session, 1_000);
+    expect(session.next(page, 2_000)).toEqual({ kind: 'send', step: 'sparkle' });
   });
 
   it('skips the card when a page is already up', () => {

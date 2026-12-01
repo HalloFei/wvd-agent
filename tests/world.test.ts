@@ -478,6 +478,8 @@ function makeWorld(options: {
   timing?: QteTimer;
   /** The revive trial's outcome. The harness's default is a trial it could not play (no rings). */
   reviveQte?: () => Promise<ReviveQteResult>;
+  /** The party strip's danger read (`perception/party-strip.ts`), as `main.ts` binds it. */
+  party?: { readonly read: (frame: Frame) => Promise<boolean> };
 } = {}) {
   const source = options.source ?? new ScriptedSource();
   const perceiver = new ScriptedPerceiver(options.observation ?? dungeonMap);
@@ -537,6 +539,7 @@ function makeWorld(options: {
       },
     classify,
     timing: options.timing ?? timeQte,
+    party: options.party,
     commands: {
       // `main.ts` reads `pressHoldMs` per command; the harness does the same, so a configured hold
       // that the loop ignored would show up here (Important 2).
@@ -1939,6 +1942,45 @@ describe('a walk stays in flight through the screens it produces', () => {
     perceiver.observation = characterPageView;
     for (let index = 0; index < 3; index += 1) { clock.advance(1_000); await world.tick(); }
     expect(healSteps).toEqual(['card', 'sparkle']);
+  });
+
+  it('heals on an unnamed frame whose strip is in the danger ink, instead of stalling', async () => {
+    // 2026-12-01 02:49:20 (run soak-100 seg-01): the low-HP vignette dims the evidence the farm view is
+    // named by, so the loop answered 'unknown 0.20' for 1 383 ticks, pressed Esc five times into a frame
+    // with no modal, and stopped on the 180 s clock — with the heal owed the whole time
+    // ('the exit waits for the heal (owed)'). The strip's danger ink is the licence
+    // (perception/party-strip.ts, policy/danger.ts): the episode starts from the frame nothing can name,
+    // because the page and the dialog it acts on are templates the vignette cannot move.
+    const { world, host, perceiver, clock, healSteps } = makeWorld({
+      observation: dungeonView,
+      party: { read: async () => true },
+    });
+    await started(world, host);
+    const starts = (): number => host.logRecords.filter((record) => record.message.includes('the heal starts')).length;
+    const stuck = (): number => host.logRecords.filter((record) => record.message.includes('wvd.stuck')).length;
+
+    // A chest owes the heal (the open is its press, the loot its end), and the vignette then takes the
+    // frame: nothing names it, and the mode is still the chest's — the licence must not need the mode
+    // to have left, because on the night it did not (02:49:20, mode chest).
+    perceiver.observation = openerPanel;
+    for (let index = 0; index < 2; index += 1) { clock.advance(1_000); await world.tick(); }
+    perceiver.observation = { screen: 'drop-item-claim', atMs: 100, confidence: 1 };
+    for (let index = 0; index < 2; index += 1) { clock.advance(100); await world.tick(); }
+    perceiver.observation = unknownButSeen;
+    await tickUntilLogged(world, host, clock, 'the heal starts');
+    expect(starts()).toBe(1);
+    // The log says which evidence opened the door, so a run can be graded on it.
+    expect(host.logRecords.some((record) => record.message.includes('danger ink'))).toBe(true);
+
+    // The card is the first act, from the frame the loop could not name.
+    await world.tick();
+    expect(healSteps).toEqual(['card']);
+
+    // The page proves itself by its own template, and the heal completes on the same screen.
+    await runHeal(world, perceiver, clock);
+    expect(host.logRecords.filter((record) => record.message.includes('healed the party')).length).toBe(1);
+    // The frame that stalled the loop for 1 383 ticks never became a question.
+    expect(stuck()).toBe(0);
   });
 
   it('heals once after a battle, and again after a chest, and not twice on the same view', async () => {

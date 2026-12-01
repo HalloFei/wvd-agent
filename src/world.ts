@@ -79,6 +79,7 @@ import { nextPageCloseTries } from './policy/page-episode.ts';
 import { createTrust } from './policy/trust.ts';
 import { sameChestAt } from './policy/chest-pixel.ts';
 import { HealSession, type HealFacts } from './policy/heal-session.ts';
+import { dangerLicence } from './policy/danger.ts';
 import { HealSchedule } from './policy/heal-schedule.ts';
 import { CHEST_PROBE_MS, nextChestProbe } from './policy/chest-probe.ts';
 import {
@@ -296,6 +297,12 @@ export interface WvdWorldOptions {
      */
     readonly locateConfirm: (frame: Frame) => Promise<Point | null>;
   } | undefined;
+  /**
+   * The party strip's danger read (`perception/party-strip.ts`): the game's red on a low HP value.
+   * Absent means this World can never take the danger licence (`policy/danger.ts`), which is the
+   * honest answer for a deployment that does not read the strip. A read that fails is `false`.
+   */
+  party?: { readonly read: (frame: Frame) => Promise<boolean> } | undefined;
   /** The loop's scheduler: on in production, off in tests so a tick runs only when asked. */
   autoTick?: boolean | undefined;
   /** The one clock. `performance.now()` unless a test says otherwise. */
@@ -1036,6 +1043,15 @@ export class WvdWorld implements World {
     readonly reader: BattleMemberReader;
     readonly locateConfirm: (frame: Frame) => Promise<Point | null>;
   } | undefined;
+  /** The party strip's danger read; absent means no licence (policy/danger.ts). */
+  readonly #party: { readonly read: (frame: Frame) => Promise<boolean> } | undefined;
+  /**
+   * The danger licence the running episode was started with (policy/danger.ts). It belongs to the
+   * episode, not to the frame: the CARD step keeps its licence while the page is still unreadable.
+   */
+  #healDanger = false;
+  /** When the last heal episode ended, on the loop's clock: the lift window is measured from here. */
+  #healedAtMs: number | null = null;
   #unsubscribe: (() => void) | null = null;
   #running = false;
   #starting = false;
@@ -1240,6 +1256,7 @@ export class WvdWorld implements World {
     this.#openSession = options.openSession;
     this.#autoTick = options.autoTick !== false;
     this.#battle = options.battle;
+    this.#party = options.party;
     this.#now = options.now ?? (() => performance.now());
     this.#healSchedule = new HealSchedule({
       afterBattles: this.#cfg.healAfterBattles,
@@ -1588,6 +1605,8 @@ export class WvdWorld implements World {
       this.#healSchedule.resetCycle();
       this.#healSeen = this.#stats.completed;
       this.#heal = null;
+      this.#healDanger = false;
+      this.#healedAtMs = null;
       this.#healWaitOn = null;
       this.#rearmBattle();
       this.#record('started', 'the session started');
@@ -1936,8 +1955,25 @@ export class WvdWorld implements World {
     // Priority over the route: the episode is created as soon as the page is up or the walk view has
     // held for the loop's own stability gate, so the route cannot spend the tick opening the map first
     // (its card step waits for the stricter "settled" fact inside the episode).
+    // The danger licence (policy/danger.ts, operator's mechanism 2026-12-01): while a party member is
+    // under the game's floor the whole frame is dimmed and reddened, and the loop cannot name the farm
+    // view it is standing on — so the one screen the heal could be started from is the one screen the
+    // state destroys. 2026-12-01 02:49-02:52: `unknown 0.20` for 1 383 ticks, five Esc escalations,
+    // the 180 s stop, with the heal owed the whole time (`the exit waits for the heal (owed)`). The
+    // strip's danger ink is the licence; it buys **only** the episode, whose page and 一键恢复 dialog
+    // are templates no exposure change can move, and it dies with the heal (the lift window).
+    // Short-circuited on the cheap flags: the strip is read (a pixel pass) only on a frame that could
+    // actually take the licence.
+    const unnamedFrame = observation.screen === 'unknown';
+    const healOwed = this.#heal === null && !waiting && this.#healSchedule.owed;
+    const licensed = healOwed && unnamedFrame && dangerLicence({
+      unnamed: unnamedFrame,
+      owed: healOwed,
+      danger: await this.#partyDanger(frame),
+      sinceHealMs: this.#healedAtMs === null ? null : now - this.#healedAtMs,
+    });
     if (this.#heal === null && !waiting && this.#healSchedule.owed
-      && (observation.screen === 'character-page'
+      && (licensed || observation.screen === 'character-page'
         // The map is a frame the episode can take back (P1, 2026-11-10): it starts and closes it,
         // instead of waiting for another stage to close a map the heal never opened.
         || (this.#mode.mode === 'dungeon'
@@ -1947,6 +1983,7 @@ export class WvdWorld implements World {
       if (due.due) {
         this.#heal = new HealSession({ stepMs: HEAL_STEP_MS, deadlineMs: HEAL_SESSION_DEADLINE_MS });
         this.#heal.enter(now, observation.screen === 'character-page');
+        this.#healDanger = licensed;
         this.#healWaitOn = null;
         this.#uncoverTries = 0;
         this.#leaveHealRefused = false;
@@ -1955,7 +1992,8 @@ export class WvdWorld implements World {
         // hangs is still bounded by its own `deadlineMs`.
         this.#lastProgressAtMs = now;
         this.#host?.log.info(
-          `wvd: the heal starts (${due.cause})${observation.screen === 'character-page' ? ' on a page already up' : ''}`,
+          `wvd: the heal starts (${due.cause})${observation.screen === 'character-page' ? ' on a page already up' : ''}`
+          + (licensed ? ' — the frame is unnamed and the party strip carries the danger ink' : ''),
         );
       }
     }
@@ -1987,6 +2025,11 @@ export class WvdWorld implements World {
           const unverified = decision.unverified;
           this.#lastProgressAtMs = now;
           this.#heal = null;
+          this.#healDanger = false;
+          // The danger ink outlives the heal by ~3 s while the vignette lifts (operator's measurement):
+          // the window is opened whether the heal was verified or not, because the red is the game's
+          // and the strip is the only thing that can see it go.
+          this.#healedAtMs = now;
           this.#healWaitOn = null;
           this.#uncoverTries = 0;
           this.#leaveHealRefused = false;
@@ -1998,6 +2041,8 @@ export class WvdWorld implements World {
         }
         case 'failed': {
           this.#heal = null;
+          this.#healDanger = false;
+          this.#healedAtMs = now;
           this.#healWaitOn = null;
           this.#uncoverTries = 0;
           this.#leaveHealRefused = false;
@@ -3372,6 +3417,7 @@ export class WvdWorld implements World {
     // The heal's counts are per cycle: a battle counted last cycle must not pay this cycle's debt.
     this.#healSchedule.resetCycle();
     this.#heal = null;
+    this.#healDanger = false;
     this.#healWaitOn = null;
     // A fresh cycle asks the game again: the floor's chests may have been reset by the new visit.
     this.#chestProbe = null;
@@ -4549,12 +4595,26 @@ export class WvdWorld implements World {
     this.#host?.log.info('wvd: the exit waits for the heal (owed)');
   }
 
+  /**
+   * The party strip's danger read, with a failure collapsed to "no": a licence is a tap on a frame
+   * the loop cannot name, so a read that cannot answer must not buy one (`failure is a value`).
+   */
+  async #partyDanger(frame: Frame): Promise<boolean> {
+    if (this.#party === undefined) return false;
+    try {
+      return await this.#party.read(frame);
+    } catch {
+      return false;
+    }
+  }
+
   #healFacts(observation: Observation): HealFacts {
     const page = observation.screen === 'character-page';
     const dialog = observation.screen === 'quick-heal';
     const message = observation.screen === 'message';
     return {
       settled: this.#mode.mode === 'dungeon' && observation.screen === 'dungeon' && this.#stableCount >= 3,
+      danger: this.#healDanger,
       page: page && this.#stableCount >= 2,
       pageAt: page ? observation.at : null,
       dialog: dialog && this.#stableCount >= 2,

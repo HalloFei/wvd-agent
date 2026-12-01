@@ -70,6 +70,13 @@ export interface HealFacts {
    * opening, loot), the farm's own work. The step is kept.
    */
   readonly suspended: boolean;
+  /**
+   * The frame is the farm view **through the low-HP vignette**: the party strip is drawn and carries
+   * the game's danger ink, but nothing can name the screen (`policy/danger.ts` is the licence, the
+   * World is its owner). It is the second way the CARD step may start: the page that follows proves
+   * itself by its own template, which the vignette cannot move.
+   */
+  readonly danger: boolean;
 }
 
 export type HealDecision =
@@ -186,7 +193,9 @@ export class HealSession {
       case 'card': {
         // The page may already be up (a leftover): the card is satisfied without a tap.
         if (facts.page) { this.#advanceTo(1); return this.next(facts, nowMs); }
-        if (!facts.settled) return { kind: 'wait', why: 'not settled' };
+        // The farm view, named or licensed: a vignette that dims the name is not a reason to wait for
+        // a settled view nothing will produce (2026-12-01 — the 1383-tick stall).
+        if (!facts.settled && !facts.danger) return { kind: 'wait', why: 'not settled' };
         if (this.#budget('card') === 0) { this.#unverified = true; this.#advanceTo(3); return this.next(facts, nowMs); }
         const cardPause = this.#pause('card', nowMs);
         if (cardPause !== null) return cardPause;

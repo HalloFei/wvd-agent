@@ -46,6 +46,7 @@ import { captureJpeg, capturePng, focusGame, sendInput, Win32Capture } from './e
 import { takeSnapshot } from './escalation/image.ts';
 import { ChestPerceiver } from './perception/chest.ts';
 import { activePartyMember } from './perception/party.ts';
+import { readPartyStrip } from './perception/party-strip.ts';
 import { CompositePerceiver } from './perception/composite.ts';
 import { worldMapAtlasFull } from './perception/map-localiser.ts';
 import { ACTING_CONFIDENCE_FLOOR, screenRecognisers } from './perception/reader-set.ts';
@@ -508,6 +509,18 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
       // 確定 is found on the frame the cast is on, and a frame without the panel answers null — nothing
       // is pressed, and the confirm stays owed for the next paced look.
       locateConfirm: async (frame) => locateSkillPanelConfirm(await frame.toRgba())?.at ?? null,
+    },
+    // The party strip's danger ink (2026-12-01): the licence to heal on the frame the low-HP vignette
+    // makes unnameable. One small rect scan per unnamed, owed tick; a frame it cannot decode or a
+    // read that throws answers "no" — the licence is a tap on a screen nothing named.
+    party: {
+      read: async (frame) => {
+        try {
+          return readPartyStrip(await frame.toRgba());
+        } catch {
+          return false;
+        }
+      },
     },
     openSession,
   });

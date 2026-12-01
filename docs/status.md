@@ -2661,3 +2661,55 @@ is still unnamed — it reads `unknown` 0.20 and is cleared with one Esc — so 
 the multi-dead case. That is the revive module's work (`t-mvy6dvsw-wadn9l`, whose card already records the
 multi-dead template). This change bounds what the gap costs: a farm that cannot open chests now stops
 within a couple of minutes instead of cycling all night.
+
+## The danger vignette is a party state, and the heal is its licence (2026-12-01)
+
+Card `t-mx4qxwkx-dzzdw6` (the chamber the perceiver read as `unknown` 0.20). The operator gave the
+mechanism: while the main character's HP is under the game's floor the whole screen darkens and turns
+red, and the only cure is healing the party — once the HP is back the vignette lifts and the frame looks
+normal. The frame was never a chamber the template set was missing. It was the farm floor under a
+**party state**:
+
+- `screens.ts` gives `dungeon` one evidence, the minimap arrow, and `minimap.ts` tests it absolutely
+  (`r>160, g>130, b<110`). On `testdata/screens/2026-12-01-danger/danger-0252.png` the arrow's
+  brightest pixel is `(124,115,0)` against `(213,218,1)` on a normal 3-D view — same hue, 0.55 of the
+  level, **0 px** against a floor of 8. `dungeon` 0.00, nothing wins, `unknown` 0.20.
+- The dimming is the whole frame, the HUD included: the party strip's near-white ink 3 448 px → 394 px
+  (p99 224 → 185), the minimap corner above luma 200: 263 px → 0 px.
+- The heal's own evidence is Pearson templates, which a gain cannot move: the character page 0.910 at
+  gain 0.65–1.00, the 一键恢复 dialog 1.000 throughout. So the episode can verify every step — it just
+  cannot name the frame it starts from, and `world.ts` only starts it from a named `dungeon`
+  (`mode === 'dungeon'`) or a `character-page`, while the mode was frozen at `chest`.
+
+That is the deadlock of 02:49–02:52 (run `2026-12-01-soak-100/seg-01`): `the exit waits for the heal
+(owed)` at 02:49:21, and the frame that would have let it start is the one the state destroys.
+
+**Fix, and its placement (operator: part of the heal module, or a standalone one):** the read is a
+standalone perception module, the decision and the cure are the heal's.
+
+| piece | file |
+| --- | --- |
+| the read: `(r − g) / luma` over each card's HP value band, a percentile threshold, so exposure cancels | `src/perception/party-strip.ts` (new) |
+| the door: unnamed + danger + owed + past the lift window | `src/policy/danger.ts` (new) |
+| the cure: the CARD step starts on `settled` **or** `danger` | `src/policy/heal-session.ts` |
+| the wiring: one branch in the tick, one injected frame read | `src/world.ts`, `src/main.ts` |
+
+No `ScreenId`, no `Observation` change, no `contracts.ts` change. `DANGER_LIFT_MS = 3 000` is the
+operator's measurement (the red outlives the heal about that long), so a still-red strip right after a
+heal buys no second episode.
+
+The measurements on the committed frames: the marked card 0.249 against 0.038–0.072 on the other five,
+and at most 0.022 on the full-health frames (`view.jpg`, `town-0.jpg`). The same frame at 60 % exposure
+reads the same — the invariance test found the one real defect in the first cut, an absolute luma floor
+that would have hidden the mark under the vignette (0.080 with it, 0.249 without).
+
+Tests: `tests/party-strip.test.ts` (the recorded frame, three negatives, the 60 % exposure copy, the
+battle-column refusal), `tests/danger.test.ts` (the four clauses and the lift boundary),
+`tests/heal-session.test.ts` (the card from a licensed frame), `tests/world.test.ts` (an unnamed, owed,
+dangerous frame heals and never escalates). `pnpm typecheck` clean; the full suite at the end of the
+task.
+
+**Still open, and not claimed:** the 3 s lift and the whole path are unproved in the live game. The
+acceptance run is `wvd: the heal starts (…) — the frame is unnamed and the party strip carries the
+danger ink` → `healed the party` → the next `STATE running | dungeon` with no `wvd.stuck`.
+
