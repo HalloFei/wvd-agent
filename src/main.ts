@@ -26,6 +26,7 @@ import {
 import { automoveToChest, automoveToExit, automoveToScreen, openMap, openMapByMinimap } from './actions/automove.ts';
 import { closeReviveQte, reviveQte, ringSampler } from './actions/revive.ts';
 import { riseAgainFull, type ReviveFullResult } from './actions/revive-full.ts';
+import { createReviveFileRecorder } from './actions/revive-record.ts';
 import type { ReviveQteResult } from './actions/revive.ts';
 import { tapOpenerConfirm, tapOpenerSlot } from './actions/battle.ts';
 import { loadBattleOpeners } from './config/battle-openers.ts';
@@ -336,7 +337,15 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
             engagedAtMs: null, firstPressAtMs: null,
           });
         }
-        return reviveQte({ sampler: ringSampler(session.source), actuator, engage: true, budgetMs: 20_000 });
+        // The trial's own recorder (operator, 2026-12-01): off unless the run asks for it, so an
+        // ordinary farm pays nothing for the pixels. WVD_RECORD_REVIVE_QTE=1 writes one directory per
+        // death under .tmp/record/: frames.jsonl, a half-scale frame per sample, events, summary.
+        const record = process.env.WVD_RECORD_REVIVE_QTE === '1'
+          ? createReviveFileRecorder('.tmp/record/revive-' + new Date().toISOString().replace(/[:.]/g, '-'))
+          : undefined;
+        return reviveQte({
+          sampler: ringSampler(session.source), actuator, engage: true, budgetMs: 20_000, record,
+        });
       },
       // The party wipe's full revival (2026-12-01): re-read the screen, spend **at most one** 再起之火,
       // and wait for the rise to clear it. `exhausted` is a value and presses nothing; the World ends the

@@ -45,12 +45,12 @@
  * `budgetMs` caps the whole call, the policy caps the warm-up and the misses, and every exit is a
  * value. The caller decides whether the ✕ follows; this module never presses it.
  */
-import type { ActionResult, Actuator, Frame, FrameSource, Point } from '../contracts.ts';
+import type { ActionResult, Actuator, Frame, FrameSource, Point, RgbaImage } from '../contracts.ts';
 import { reviveRingFacts } from '../perception/revive-ring.ts';
 import type { RingPeak } from '../perception/revive-ring.ts';
 import {
   NEW_REVIVE_PRESS_BOOK, REVIVE_DEFAULTS, ReviveRingTracker, chooseRevivePress,
-  type RevivePressOptions, type ReviveRingReading,
+  type ReviveDecision, type RevivePressOptions, type ReviveRingReading, type ReviveRingSnapshot,
 } from '../policy/revive-qte.ts';
 
 /** Where the trial's tap goes: the frame centre, the point the two rings are drawn around. */
@@ -65,30 +65,61 @@ export async function closeReviveQte(actuator: Actuator): Promise<ActionResult> 
 }
 
 /** One reading of the trial, on the frame's own clock. `null` is a capture that could not look. */
+export interface ReviveSample {
+  readonly atMs: number;
+  readonly peaks: readonly RingPeak[];
+  /** The pixels the reading was taken from, for the recorder only; the trial never reads them. */
+  readonly image?: RgbaImage;
+}
+
 export interface ReviveSampler {
-  sample(): Promise<ReviveRingReading | null>;
+  sample(): Promise<ReviveSample | null>;
 }
 
 /** The production sampler: the engine's newest frame, measured for rings. */
 export function ringSampler(source: FrameSource): ReviveSampler {
   return {
-    async sample(): Promise<ReviveRingReading | null> {
+    async sample(): Promise<ReviveSample | null> {
       let frame: Frame;
       try {
         frame = await source.capture();
       } catch {
         return null;
       }
-      let peaks: readonly RingPeak[];
       try {
-        peaks = reviveRingFacts(await frame.toRgba()).peaks;
+        const image = await frame.toRgba();
+        return { atMs: frame.atMs, peaks: reviveRingFacts(image).peaks, image };
       } catch {
         return null;
       }
-      return { atMs: frame.atMs, peaks };
     },
   };
 }
+
+// ---------------------------------------------------------------------------------------------
+// The recorder (the chest QTE recorder's shape, operator 2026-12-01)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Everything the trial saw and did, as one event per line. The sink is a function, like the chest
+ * QTE's `QteRecordSink`: `actions/revive-record.ts` is the file sink, and a test may pass its own.
+ * A frame carries the pixels only when the sink wants them — the trial never looks at the image.
+ */
+export type ReviveRecordEvent =
+  | { readonly kind: 'engage'; readonly atMs: number }
+  | {
+    readonly kind: 'frame'; readonly atMs: number; readonly peaks: readonly RingPeak[];
+    readonly snapshot: ReviveRingSnapshot; readonly image?: RgbaImage;
+  }
+  | { readonly kind: 'decision'; readonly atMs: number; readonly decision: ReviveDecision }
+  | {
+    readonly kind: 'press'; readonly atMs: number;
+    readonly targetRadius: number; readonly predictedRadius: number;
+  }
+  | { readonly kind: 'miss'; readonly atMs: number }
+  | { readonly kind: 'end'; readonly atMs: number; readonly result: ReviveQteResult };
+
+export type ReviveRecordSink = (event: ReviveRecordEvent) => void;
 
 export interface ReviveQteEnv {
   readonly sampler: ReviveSampler;
@@ -103,6 +134,11 @@ export interface ReviveQteEnv {
    * the trial would never be seen.
    */
   readonly engage?: boolean;
+  /**
+   * The trial's own recording (operator, 2026-12-01): when present, every sampled frame, every event
+   * and the result go to it. Absent by default — a run that does not ask pays nothing for the pixels.
+   */
+  readonly record?: ReviveRecordSink;
   readonly options?: RevivePressOptions;
 }
 
@@ -144,15 +180,32 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
   let firstPressAtMs: number | null = null;
   let emptyRun = 0;
   let pendingUntil: number | null = null;
+  let lastAtMs = 0;
 
-  const result = (ok: boolean, reason: ReviveQteReason): ReviveQteResult => ({
-    ok, reason, presses, misses, loops: tracker.snapshot().loops, engagedAtMs, firstPressAtMs,
-  });
+  // The recording is scratch: a sink that throws must not cost the trial, exactly as the chest's.
+  const note = (event: ReviveRecordEvent): void => {
+    if (env.record === undefined) return;
+    try {
+      env.record(event);
+    } catch {
+      // nothing a recorder does may change a death's outcome
+    }
+  };
+
+  const result = (ok: boolean, reason: ReviveQteReason): ReviveQteResult => {
+    const outcome: ReviveQteResult = {
+      ok, reason, presses, misses, loops: tracker.snapshot().loops, engagedAtMs, firstPressAtMs,
+    };
+    note({ kind: 'end', atMs: lastAtMs, result: outcome });
+    return outcome;
+  };
 
   for (;;) {
     const reading = await env.sampler.sample();
     if (reading === null) return result(false, 'capture-failed');
     const snapshot = tracker.observe(reading);
+    lastAtMs = reading.atMs;
+    note({ kind: 'frame', atMs: reading.atMs, peaks: reading.peaks, snapshot, image: reading.image });
     if (firstAtMs === null) firstAtMs = reading.atMs;
     if (reading.atMs - firstAtMs > budgetMs) return result(false, 'budget-spent');
     emptyRun = reading.peaks.length === 0 ? emptyRun + 1 : 0;
@@ -164,6 +217,7 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
       if (!answer.ok) return result(false, 'press-refused');
       engagedAtMs = reading.atMs;
       book = { presses, misses, lastAtMs: reading.atMs };
+      note({ kind: 'engage', atMs: reading.atMs });
     }
 
     if (pendingUntil !== null) {
@@ -173,6 +227,7 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
         misses += 1;
         book = { presses, misses, lastAtMs: book.lastAtMs };
         pendingUntil = null;
+        note({ kind: 'miss', atMs: reading.atMs });
       }
       continue;
     }
@@ -180,6 +235,7 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
     if (emptyRun >= EMPTY_FRAMES && snapshot.rF !== null) return result(false, 'closed');
 
     const decision = chooseRevivePress(snapshot, book, options);
+    note({ kind: 'decision', atMs: reading.atMs, decision });
     if (decision.kind === 'close') {
       return result(false, decision.reason === 'misses-spent' ? 'misses-spent' : 'closed');
     }
@@ -189,6 +245,10 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
     presses += 1;
     if (firstPressAtMs === null) firstPressAtMs = reading.atMs;
     book = { presses, misses, lastAtMs: reading.atMs };
+    note({
+      kind: 'press', atMs: reading.atMs,
+      targetRadius: decision.targetRadius, predictedRadius: decision.predictedRadius,
+    });
     if (!answer.ok) return result(false, 'press-refused');
     pendingUntil = reading.atMs + verifyMs;
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ActionResult, Actuator, Point } from '../src/contracts.ts';
 import {
-  REVIVE_TAP_AT, type ReviveSampler, reviveQte,
+  REVIVE_TAP_AT, type ReviveRecordEvent, type ReviveSampler, reviveQte,
 } from '../src/actions/revive.ts';
 import type { ReviveRingReading } from '../src/policy/revive-qte.ts';
 
@@ -77,6 +77,24 @@ describe('playing one revive trial', () => {
     expect(result.ok).toBe(true);
     // The engage tap and the timing press are at least a second apart: the game ignores the rest.
     expect(result.firstPressAtMs! - result.engagedAtMs!).toBeGreaterThanOrEqual(1_000);
+  });
+
+  it('reports every sampled frame and every event to a recorder when one is attached', async () => {
+    const { actuator } = tapRecorder();
+    const events: ReviveRecordEvent[] = [];
+    const result = await reviveQte({
+      sampler: tape(series({ rF: 90, rStart: 300, rEnd: 40, s: 200, sweeps: 4 }), 4),
+      actuator,
+      engage: true,
+      record: (event) => events.push(event),
+    });
+    expect(result.ok).toBe(true);
+    // The first frame is the prompt itself, sampled before the engage tap opens the trial.
+    expect(events[0]!.kind).toBe('frame');
+    expect(events.filter((event) => event.kind === 'engage')).toHaveLength(1);
+    expect(events.some((event) => event.kind === 'press')).toBe(true);
+    expect(events[events.length - 1]!.kind).toBe('end');
+    expect(events.filter((event) => event.kind === 'frame').length).toBeGreaterThan(20);
   });
 
   it('counts a press whose rings stay as a miss and stops at the budget', async () => {

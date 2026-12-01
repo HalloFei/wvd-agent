@@ -191,3 +191,18 @@ the sweep), and the stroke half-width `w`.
 (engage, sample, press, verify) → on success the farm continues with the member back; on any failure
 the ✕ closes the prompt exactly as before. The sub-loop may hold the tick for up to 20 s, which is a
 death's cost, not a cycle's.
+
+## 10. The trial's recorder (2026-12-01)
+
+The 22:22 soak met three deaths and every one fell back to the ✕ (12–15 s each, no press landed). The
+reason was not in the log, and no pixels of the trial existed — so the module now records itself, in
+the chest QTE recorder's shape (`actions/qte-record.ts`, `WVD_RECORD_QTE`):
+
+- `WVD_RECORD_REVIVE_QTE=1` turns it on; **unset is off**, so an ordinary farm pays nothing.
+- One directory per death, `.tmp/record/revive-<stamp>/`: `frames.jsonl` (every sample: peaks plus
+  the tracker's whole snapshot), `frames/NNNNN.rgba` (every frame, half scale, lossless — a JPEG
+  encode at 1080p costs ~150 ms and would halve the sampling rate of the loop being measured),
+  `events.jsonl` (engage, decisions, presses, misses, end) and `summary.json` (the result).
+- The sink is a function passed to `reviveQte`; a throwing or failing sink disables itself and never
+  costs the trial.
+- `world.ts` now logs **why** a play failed (`reason`, presses, sweeps, misses) before the ✕.

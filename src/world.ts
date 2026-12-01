@@ -1861,6 +1861,9 @@ export class WvdWorld implements World {
           this.#host?.log.info(`wvd: a party member is down: revived (presses ${played.presses}, sweeps ${played.loops}, misses ${played.misses})`);
           return;
         }
+        // Why the play failed is the diagnosis the next run needs: the reason, the presses it took
+        // and the sweeps it measured, before the fallback spends its one tap.
+        this.#host?.log.warn(`wvd: a party member is down: the revive trial did not land (${played.reason}, presses ${played.presses}, sweeps ${played.loops}, misses ${played.misses}); closing the prompt`);
         const tapped = await this.#commands.closeRevive();
         if (tapped.ok) this.#host?.log.info('wvd: a party member is down: closed the revive prompt; the farm continues');
         else this.#host?.log.warn(`wvd: the revive prompt's close was refused (${tapped.reason})`);
