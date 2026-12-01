@@ -22,6 +22,14 @@
 /** How long the danger ink may outlive a finished heal, ms (operator, 2026-12-01: ~3 s). */
 export const DANGER_LIFT_MS = 3_000;
 
+/**
+ * Consecutive frames the mark must hold before it licenses an act. One frame is never the answer
+ * (operator's rule, 2026-11-14), and the debt arms exactly when the battle ends — on the frame least
+ * like the farm view. 2026-12-01 00:29: one frame of a chest lid licensed a heal that opened nothing
+ * and held the loop for two minutes; the lid was gone a second later.
+ */
+export const DANGER_CONFIRM_FRAMES = 2;
+
 /** What one tick knows about a licence. Every field is a fact the caller already holds. */
 export interface DangerFacts {
   /** The frame no recogniser named. A named screen starts the heal by its own route. */
@@ -30,6 +38,8 @@ export interface DangerFacts {
   readonly danger: boolean;
   /** The heal's debt (policy/heal-schedule.ts). */
   readonly owed: boolean;
+  /** Consecutive frames this session's read has answered `danger`, this one included. */
+  readonly dangerFrames: number;
   /** Since the last episode ended, ms; null when none has ended this session. */
   readonly sinceHealMs: number | null;
 }
@@ -37,6 +47,7 @@ export interface DangerFacts {
 /** Whether this frame licenses starting the heal episode. */
 export function dangerLicence(facts: DangerFacts): boolean {
   if (!facts.unnamed || !facts.danger || !facts.owed) return false;
+  if (facts.dangerFrames < DANGER_CONFIRM_FRAMES) return false;
   if (facts.sinceHealMs !== null && facts.sinceHealMs < DANGER_LIFT_MS) return false;
   return true;
 }

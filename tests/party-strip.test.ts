@@ -18,6 +18,13 @@ const DANGER = new URL('../testdata/screens/2026-12-01-danger/danger-0252.png', 
 const VIEW = new URL('../testdata/screens/2026-10-24-ffxi/view.jpg', import.meta.url);
 const TOWN = new URL('../testdata/frames/town-0.jpg', import.meta.url);
 const DIM_VIEW = new URL('../testdata/screens/2026-11-09-map-lit-wall/three-d-1920.jpg', import.meta.url);
+/**
+ * The chest flow's own frames: no party strip at all (the lid animation, the QTE bar). The live run of
+ * 2026-12-01 00:29 took a licence on a frame like these and opened nothing.
+ */
+const CHEST_OPEN = new URL('../testdata/chest/2026-10-24-live-qte/open-04.jpg', import.meta.url);
+const CHEST_OPEN_0 = new URL('../testdata/chest/2026-10-24-live-qte/open-00.jpg', import.meta.url);
+const CHEST_QTE = new URL('../testdata/chest/2026-10-24-live-qte/qte-00.jpg', import.meta.url);
 
 async function pngImage(url: URL): Promise<RgbaImage> {
   const bytes = await readFile(url);
@@ -76,6 +83,20 @@ describe('the party strip', () => {
     // reads 36 px on a normal view and 0 here for exactly that reason).
     const frame = await pngImage(DANGER);
     expect(readPartyStrip(dimmed(frame, 0.6))).toBe(true);
+  });
+
+  it('refuses a chest frame that draws no strip: the six bands are not the strip', async () => {
+    // Measured: the six cards of a real strip are one dark, neutral panel - five pale digits and the
+    // marked one (fixture: 0.290 with the other five at 0.046-0.069). A chest lid has no panel, and its
+    // glow happens to sit warm in two of the six rects (0.121 and 0.120 against four cold ones at
+    // -0.12): the first cut read that as danger and the loop started a heal on the lid animation
+    // (2026-12-01 00:29), whose card tap opened nothing.
+    expect(readPartyStrip(await jpegImage(CHEST_OPEN))).toBe(false);
+  });
+
+  it('refuses the chest opening and the QTE bar', async () => {
+    expect(readPartyStrip(await jpegImage(CHEST_OPEN_0))).toBe(false);
+    expect(readPartyStrip(await jpegImage(CHEST_QTE))).toBe(false);
   });
 
   it('refuses the licence when a battle column is drawn over the strip', async () => {

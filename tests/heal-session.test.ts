@@ -114,6 +114,21 @@ describe('the heal episode', () => {
     expect(session.next(page, 7_300)).toEqual({ kind: 'failed', why: 'the page would not close' });
   });
 
+  it('fails a licensed episode whose card opened no page: the licence was wrong, and it ends there', () => {
+    // 2026-12-01 00:29: the licence fired on a chest lid, the card opened nothing, and the episode did
+    // not fail: it walked on to `close` and waited for a page that never existed, holding the tick for
+    // two minutes. A licensed start has its own answer — the page — and no page means the licence was
+    // wrong, not that the episode should try to close what it never opened.
+    const session = new HealSession();
+    session.enter(0);
+    expect(session.next(danger, 1_000)).toEqual({ kind: 'send', step: 'card' });
+    send(session, 1_000);
+    expect(session.next(danger, 1_500)).toEqual({ kind: 'wait', why: 'paced' });
+    expect(session.next(danger, 5_500)).toEqual({ kind: 'send', step: 'card' });
+    send(session, 5_500);
+    expect(session.next(danger, 10_000)).toEqual({ kind: 'failed', why: 'the licence opened no page' });
+  });
+
   it('fails on the episode s wall clock when nothing settles', () => {
     const session = new HealSession({ deadlineMs: 5_000 });
     session.enter(0);

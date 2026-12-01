@@ -196,7 +196,16 @@ export class HealSession {
         // The farm view, named or licensed: a vignette that dims the name is not a reason to wait for
         // a settled view nothing will produce (2026-12-01 — the 1383-tick stall).
         if (!facts.settled && !facts.danger) return { kind: 'wait', why: 'not settled' };
-        if (this.#budget('card') === 0) { this.#unverified = true; this.#advanceTo(3); return this.next(facts, nowMs); }
+        if (this.#budget('card') === 0) {
+          // A licensed start has one proof to offer — the page — and the card is the only way to ask
+          // for it. No page after its taps means the licence was wrong (2026-12-01 00:29: a chest lid
+          // was licensed, the card opened nothing, and the episode walked on to wait for a page that
+          // never existed). It ends here, and the debt re-arms on the schedule's own terms.
+          if (facts.danger) return { kind: 'failed', why: 'the licence opened no page' };
+          this.#unverified = true;
+          this.#advanceTo(3);
+          return this.next(facts, nowMs);
+        }
         const cardPause = this.#pause('card', nowMs);
         if (cardPause !== null) return cardPause;
         return { kind: 'send', step: 'card' };

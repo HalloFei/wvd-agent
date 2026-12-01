@@ -1064,6 +1064,8 @@ export class WvdWorld implements World {
   #healDanger = false;
   /** When the last heal episode ended, on the loop's clock: the lift window is measured from here. */
   #healedAtMs: number | null = null;
+  /** Consecutive unnamed frames the strip has read in the danger ink (policy/danger.ts). */
+  #dangerFrames = 0;
   #unsubscribe: (() => void) | null = null;
   #running = false;
   #starting = false;
@@ -1622,6 +1624,7 @@ export class WvdWorld implements World {
       this.#heal = null;
       this.#healDanger = false;
       this.#healedAtMs = null;
+      this.#dangerFrames = 0;
       this.#healWaitOn = null;
       this.#rearmBattle();
       this.#record('started', 'the session started');
@@ -2024,10 +2027,15 @@ export class WvdWorld implements World {
     // actually take the licence.
     const unnamedFrame = observation.screen === 'unknown';
     const healOwed = this.#heal === null && !waiting && this.#healSchedule.owed;
-    const licensed = healOwed && unnamedFrame && dangerLicence({
+    // The mark must hold: a transition frame after a battle is exactly when the debt arms, and it is
+    // the frame least like the farm view (policy/danger.ts, DANGER_CONFIRM_FRAMES).
+    const stripDanger = healOwed && unnamedFrame && await this.#partyDanger(frame);
+    this.#dangerFrames = stripDanger ? this.#dangerFrames + 1 : 0;
+    const licensed = stripDanger && dangerLicence({
       unnamed: unnamedFrame,
       owed: healOwed,
-      danger: await this.#partyDanger(frame),
+      danger: true,
+      dangerFrames: this.#dangerFrames,
       sinceHealMs: this.#healedAtMs === null ? null : now - this.#healedAtMs,
     });
     if (this.#heal === null && !waiting && this.#healSchedule.owed
@@ -2042,6 +2050,7 @@ export class WvdWorld implements World {
         this.#heal = new HealSession({ stepMs: HEAL_STEP_MS, deadlineMs: HEAL_SESSION_DEADLINE_MS });
         this.#heal.enter(now, observation.screen === 'character-page');
         this.#healDanger = licensed;
+        this.#dangerFrames = 0;
         this.#healWaitOn = null;
         this.#uncoverTries = 0;
         this.#leaveHealRefused = false;
@@ -2084,6 +2093,7 @@ export class WvdWorld implements World {
           this.#lastProgressAtMs = now;
           this.#heal = null;
           this.#healDanger = false;
+          this.#dangerFrames = 0;
           // The danger ink outlives the heal by ~3 s while the vignette lifts (operator's measurement):
           // the window is opened whether the heal was verified or not, because the red is the game's
           // and the strip is the only thing that can see it go.
@@ -2100,6 +2110,7 @@ export class WvdWorld implements World {
         case 'failed': {
           this.#heal = null;
           this.#healDanger = false;
+          this.#dangerFrames = 0;
           this.#healedAtMs = now;
           this.#healWaitOn = null;
           this.#uncoverTries = 0;
@@ -3480,6 +3491,7 @@ export class WvdWorld implements World {
     this.#healSchedule.resetCycle();
     this.#heal = null;
     this.#healDanger = false;
+    this.#dangerFrames = 0;
     this.#healWaitOn = null;
     // A fresh cycle asks the game again: the floor's chests may have been reset by the new visit.
     this.#chestProbe = null;

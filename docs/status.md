@@ -2713,3 +2713,48 @@ task.
 acceptance run is `wvd: the heal starts (…) — the frame is unnamed and the party strip carries the
 danger ink` → `healed the party` → the next `STATE running | dungeon` with no `wvd.stuck`.
 
+
+## The danger licence's first run: it fired on a chest lid and opened nothing (2026-12-02 00:31, soak-100c)
+
+The overnight run (`.tmp/runs/2026-12-01-soak-100c`, 13 cycles, 25 chests, 8 battles, stopped by the
+operator's hotkey at 00:31:02) exercised the licence twice — and both times on the **wrong frame**.
+
+```
+00:28:51 STATE running | combat | battle
+00:29:00 the heal starts (battles) — the frame is unnamed and the party strip carries the danger ink
+00:29:00 heal step card from unknown (stable 1)
+00:29:07 heal step card from unknown (stable 3)        <- the card opened nothing
+00:29:07 heal waiting (close): page closing on unknown  <- and the episode walked on to close
+...      (12 'page closing on unknown' waits, 2 minutes, nothing named a page)
+00:30:01 STATE running | unknown | chest
+00:31:02 STATE stopped | unknown | chest | the stop hotkey was pressed
+```
+
+`character-page` was **never named** between 00:29:00 and the stop, so the card tap (1009,900) hit a
+screen with no strip: the frame was the battle's exit and then the chest's lid animation, and the
+first cut's read answered `danger` on it. The same happened at 00:13:49 (that episode ended
+`unverified` in 9 s; this one held the loop for two minutes).
+
+Three defects, each measured afterwards on committed frames:
+
+1. **The read had no strip evidence.** The six rects were read on any 1920×1080 frame. On
+   `chest/2026-10-24-live-qte/open-04.jpg` (a lid, no HUD) two bands read 0.121 and 0.120 and the
+   module answered `danger`. Fix: the strip is *one neutral panel with six bands* — one band in the
+   danger red (≥ 0.12), none cold (≥ −0.05), at least one not red (≤ 0.10). The lid's four cold bands
+   (−0.10 to −0.12) refuse it; the committed danger frame (0.290 against 0.046–0.069) passes.
+2. **One frame was the answer.** The debt arms when the battle ends — exactly when the screen is a
+   transition — so the licence was guaranteed to be evaluated on the frame least like the farm view.
+   Fix: `DANGER_CONFIRM_FRAMES = 2` (the operator's own 2026-11-14 rule), counted by the World.
+3. **A wrong licence did not end.** The card's two taps opened no page and the episode advanced to
+   `close`, where it waited for a page that never existed. Fix: a **licensed** episode whose card
+   budget is spent without the page ends `failed` (*the licence opened no page*), and the debt re-arms
+   on the schedule's own terms.
+
+Tests: `tests/party-strip.test.ts` (the lid, the opening and the QTE bar as negatives),
+`tests/danger.test.ts` (the two-frame hold), `tests/heal-session.test.ts` (the revocation). Each was
+watched failing against the pre-fix rule before the fix stood: 3 failed / 25 passed with the old rules
+restored for one run, 28 passed after.
+
+**Still open:** the live cure. The vignette frame itself has never been captured — the loop snapshots
+only on an escalation and this state escalates nothing — so the acceptance run is a session that
+reaches the state, logs `the heal starts (…) — … danger ink`, and then `healed the party`.

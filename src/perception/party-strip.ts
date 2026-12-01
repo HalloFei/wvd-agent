@@ -63,19 +63,38 @@ const LIT_FRACTION = 0.2;
 export const DANGER_REDNESS_MIN = 0.12;
 
 /**
- * Whether a party member's HP value is drawn in the game's danger red on this frame.
+ * The coldest band a strip's panel may show. The panel is a dark neutral sheet; the vignette warms it,
+ * it never cools it. Below this the six rects are holding scenery, not cards.
+ */
+const PANEL_COLD_MIN = -0.05;
+/**
+ * The coldest band of a strip whose party is *hurt* must also be pale enough to be the white HP digits:
+ * above this every band is warm, which is a warm scene, not five white digits and one red.
+ */
+const PANEL_PALE_MAX = 0.1;
+
+/**
+ * Whether the party strip is drawn on this frame **and** carries the game's danger red on one of its
+ * six bands.
  *
  * One answer, and it is the strip's, not the screen's: what a hurt party licenses is the caller's
- * decision (policy/danger.ts).
+ * decision (policy/danger.ts). "Drawn" is part of it — the rects are read on any 1920x1080 frame, and
+ * a chest lid has no strip (2026-12-01 00:29: the first cut licensed a heal on one).
  */
 export function readPartyStrip(image: RgbaImage): boolean {
   if (image.width !== REFERENCE_WIDTH || image.height !== REFERENCE_HEIGHT) return false;
   // The battle's own column first: it is the cheapest refusal and the only one that clears the tap.
   if (turnOrderDetailInk(image) >= TURN_ORDER_DETAIL_MIN) return false;
-  for (const card of STRIP_CARDS) {
-    if (cardRedness(image, card) >= DANGER_REDNESS_MIN) return true;
-  }
-  return false;
+  const redness = STRIP_CARDS.map((card) => cardRedness(image, card));
+  const hottest = Math.max(...redness);
+  const coldest = Math.min(...redness);
+  // The strip is **one panel with six bands**, and the game marks a low HP value on it: at least one
+  // band is in the danger red, at least one is not, and none is cold. A scene that happens to sit in
+  // the six rects (a chest lid, a battle exit) has no panel: its bands drift cold or all-warm, and it
+  // is refused. Measured 2026-12-01 on the live run's own chest frames: `open-04.jpg` holds its two
+  // warm spots at 0.121 and 0.120 next to four cold ones at -0.12, which the first cut took as
+  // danger.
+  return hottest >= DANGER_REDNESS_MIN && coldest >= PANEL_COLD_MIN && coldest <= PANEL_PALE_MAX;
 }
 
 const lumaAt = (data: Uint8Array, offset: number): number =>

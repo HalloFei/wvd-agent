@@ -98,20 +98,44 @@ the invariance test*: with a luma floor of 60, the same frame at 60 % exposure m
 label into the red value and measured 0.080 — under the floor, so the overlay would have hidden its
 own mark.
 
-Two refusals, both the safe direction (a false *no* costs a stall; a false *yes* spends a tap on a
-screen the loop cannot name):
+**The band set is the evidence, not one band** (correction of 2026-12-02, from a live run). The first
+cut asked *did any card read red*, and the six rects are read on **any** 1920×1080 frame: a chest lid
+has no strip, and its glow happened to sit warm in two of the six rects. The strip is *one dark
+neutral panel with six bands*, and the game marks a low HP value on it, so three clauses are required:
 
-- not the reference size (the rects are geometry of the 1920×1080 client);
-- the battle's turn-order column is drawn. A battle dims the same way and a hurt member's HP is red
-  there too, and its party panel sits on the same six rects. The column is a local-**contrast**
-  measure, so the vignette cannot hide it (0 px on the committed frame, 4 672–6 656 on battle frames).
+```
+hottest >= 0.12   one band in the danger red
+min >= -0.05      no band is cold: the panel is neutral, scenery is not
+min <= 0.10       at least one band is NOT red: the five pale digits
+```
+
+Measured on the frames that settled it (per-card redness, six cards):
+
+| frame | bands | verdict |
+| --- | --- | --- |
+| `screens/2026-12-01-danger/danger-0252.png` | 0.290 · 0.063 0.046 0.069 0.068 0.051 | danger |
+| `chest/2026-10-24-live-qte/open-04.jpg` (no strip) | 0.121 · **-0.116 -0.104** 0.120 **-0.122 -0.112** | no: cold bands |
+| `chest/2026-10-24-live-qte/open-00.jpg` | all ≤ -0.07 | no |
+| `screens/2026-10-24-ffxi/view.jpg`, `frames/town-0.jpg`, the dim chamber | all ≤ 0.024 | no |
+
+The refusal set is now: not the reference size; the battle's turn-order column drawn (a battle dims
+the same way, a hurt member's HP is red there too, and its party panel sits on the same six rects —
+a local **contrast** measure, 0 px on the committed frame against 4 672–6 656 on battle frames); and
+the band set failing any of the three clauses above.
 
 ### The door
 
 ```
-dangerLicence({ unnamed, danger, owed, sinceHealMs })
-  unnamed && danger && owed && (sinceHealMs === null || sinceHealMs >= DANGER_LIFT_MS)
+dangerLicence({ unnamed, danger, owed, dangerFrames, sinceHealMs })
+  unnamed && danger && owed
+    && dangerFrames >= DANGER_CONFIRM_FRAMES (2)
+    && (sinceHealMs === null || sinceHealMs >= DANGER_LIFT_MS)
 ```
+
+**Two frames, not one** (correction of 2026-12-02). The operator's own rule — *one frame may not be
+the answer* (2026-11-14) — and the debt arms on exactly the frame that is worst for this read: the
+battle just left, the screen is a transition, and a second later it is the chest lid. On 2026-12-01
+00:29 the licence fired on one such frame and the card opened nothing.
 
 `DANGER_LIFT_MS = 3 000` is **data, not a wait** (operator, 2026-12-01: ~3 s is enough for the
 vignette to lift). The red outlives the heal by about that long, so a strip still in the ink right
@@ -125,7 +149,9 @@ itself stays the schedule's: the licence opens no episode when nothing is owed.
 - it does not name the frame, and no screen table entry changes;
 - it does not repair the exposure, so the minimap arrow, the title band and the button windows still
   read what they read under the vignette;
-- it does not heal on the licence alone: the episode's four steps keep their own facts;
+- it does not heal on the licence alone: the episode's four steps keep their own facts; a **licensed**
+  episode whose card's taps open no page ends `failed` (*the licence opened no page*) instead of
+  walking on to close a page it never opened — the 00:29 wedge, where it waited two minutes for one;
 - it does not touch the route: on a licensed frame the only command is the heal's.
 
 ## Tests
@@ -135,9 +161,10 @@ itself stays the schedule's: the licence opens no episode when nothing is owed.
 | `tests/party-strip.test.ts` · the recorded frame reads danger | the read keying on the wrong band |
 | · a full-health 3-D view, the town, a dim chamber read no danger | a read that keys on darkness |
 | · the same frame at 60 % exposure still reads danger | an absolute threshold (the failure found live in this change) |
+| · a cheat lid, the opening and the QTE bar read no danger (2026-12-02) | a read with no strip evidence: the live false licence of 00:29 |
 | · a battle column over the strip refuses the licence | a tap into a dimmed battle |
-| `tests/danger.test.ts` · the four clauses and the lift boundary | the door opening when it must not |
-| `tests/heal-session.test.ts` · the card sends from a licensed frame | the CARD step waiting for a `settled` view nothing will produce |
+| `tests/danger.test.ts` · the clauses, the two-frame hold and the lift boundary | the door opening on one frame, or when it must not |
+| `tests/heal-session.test.ts` · the card sends from a licensed frame; a licensed card that opens no page fails | the CARD step waiting for a settled view, and the 00:29 wedge |
 | `tests/world.test.ts` · an unnamed, owed, dangerous frame heals and never escalates | the 1 383-tick stall itself |
 
 Commands: `pnpm exec vitest run tests/party-strip.test.ts tests/danger.test.ts
@@ -150,6 +177,10 @@ task (AGENTS.md §5).
   `healed the party` → the next `STATE running | dungeon`) is what proves it live.
 - The read answers *a member* is in the danger ink, not *which* member: the heal is party-wide, so the
   distinction buys nothing (operator, 2026-12-01). A party with two red values is still one licence.
+- The live proof is still owed. The 2026-12-01 runs (soak-99 and soak-100c) record the failure and the
+  correction, not the cure: the vignette itself was never captured, because the loop's own snapshots
+  fire only on an escalation and this frame escalates nothing.
 - A dimmed *battle* whose column is somehow unreadable would be a false licence. The column is a
   contrast measure and reads 4 672–6 656 on every recorded battle frame, so the margin is wide, but the
-  guard is the only barrier and it is worth re-measuring if a battle ever stalls unnamed.
+  guard is one of two barriers now (the band set is the other) and it is worth re-measuring if a
+  battle ever stalls unnamed.
