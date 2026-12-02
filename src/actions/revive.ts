@@ -178,11 +178,11 @@ export interface ReviveQteResult {
 }
 
 /**
- * Whole-call cap. The rings appear ~1.7 s after the engage tap, the gate is known ~0.8 s later, and
- * the loop is ~280 ms, so 8 s leaves several press opportunities inside the game's 1 s tap interval
- * while still ending a hopeless trial long before the 20 s the 2026-12-02 run spent learning "no
- * gate". */
-const DEFAULT_BUDGET_MS = 8_000;
+ * Whole-call cap. The rings appear ~1.7 s after the engage tap, the gate is known ~1 s later, and a
+ * press may be spent once a second (the game's own interval): five attempts — the operator's budget,
+ * and the legacy autoscript's — fit in 12 s with the appearance delay in front of them.
+ */
+const DEFAULT_BUDGET_MS = 12_000;
 const DEFAULT_VERIFY_MS = 800;
 /** Empty frames that end the trial: one is a frame mid-animation, two is the trial gone. */
 const EMPTY_FRAMES = 2;
@@ -337,6 +337,7 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
       + ' carry=' + f1(snapshot.s === null ? null : (snapshot.s * options.latencyMs) / 1000) + 'px'
       + ' latencyMs=' + options.latencyMs
       + ' gapMs=' + (gapMs === null ? '-' : Math.round(gapMs))
+      + (decision.probe === true ? ' probe=yes' : '')
       + ' answer=' + (answer.ok ? 'ok' : answer.reason),
     );
     note({

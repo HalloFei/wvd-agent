@@ -3,6 +3,7 @@ import type { ActionResult, Actuator, Point } from '../src/contracts.ts';
 import {
   REVIVE_TAP_AT, type ReviveRecordEvent, type ReviveSampler, reviveQte,
 } from '../src/actions/revive.ts';
+import { REVIVE_DEFAULTS } from '../src/policy/revive-qte.ts';
 import type { ReviveRingReading } from '../src/policy/revive-qte.ts';
 
 const DT = 1000 / 30;
@@ -138,9 +139,10 @@ describe('playing one revive trial', () => {
       sampler: tape(series({ rF: 90, rStart: 300, rEnd: 40, s: 200, sweeps: 9 }), 4),
       actuator,
       verifyMs: 300,
-      // Two presses need two sweeps past the warm-up and a cooldown between them; the default 6 s
-      // budget is for the live loop (~280 ms) and would end this 1.3 s-sweep synthetic early.
+      // The default budget is 12 s and the default miss budget is 5; this test pins the *mechanical*
+      // stop, so it spends two presses and stops there.
       budgetMs: 20_000,
+      options: { ...REVIVE_DEFAULTS, missBudget: 2 },
     });
     expect(taps.length).toBe(2);
     expect(result.ok).toBe(false);

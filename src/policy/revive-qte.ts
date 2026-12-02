@@ -321,10 +321,22 @@ export interface RevivePressOptions {
    * spend an attempt the game never saw.
    */
   readonly tapCooldownMs: number;
+  /**
+   * How close to the loop's bottom a probe aims (operator, 2026-12-03). When the ring has never been
+   * *seen* inside the gate, the press is aimed so the judgement lands in the last `probeTailMs` of
+   * the loop — where the ring is at its lowest — and a miss is the price of the measurement.
+   */
+  readonly probeTailMs: number;
 }
 
+/**
+ * Five attempts: the operator's ruling is that a failed attempt is a probe, not a loss (2026-12-03),
+ * and the legacy autoscript's own revive routine taps five times, a second apart, for the same
+ * reason — every miss makes the V-ring slower, so the next window is wider.
+ */
 export const REVIVE_DEFAULTS: RevivePressOptions = {
-  latencyMs: 64, warmupLoops: 3, missBudget: 2, strokeHalfWidth: 4, tapCooldownMs: 1_000,
+  latencyMs: 64, warmupLoops: 3, missBudget: 5, strokeHalfWidth: 4, tapCooldownMs: 1_000,
+  probeTailMs: 60,
 };
 
 /**
@@ -345,8 +357,12 @@ export type ReviveDecision =
     readonly reason: 'no-gate' | 'no-speed' | 'warming-up' | 'outside-window' | 'cooldown'
     | 'reset-before-judgement';
   }
-  | { readonly kind: 'press'; readonly targetRadius: number; readonly predictedRadius: number }
-  | { readonly kind: 'close'; readonly reason: 'empty-window' | 'misses-spent' };
+  | {
+    readonly kind: 'press'; readonly targetRadius: number; readonly predictedRadius: number;
+    /** True when the band was empty and the press is the probe aimed at the loop's bottom. */
+    readonly probe?: boolean;
+  }
+  | { readonly kind: 'close'; readonly reason: 'misses-spent' };
 
 /**
  * Press, wait or close. The prediction is where the ring will be when the tap is judged
@@ -372,10 +388,8 @@ export function chooseRevivePress(
   // Three sweeps first: the fit is the number the press is built on.
   if (snapshot.loops < options.warmupLoops) return { kind: 'wait', reason: 'warming-up' };
 
-  const target = (snapshot.rF + snapshot.rMin) / 2;
   const bandTop = snapshot.rF - options.strokeHalfWidth;
   const bandBottom = snapshot.rMin + options.strokeHalfWidth;
-  if (bandTop <= bandBottom) return { kind: 'close', reason: 'empty-window' };
 
   // A press whose judgement falls past the snap-back lands on the ring at its largest: certain miss.
   const judgedAtMs = snapshot.phaseMs + options.latencyMs;
@@ -384,8 +398,23 @@ export function chooseRevivePress(
   // The ring traverses its observed range once per loop: the prediction is that line, not a
   // re-extrapolation of the fit's own intercept.
   const predicted = snapshot.rMax - ((snapshot.rMax - snapshot.rMin) * judgedAtMs) / snapshot.periodMs;
-  if (predicted >= bandBottom && predicted <= bandTop) {
-    return { kind: 'press', targetRadius: target, predictedRadius: predicted };
+
+  if (bandTop > bandBottom) {
+    const target = (snapshot.rF + snapshot.rMin) / 2;
+    if (predicted >= bandBottom && predicted <= bandTop) {
+      return { kind: 'press', targetRadius: target, predictedRadius: predicted };
+    }
+    return { kind: 'wait', reason: 'outside-window' };
+  }
+
+  // The visible band is empty: the ring never showed itself inside the gate. That is a measurement
+  // floor far more often than an unwinnable trial — on 2026-12-02 the ring's floor read 91 px against
+  // a 71 px gate while the fit's own line crosses the gate halfway through the loop — so refusing to
+  // press throws away the only chance. The probe aims the judgement at the bottom of the loop, where
+  // the ring is lowest; a miss is not wasted, because the game slows the V-ring after one and the
+  // next window is wider (operator, 2026-12-03: "allow failed attempts, like the chest's probe").
+  if (judgedAtMs >= snapshot.periodMs - options.probeTailMs) {
+    return { kind: 'press', targetRadius: bandTop, predictedRadius: predicted, probe: true };
   }
   return { kind: 'wait', reason: 'outside-window' };
 }

@@ -343,7 +343,7 @@ export function createWvdWorld(composition: WvdComposition): WvdWorld {
           ? createReviveFileRecorder('.tmp/record/revive-' + new Date().toISOString().replace(/[:.]/g, '-'))
           : undefined;
         return reviveQte({
-          sampler: ringSampler(session.source), actuator, engage: true, budgetMs: 8_000, record, log,
+          sampler: ringSampler(session.source), actuator, engage: true, budgetMs: 12_000, record, log,
         });
       },
       // The party wipe's full revival (2026-12-01): re-read the screen, spend **at most one** 再起之火,

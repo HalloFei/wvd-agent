@@ -262,3 +262,26 @@ reads the ring's range **from the observed extremes** (`R_min ≈ 42–46`, `R_m
 and the press rule fires on 26 of the 238 frames (the game's 1 s tap interval is the real limiter, not
 the rule). The range is observed, not extrapolated: a fit whose period is a millisecond out puts
 `R_min` at −115 px, which then *widens the band* and lets a press through where none belongs.
+
+## 13. 2026-12-03 — a failed attempt is the probe
+
+The 23:23 trial (fixture `testdata/revive-2026-12-02-2323-trial/`) ended the second run: the gate was
+learned (71 px) and the fit was strong (279 ms, 1.54 px/ms, R² 0.91), but the ring was never *seen*
+inside the gate — its visible floor was 91 px — so the band `[rMin + w, rF − w]` was empty and the
+policy closed the trial at 4.5 s. A scan of all 53 recorded frames found no ring anywhere in the
+40–90 px band, and the fit's own line crosses the gate halfway through the loop: the empty band is a
+**measurement floor**, not proof of an unwinnable trial.
+
+The operator's ruling (2026-12-03): *allow failed attempts, like the chest open's probe, because a
+miss slows the V-ring and makes the next window wider.* The policy is now:
+
+| rule | value |
+| --- | --- |
+| empty observed band | **probe**: press so the judgement lands in the last 60 ms of the loop, where the ring is lowest |
+| attempts | **5**, one per second (the game's own interval) — the legacy autoscript's count, and the budget the operator set |
+| budget | 12 s (the rings appear ~1.7 s after the engage tap; five attempts fit behind that) |
+| closing | only on spent attempts; a failed trial still ends the session (operator rule 2026-12-02) |
+
+A probe is not a guess about the gate: it is the only press that can win when the ring's bottom is
+unobservable, and under "a failed trial stops the run" it costs nothing that closing did not already
+cost — while each miss widens the window for the next attempt.

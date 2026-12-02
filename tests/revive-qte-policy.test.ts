@@ -77,9 +77,13 @@ describe('when to press', () => {
       .toEqual({ kind: 'wait', reason: 'warming-up' });
   });
 
-  it('closes a gate too small to hold the ring', () => {
-    expect(chooseRevivePress(snap({ rF: 12, rMin: 4 }), NEW_REVIVE_PRESS_BOOK))
-      .toEqual({ kind: 'close', reason: 'empty-window' });
+  it('probes the loop bottom when the ring was never seen inside the gate', () => {
+    // The 2026-12-02 trial's shape: the band is empty (gate 12, observed ring floor 4), so the only
+    // chance is a press aimed at the end of the loop. phase 200 + 64 = 264 ms >= 280 - 25.
+    const late = snap({ rF: 12, rMin: 4, periodMs: 280, phaseMs: 200, rMax: 300 });
+    expect(chooseRevivePress(late, NEW_REVIVE_PRESS_BOOK)).toMatchObject({ kind: 'press', probe: true });
+    const early = snap({ rF: 12, rMin: 4, periodMs: 280, phaseMs: 100, rMax: 300 });
+    expect(chooseRevivePress(early, NEW_REVIVE_PRESS_BOOK).kind).toBe('wait');
   });
 
   it('stops at the miss budget', () => {

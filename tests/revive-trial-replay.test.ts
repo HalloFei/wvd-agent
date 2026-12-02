@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { NEW_REVIVE_PRESS_BOOK, REVIVE_DEFAULTS, ReviveRingTracker, chooseRevivePress } from '../src/policy/revive-qte.ts';
+import {
+  NEW_REVIVE_PRESS_BOOK, REVIVE_DEFAULTS, ReviveRingTracker, chooseRevivePress,
+} from '../src/policy/revive-qte.ts';
 
 /** The 2026-12-02 trial, replayed exactly as the sampler measured it (see the README beside it). */
 const FIXTURE = new URL('../testdata/revive-2026-12-02-trial/frames.json', import.meta.url);
+/** The 23:23 trial: the ring was never seen inside the gate, and the module closed on it. */
+const FIXTURE_2323 = new URL('../testdata/revive-2026-12-02-2323-trial/frames.json', import.meta.url);
 
 interface Frame { atMs: number; peaks: { radius: number; prominence: number }[] }
 
@@ -13,6 +17,31 @@ function replay(): ReviveRingTracker {
   for (const frame of frames) tracker.observe(frame);
   return tracker;
 }
+
+/** Replay a fixture and take a decision on every frame, with no cooldown and nothing spent. */
+function replayDecisions(url: URL): { seen: ReturnType<ReviveRingTracker['snapshot']>; decisions: ReturnType<typeof chooseRevivePress>[] } {
+  const frames = JSON.parse(readFileSync(url, 'utf8')) as Frame[];
+  const tracker = new ReviveRingTracker();
+  const decisions: ReturnType<typeof chooseRevivePress>[] = [];
+  for (const frame of frames) decisions.push(chooseRevivePress(tracker.observe(frame), NEW_REVIVE_PRESS_BOOK));
+  return { seen: tracker.snapshot(), decisions };
+}
+
+describe('the 2026-12-02 23:23 trial (the ring was never seen inside the gate)', () => {
+  it('probes the loop bottom instead of closing the trial', () => {
+    const { seen, decisions } = replayDecisions(FIXTURE_2323);
+    // The gate the persistence rule learns — the ring at 71 px.
+    expect(seen.rF).not.toBeNull();
+    expect(Math.abs(seen.rF! - 71)).toBeLessThanOrEqual(4);
+    expect(seen.periodMs!).toBeGreaterThan(200);
+    expect(seen.periodMs!).toBeLessThan(400);
+    // The band is empty: the observed ring floor sits *above* the gate. This is what used to close.
+    expect(seen.rMin!).toBeGreaterThan(seen.rF!);
+    // ... and the module now probes instead: never a close, at least one probe.
+    expect(decisions.some((decision) => decision.kind === 'close')).toBe(false);
+    expect(decisions.some((decision) => decision.kind === 'press' && decision.probe === true)).toBe(true);
+  });
+});
 
 describe('the 2026-12-02 trial that failed', () => {
   it('learns the gate by persistence: the ring at 69 px that 92 % of frames carry', () => {
