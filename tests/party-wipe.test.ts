@@ -7,6 +7,7 @@ import { RISE_AGAIN_AT, riseAgainFull } from '../src/actions/revive-full.ts';
 
 const WIPE = new URL('../testdata/revive-full/2026-12-01-sweep/', import.meta.url);
 const REVIVE_QTE = new URL('../testdata/screens/2026-11-05-party-revive/', import.meta.url);
+const MC_DEATH = new URL('../testdata/revive-full/2026-12-02-main-character-death/', import.meta.url);
 
 async function imageAt(dir: URL, name: string): Promise<RgbaImage> {
   const decoded = jpeg.decode(await readFile(new URL(name, dir)), { useTArray: true });
@@ -84,6 +85,19 @@ describe('the party wipe (再起之火, the full revival)', () => {
     const facts = partyWipeFacts(image);
     expect(facts.charges).toBe(0);
     expect(isPartyWipe(facts)).toBe(true);
+  });
+
+  it('does not fire on the main character\'s death scene', async () => {
+    // The 01:49 stop on 2026-12-02: a red field with "<name>死亡" in white was named a party wipe and,
+    // reading 0 charges, powered the machine down. Its 再起-band outline is 0.65 % — more than a real
+    // 再起 row — so the outline cannot be a witness; only the 接受死亡 row can.
+    const image = await imageAt(MC_DEATH, 'frame.jpg');
+    const facts = partyWipeFacts(image);
+    expect(facts.red).toBeGreaterThanOrEqual(0.55);
+    expect(facts.acceptRow).toBe(0);
+    expect(isPartyWipe(facts)).toBe(false);
+    const observation = await new PartyWipePerceiver().observe(frameOf(image, 0));
+    expect(observation.screen).toBe('unknown');
   });
 
   it('does not fire on the single-member revive QTE', async () => {

@@ -18,8 +18,10 @@
  *   command phase). This is the row that stays lit when 再起 is greyed out, so it is the one that keeps
  *   the screen nameable in the unrecorded 0-charge state.
  * - **再起's white outline** — (696,484)-(1222,529), band x 0.34-0.66, y 0.44-0.50: only **0.53 %** of it
- *   is near-white, because the outline is one thin line; the battle frames reach 0.61-0.71 % on the same
- *   band from their own bright UI. It is therefore a second witness, not the name.
+ *   is near-white, because the outline is one thin line. It is **not** a witness: the main character's
+ *   death scene (`testdata/revive-full/2026-12-02-main-character-death/frame.jpg`, "DragonSlayer死亡"
+ *   in white on the same red field) measures 0.65 % on that band — more than the wipe's own 再起 row —
+ *   so an outline test names a death scene a wipe. Only the 接受死亡 row separates them.
  * - **the charges** — three lit flames, y 46-88, x centres 874.5 / 959 / 1043.5, pitch 84.5 px: pixels
  *   with g > 190, r > 150, b < 130 cluster in columns and are counted. The **0-charge state is not
  *   recorded**; the rule therefore names the screen from the red field and *either* label row, and
@@ -66,10 +68,11 @@ export interface PartyWipeFacts {
 
 /** The red field and one of the two label rows: the screen, whatever the charge count reads. */
 export function isPartyWipe(facts: PartyWipeFacts): boolean {
-  // 接受死亡 first: its row is the one that stays lit when 再起 is greyed out, so it is the witness that
-  // survives the 0-charge state. 再起's thin outline is the fallback when the lower row is not drawn.
-  const labelled = facts.acceptRow >= WIPE_ACCEPT_ROW_MIN || facts.riseRow >= WIPE_RISE_ROW_MIN;
-  return facts.red >= WIPE_RED_MIN && labelled;
+  // **接受死亡 is the only witness.** 再起's thin outline cannot be one: the main character's death
+  // scene ("<name>死亡" in white on the same red field) measured 0.0065 on that band, *above* the 再起
+  // row's own 0.0053 — so the outline test names a death scene a wipe. 接受死亡 is 0.0 there and 0.071+
+  // here, and it stays lit when 再起 is greyed out, so it is also the witness that survives 0 charges.
+  return facts.red >= WIPE_RED_MIN && facts.acceptRow >= WIPE_ACCEPT_ROW_MIN;
 }
 
 export function partyWipeFacts(image: RgbaImage): PartyWipeFacts {
