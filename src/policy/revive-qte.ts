@@ -101,7 +101,8 @@ interface RingSample { readonly atMs: number; readonly r: number; }
 /** A sawtooth fit: r(tau) = rMax - speed*tau/1000 for tau in [0, periodMs). */
 interface SweepFit {
   readonly periodMs: number;
-  readonly phaseMs: number;
+  /** The loop's start (radius = rMax) in the clock the samples are on. */
+  readonly anchorMs: number;
   readonly speed: number;
   readonly rMax: number;
   readonly rMin: number;
@@ -152,19 +153,11 @@ export class ReviveRingTracker {
     };
   }
 
-  /** How far into the fitted loop `atMs` sits. */
+  /** How far into the fitted loop `atMs` sits, measured from the winning fit's own anchor. */
   #phaseAt(atMs: number): number | null {
     if (this.#fit === null) return null;
     const period = this.#fit.periodMs;
-    // The fit is anchored at the phase the fit itself chose; recover it from the sample set's origin.
-    return this.#phaseOf(atMs, period);
-  }
-
-  /** The phase of `atMs` in the last fit's loop. */
-  #phaseOf(atMs: number, periodMs: number): number {
-    const anchor = this.#fitAnchorMs;
-    const phase = ((atMs - anchor) % periodMs + periodMs) % periodMs;
-    return phase;
+    return ((atMs - this.#fitAnchorMs) % period + period) % period;
   }
 
   #fitAnchorMs = 0;
@@ -237,6 +230,9 @@ export class ReviveRingTracker {
     const period = this.#scanRange(coarse.periodMs - 5, coarse.periodMs + 5, 1, 12, this.#options.fitSamples) ?? coarse;
     const best = this.#scanAnchors(period.periodMs) ?? period;
     this.#fit = best;
+    // The anchor belongs to the fit that won, not to the last one tried: the phase (and so the
+    // prediction the press is built on) is measured from it.
+    this.#fitAnchorMs = best.anchorMs;
     this.#fitAtMs = atMs;
   }
 
@@ -288,12 +284,10 @@ export class ReviveRingTracker {
     if (ssTot === 0) return null;
     const rSquared = 1 - residual / ssTot;
     if (rSquared < this.#options.minFit) return null;
-    const fit: SweepFit = {
-      periodMs: period, phaseMs: 0, speed: -slope * 1000,
+    return {
+      periodMs: period, anchorMs: anchor, speed: -slope * 1000,
       rMax: intercept, rMin: intercept + slope * period, rSquared,
     };
-    this.#fitAnchorMs = anchor;
-    return fit;
   }
 }
 

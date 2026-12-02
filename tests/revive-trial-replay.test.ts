@@ -37,6 +37,24 @@ describe('the 2026-12-02 trial that failed', () => {
     expect(seen.rMin!).toBeLessThan(50);
   });
 
+  it('places the fitted phase on the ring it measured', () => {
+    // The phase is what the press predicts from, so it must reconstruct the observed radius:
+    // r = R_max - s*phase/1000. Measured on this fixture the median error is 25 px and the p90 69 px
+    // against a 250 px range; an anchor that belongs to the wrong candidate fit is off by ~125 px.
+    const frames = JSON.parse(readFileSync(FIXTURE, 'utf8')) as Frame[];
+    const tracker = new ReviveRingTracker();
+    const errors: number[] = [];
+    for (const frame of frames) {
+      const seen = tracker.observe(frame);
+      if (seen.rV === null || seen.periodMs === null || seen.phaseMs === null || seen.s === null || seen.rMax === null) continue;
+      errors.push(Math.abs(seen.rMax - (seen.s * seen.phaseMs) / 1000 - seen.rV));
+    }
+    errors.sort((a, b) => a - b);
+    expect(errors.length).toBeGreaterThan(40);
+    expect(errors[Math.floor(errors.length / 2)]!).toBeLessThan(60);
+    expect(errors[Math.floor(errors.length * 0.9)]!).toBeLessThan(120);
+  });
+
   it('reaches a press decision once the gate and the speed are known', () => {
     const seen = replay().snapshot();
     const decision = chooseRevivePress({ ...seen, loops: REVIVE_DEFAULTS.warmupLoops }, NEW_REVIVE_PRESS_BOOK);
