@@ -227,44 +227,73 @@ export class ReviveRingTracker {
    * over at most 60 samples) and refitted four times a second, not every frame.
    */
   #fitSweep(atMs: number): void {
-    const samples = this.#samples;
-    const n = samples.length;
+    // Three cheap passes rather than one fine grid: a 5 ms period sweep over 30 samples (≈3 ms),
+    // a 1 ms refinement around its winner with every sample, then a 1 ms anchor scan at that period.
+    // The full fine grid this replaces cost ~28 ms inside an 80 ms sampling loop.
+    // Every sample, not a shorter window: fewer than one loop of samples cannot identify a period,
+    // and the synthetic fixtures' loop is 1.3 s (a 30-sample window was 0.77 of it).
+    const coarse = this.#scanRange(this.#options.minPeriodMs, this.#options.maxPeriodMs, 5, 12, this.#options.fitSamples);
+    if (coarse === null) { this.#fitAtMs = atMs; return; }
+    const period = this.#scanRange(coarse.periodMs - 5, coarse.periodMs + 5, 1, 12, this.#options.fitSamples) ?? coarse;
+    const best = this.#scanAnchors(period.periodMs) ?? period;
+    this.#fit = best;
+    this.#fitAtMs = atMs;
+  }
+
+  /** Least squares of radius against phase for each period and phase in the range; the best wins. */
+  #scanRange(minPeriodMs: number, maxPeriodMs: number, stepMs: number, phases: number, samples: number): SweepFit | null {
     let best: SweepFit | null = null;
-    for (let period = this.#options.minPeriodMs; period <= this.#options.maxPeriodMs; period += 5) {
-      for (let k = 0; k < 24; k += 1) {
-        const anchor = (k / 24) * period;
-        let st = 0, sr = 0, stt = 0, str_ = 0, ssTot = 0;
-        for (const sample of samples) {
-          const tau = ((sample.atMs - anchor) % period + period) % period;
-          st += tau; sr += sample.r; stt += tau * tau; str_ += tau * sample.r;
-        }
-        const denominator = n * stt - st * st;
-        if (denominator === 0) continue;
-        const slope = (n * str_ - st * sr) / denominator;
-        if (slope >= 0) continue;
-        const intercept = (sr - slope * st) / n;
-        const mean = sr / n;
-        let residual = 0;
-        for (const sample of samples) {
-          const tau = ((sample.atMs - anchor) % period + period) % period;
-          const predicted = intercept + slope * tau;
-          residual += (sample.r - predicted) ** 2;
-          ssTot += (sample.r - mean) ** 2;
-        }
-        if (ssTot === 0) continue;
-        const rSquared = 1 - residual / ssTot;
-        if (rSquared < this.#options.minFit) continue;
-        if (best === null || rSquared > best.rSquared) {
-          best = {
-            periodMs: period, phaseMs: 0, speed: -slope * 1000,
-            rMax: intercept, rMin: intercept + slope * period, rSquared,
-          };
-          this.#fitAnchorMs = anchor;
-        }
+    for (let period = minPeriodMs; period <= maxPeriodMs; period += stepMs) {
+      if (period < 40) continue;
+      for (let k = 0; k < phases; k += 1) {
+        const fit = this.#fitAt(period, (k / phases) * period, samples);
+        if (fit !== null && (best === null || fit.rSquared > best.rSquared)) best = fit;
       }
     }
-    if (best !== null) this.#fit = best;
-    this.#fitAtMs = atMs;
+    return best;
+  }
+
+  /** The anchor (loop start) scanned at 1 ms for one period. */
+  #scanAnchors(periodMs: number): SweepFit | null {
+    let best: SweepFit | null = null;
+    for (let anchor = 0; anchor < periodMs; anchor += 1) {
+      const fit = this.#fitAt(periodMs, anchor, this.#options.fitSamples);
+      if (fit !== null && (best === null || fit.rSquared > best.rSquared)) best = fit;
+    }
+    return best;
+  }
+
+  /** One least-squares fit of `r = a + b*tau` at a given period and anchor. */
+  #fitAt(period: number, anchor: number, limit: number): SweepFit | null {
+    const samples = this.#samples.slice(-limit);
+    const n = samples.length;
+    if (n < 6) return null;
+    let st = 0, sr = 0, stt = 0, str_ = 0, ssTot = 0;
+    for (const sample of samples) {
+      const tau = ((sample.atMs - anchor) % period + period) % period;
+      st += tau; sr += sample.r; stt += tau * tau; str_ += tau * sample.r;
+    }
+    const denominator = n * stt - st * st;
+    if (denominator === 0) return null;
+    const slope = (n * str_ - st * sr) / denominator;
+    if (slope >= 0) return null;
+    const intercept = (sr - slope * st) / n;
+    const mean = sr / n;
+    let residual = 0;
+    for (const sample of samples) {
+      const tau = ((sample.atMs - anchor) % period + period) % period;
+      residual += (sample.r - (intercept + slope * tau)) ** 2;
+      ssTot += (sample.r - mean) ** 2;
+    }
+    if (ssTot === 0) return null;
+    const rSquared = 1 - residual / ssTot;
+    if (rSquared < this.#options.minFit) return null;
+    const fit: SweepFit = {
+      periodMs: period, phaseMs: 0, speed: -slope * 1000,
+      rMax: intercept, rMin: intercept + slope * period, rSquared,
+    };
+    this.#fitAnchorMs = anchor;
+    return fit;
   }
 }
 
