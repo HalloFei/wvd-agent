@@ -257,6 +257,8 @@ The rules that replace it (2026-12-02):
 | the profile band | 320 px, so the ring's top is measured instead of clipped at 260 |
 | the budget | 8 s (the rings appear ~1.7 s after the engage tap; 20 s was 20 s of blocked tick) |
 
-Replayed through the fixture the tracker now learns `rF = 69` at +2.5 s, fits `s ≈ 821 px/s`,
-`period = 280 ms`, `R_min = 36`, `R_max = 266`, and the press rule fires on 26 of the 238 frames (the
-game's 1 s tap interval is the real limiter, not the rule).
+Replayed through the fixture the tracker now learns `rF = 69` at +2.5 s, fits `period ≈ 280 ms`,
+reads the ring's range **from the observed extremes** (`R_min ≈ 42–46`, `R_max ≈ 255`, so `s ≈ 750 px/s`),
+and the press rule fires on 26 of the 238 frames (the game's 1 s tap interval is the real limiter, not
+the rule). The range is observed, not extrapolated: a fit whose period is a millisecond out puts
+`R_min` at −115 px, which then *widens the band* and lets a press through where none belongs.

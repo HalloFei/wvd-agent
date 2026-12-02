@@ -115,6 +115,10 @@ export class ReviveRingTracker {
   #samples: RingSample[] = [];
   #rF: number | null = null;
   #rV: number | null = null;
+  /** The ring's own range, observed rather than extrapolated: a fit's intercept at `tau = period`
+   *  drifts negative when the period is a millisecond off, and that drift then *widens the band*. */
+  #observedMin: number | null = null;
+  #observedMax: number | null = null;
   /** The last radius actually seen, kept across the frames the ring was not detected: a reset is
    *  measured ring-to-ring, not frame-to-frame, so a sparse detection cannot hide one. */
   #lastRing: number | null = null;
@@ -142,13 +146,18 @@ export class ReviveRingTracker {
   }
 
   snapshot(): ReviveRingSnapshot {
+    const period = this.#fit === null ? null : this.#fit.periodMs;
+    const rMin = this.#observedMin;
+    const rMax = this.#observedMax;
+    // The speed the press quotes is the average across the fitted loop, from the observed range.
+    const s = period !== null && period > 0 && rMin !== null && rMax !== null && rMax > rMin
+      ? ((rMax - rMin) * 1000) / period
+      : null;
     return {
-      atMs: this.#atMs, rF: this.#rF, rV: this.#rV,
-      s: this.#fit === null ? null : this.#fit.speed,
-      periodMs: this.#fit === null ? null : this.#fit.periodMs,
+      atMs: this.#atMs, rF: this.#rF, rV: this.#rV, s,
+      periodMs: period,
       phaseMs: this.#fit === null ? null : this.#phaseAt(this.#atMs),
-      rMin: this.#fit === null ? null : this.#fit.rMin,
-      rMax: this.#fit === null ? null : this.#fit.rMax,
+      rMin, rMax,
       loops: this.#loops, reset: this.#reset,
     };
   }
@@ -210,6 +219,8 @@ export class ReviveRingTracker {
     }
     this.#lastRing = moving.radius;
     this.#rV = moving.radius;
+    this.#observedMin = this.#observedMin === null ? moving.radius : Math.min(this.#observedMin, moving.radius);
+    this.#observedMax = this.#observedMax === null ? moving.radius : Math.max(this.#observedMax, moving.radius);
     this.#samples.push({ atMs: reading.atMs, r: moving.radius });
     if (this.#samples.length > this.#options.fitSamples) this.#samples.shift();
   }
@@ -370,7 +381,9 @@ export function chooseRevivePress(
   const judgedAtMs = snapshot.phaseMs + options.latencyMs;
   if (judgedAtMs >= snapshot.periodMs) return { kind: 'wait', reason: 'reset-before-judgement' };
 
-  const predicted = snapshot.rMax - (snapshot.s * judgedAtMs) / 1000;
+  // The ring traverses its observed range once per loop: the prediction is that line, not a
+  // re-extrapolation of the fit's own intercept.
+  const predicted = snapshot.rMax - ((snapshot.rMax - snapshot.rMin) * judgedAtMs) / snapshot.periodMs;
   if (predicted >= bandBottom && predicted <= bandTop) {
     return { kind: 'press', targetRadius: target, predictedRadius: predicted };
   }

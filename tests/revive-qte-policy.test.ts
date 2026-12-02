@@ -54,11 +54,11 @@ describe('when to press', () => {
   }) as ReviveRingSnapshot);
 
   it('presses when the ring is predicted to be inside the gate at the judgement instant', () => {
-    // phase 200 + latency 64 = 264 ms into the loop, still before the 280 ms snap:
-    // r = 269 - 950 * 0.264 = 18.2 px, inside the band [8, 65].
-    const press = chooseRevivePress(snap(), NEW_REVIVE_PRESS_BOOK);
+    // phase 250 + latency 64 = 314 ms... capped by the 280 ms loop, so the fixture uses 210:
+    // r = 269 - (269-4) * 274/280 = 9.7 px, inside the band [8, 65].
+    const press = chooseRevivePress(snap({ phaseMs: 210 }), NEW_REVIVE_PRESS_BOOK);
     expect(press.kind).toBe('press');
-    expect(press.kind === 'press' ? Math.round(press.predictedRadius) : 0).toBe(18);
+    expect(press.kind === 'press' ? Math.round(press.predictedRadius) : 0).toBe(10);
   });
 
   it('waits while the prediction is still above the gate', () => {
