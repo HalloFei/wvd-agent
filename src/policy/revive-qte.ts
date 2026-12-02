@@ -11,28 +11,37 @@
  * member's willpower (heart) — big heart, big gate — which is why its size is measured per encounter
  * and not assumed.
  *
- * ## Two facts, two sources
+ * ## Why the gate is learned by persistence (2026-12-02)
  *
- * Nothing here reads pixels. `ReviveRingTracker` takes per-frame ring readings (radius + prominence)
- * from `perception/revive-ring.ts` and answers the three questions the decision needs: which radius
- * is the gate, what radius the moving ring is at, and how fast it scales. The gate is told apart by
- * **motion**: the gate does not move. That is a property of the mechanic, not of a frame, and it is
- * what keeps the tracker honest when the two rings cross and the profile shows one edge.
+ * The first tracker named the gate by motion — "the ring that did not move while another did" — and
+ * that rule never fired once on the live trial: the V-ring moves ~30 px between two sampled frames
+ * (and is detected in only 41 % of them), so no consecutive pair ever carried a *matched* moving peak
+ * (0 of 237 pairs in the 2026-12-02 run). The gate stayed unknown, no press was ever allowed, and the
+ * trial burned its whole budget. The fix is the witness the recording actually offers: the gate is the
+ * ring **present in almost every frame** (219 of 238) at the same radius, while the V-ring is present
+ * in less than half and at a different radius each time.
+ *
+ * ## Why the speed is fitted across loops (2026-12-02)
+ *
+ * A sweep is ~280 ms long and the sampler runs at ~12.5 Hz: a sweep yields one or two readings, so a
+ * per-sweep least-squares fit (three samples) can never run. The ring is a periodic sawtooth, so its
+ * samples pool across loops: for each candidate period and phase, fit `r = R_max - v*tau` to the
+ * readings and keep the period whose fit explains them best. That is the number the press needs.
  *
  * ## The press
  *
- * The tap is judged at `t + L`, so the radius the game sees is the radius *L later*: the carry is
- * `s·L` px, the chest QTE's carry in polar coordinates. The press is armed when the ring's predicted
- * radius reaches the gate band's midpoint, which is where both margins are widest. If the band is
- * empty — a gate smaller than the ring's smallest — the trial is impossible at that heart and the
- * caller closes the prompt instead of spending HP on a guess.
+ * The tap is judged at `t + L`, so the game sees the radius `L` later: the prediction is
+ * `R_max - v*(phase + L)`, and the press is armed when that predicted radius is inside the gate band
+ * `[R_min + w, R_F - w]`. A prediction that would cross the snap-back before the judgement is refused
+ * outright — the ring resets to its largest there and the tap would be a certain miss.
  *
  * ## What bounds it
  *
- * Three warm-up sweeps, because a speed needs a fit and a fit needs a sweep; a gate that never
- * appears; and a miss budget, because a miss spends HP and the game's own mercy (a slower V-ring) is
- * not this module's to gamble. Every refusal is a value, never a throw: the loop decides.
+ * Three warm-up sweeps, a gate that never appears, and a miss budget, because a miss spends HP and the
+ * game's own mercy (a slower V-ring) is not this module's to gamble. Every refusal is a value, never a
+ * throw: the loop decides.
  */
+
 /** One frame's rings, as `perception/revive-ring.ts` measures them. */
 export interface ReviveRingReading {
   readonly atMs: number;
@@ -42,12 +51,15 @@ export interface ReviveRingReading {
 /** What the tracker knows after a frame. `null` means "not measured yet", never zero. */
 export interface ReviveRingSnapshot {
   readonly atMs: number;
-  /** The fixed gate's radius, once a frame has shown one ring still and another moving. */
+  /** The fixed gate's radius, once one radius has been seen in most of the last frames. */
   readonly rF: number | null;
   /** The moving ring's radius on this frame; `null` when it is merged with the gate or absent. */
   readonly rV: number | null;
-  /** Scaling speed in px/s, positive while the ring shrinks; `null` before three samples fit. */
+  /** Scaling speed in px/s, positive while the ring shrinks; fitted across loops. */
   readonly s: number | null;
+  /** The sweep's period in ms, and how far into it this frame is. */
+  readonly periodMs: number | null;
+  readonly phaseMs: number | null;
   readonly rMin: number | null;
   readonly rMax: number | null;
   /** Completed sweeps: each snap back out ends one. Three is what a speed fit is given. */
@@ -57,36 +69,57 @@ export interface ReviveRingSnapshot {
 }
 
 export interface ReviveTrackerOptions {
-  /** Two peak radii closer than this, frame to frame, are the same ring. */
-  readonly matchPx: number;
-  /** Below this a matched ring is still; the gate is the still one. */
-  readonly stillPx: number;
-  /** Above this a matched ring is moving; the V-ring is the moving one. */
-  readonly movingPxPerS: number;
-  /** An outward jump at least this fast is a new sweep, not motion. */
-  readonly resetPxPerS: number;
+  /** Frames the gate must be present in, within `gatePx`, for the window to have seen it. */
+  readonly gateFrames: number;
+  /** Frames kept for the persistence vote. */
+  readonly gateWindow: number;
+  /** Two peaks closer than this are the same ring's radius, frame to frame. */
+  readonly gatePx: number;
+  /** The gate must be present in this fraction of the vote's frames. */
+  readonly gateShare: number;
+  /** A peak this far from the gate, at least, is the V-ring. */
+  readonly ringPx: number;
+  /** Readings kept for the period fit. */
+  readonly fitSamples: number;
+  /** Least period the fit tries, and greatest, in ms. */
+  readonly minPeriodMs: number;
+  readonly maxPeriodMs: number;
+  /** A fit worse than this is not a measurement. */
+  readonly minFit: number;
 }
 
 export const REVIVE_TRACKER_DEFAULTS: ReviveTrackerOptions = {
-  matchPx: 6, stillPx: 2, movingPxPerS: 40, resetPxPerS: 600,
+  // 16 frames ≈ 1.3 s at the engine's 12.5 Hz: long enough for the vote to be unambiguous (the gate
+  // is in 92 % of frames, the V-ring in 41 %), short enough that the gate is known inside the budget.
+  gateFrames: 8, gateWindow: 16, gatePx: 2, gateShare: 0.55, ringPx: 3,
+  fitSamples: 60, minPeriodMs: 150, maxPeriodMs: 2_000, minFit: 0.3,
 };
 
-interface Delta {
-  readonly peak: { readonly radius: number; readonly prominence: number };
-  readonly deltaR: number | null;
-  readonly speed: number | null;
+/** One sample of the V-ring's radius, on the frame's clock. */
+interface RingSample { readonly atMs: number; readonly r: number; }
+
+/** A sawtooth fit: r(tau) = rMax - speed*tau/1000 for tau in [0, periodMs). */
+interface SweepFit {
+  readonly periodMs: number;
+  readonly phaseMs: number;
+  readonly speed: number;
+  readonly rMax: number;
+  readonly rMin: number;
+  readonly rSquared: number;
 }
 
-/** The last `samples` sweeps' readings, plus the fit over the current one. */
 export class ReviveRingTracker {
   readonly #options: ReviveTrackerOptions;
+  #history: { atMs: number; peaks: ReviveRingReading['peaks'] }[] = [];
+  #samples: RingSample[] = [];
   #rF: number | null = null;
   #rV: number | null = null;
+  /** The last radius actually seen, kept across the frames the ring was not detected: a reset is
+   *  measured ring-to-ring, not frame-to-frame, so a sparse detection cannot hide one. */
+  #lastRing: number | null = null;
+  #fit: SweepFit | null = null;
+  #fitAtMs = -Infinity;
   #atMs = 0;
-  #last: { atMs: number; peaks: ReviveRingReading['peaks'] } | null = null;
-  #sweep: { atMs: number; r: number }[] = [];
-  #rMin: number | null = null;
-  #rMax: number | null = null;
   #loops = 0;
   #reset = false;
 
@@ -98,117 +131,140 @@ export class ReviveRingTracker {
   observe(reading: ReviveRingReading): ReviveRingSnapshot {
     this.#atMs = reading.atMs;
     this.#reset = false;
-    if (reading.peaks.length === 0) {
-      this.#rV = null;
-      this.#last = { atMs: reading.atMs, peaks: reading.peaks };
-      return this.snapshot();
-    }
-    const deltas = this.#deltas(reading);
-    if (this.#rF === null) this.#learnGate(deltas);
-    if (this.#rF !== null) this.#track(reading, deltas);
-    this.#last = { atMs: reading.atMs, peaks: reading.peaks };
+    this.#history.push({ atMs: reading.atMs, peaks: reading.peaks });
+    if (this.#history.length > this.#options.gateWindow) this.#history.shift();
+
+    if (this.#rF === null) this.#learnGate();
+    if (this.#rF !== null) this.#track(reading);
+    if (this.#samples.length >= 12 && reading.atMs - this.#fitAtMs >= 200) this.#fitSweep(reading.atMs);
     return this.snapshot();
   }
 
   snapshot(): ReviveRingSnapshot {
     return {
-      atMs: this.#atMs, rF: this.#rF, rV: this.#rV, s: this.#fitSpeed(),
-      rMin: this.#rMin, rMax: this.#rMax, loops: this.#loops, reset: this.#reset,
+      atMs: this.#atMs, rF: this.#rF, rV: this.#rV,
+      s: this.#fit === null ? null : this.#fit.speed,
+      periodMs: this.#fit === null ? null : this.#fit.periodMs,
+      phaseMs: this.#fit === null ? null : this.#phaseAt(this.#atMs),
+      rMin: this.#fit === null ? null : this.#fit.rMin,
+      rMax: this.#fit === null ? null : this.#fit.rMax,
+      loops: this.#loops, reset: this.#reset,
     };
   }
 
-  /** Each peak against the nearest peak of the previous frame, within `matchPx`. */
-  #deltas(reading: ReviveRingReading): Delta[] {
-    const previous = this.#last;
-    const dt = previous === null ? 0 : reading.atMs - previous.atMs;
-    return reading.peaks.map((peak) => {
-      if (previous === null) return { peak, deltaR: null, speed: null };
-      let nearest: number | null = null;
-      let best = this.#options.matchPx + 1;
-      for (const candidate of previous.peaks) {
-        const distance = Math.abs(candidate.radius - peak.radius);
-        if (distance <= this.#options.matchPx && distance < best) {
-          best = distance;
-          nearest = candidate.radius;
-        }
-      }
-      if (nearest === null) return { peak, deltaR: null, speed: null };
-      const deltaR = peak.radius - nearest;
-      return { peak, deltaR, speed: dt > 0 ? (deltaR / dt) * 1000 : null };
-    });
+  /** How far into the fitted loop `atMs` sits. */
+  #phaseAt(atMs: number): number | null {
+    if (this.#fit === null) return null;
+    const period = this.#fit.periodMs;
+    // The fit is anchored at the phase the fit itself chose; recover it from the sample set's origin.
+    return this.#phaseOf(atMs, period);
   }
+
+  /** The phase of `atMs` in the last fit's loop. */
+  #phaseOf(atMs: number, periodMs: number): number {
+    const anchor = this.#fitAnchorMs;
+    const phase = ((atMs - anchor) % periodMs + periodMs) % periodMs;
+    return phase;
+  }
+
+  #fitAnchorMs = 0;
 
   /**
-   * The gate is the ring that did not move while the other did — one frame is enough to name it, and
-   * a frame where both move (before the trial settles) simply does not teach it yet.
+   * The gate is the radius most of the recent frames carry at the same place. A vote over the window,
+   * not a motion test: the V-ring is elsewhere every frame, so it cannot win the vote.
    */
-  #learnGate(deltas: readonly Delta[]): void {
-    const matched = deltas.filter((delta) => delta.speed !== null);
-    const moving = matched.filter((delta) => Math.abs(delta.speed!) >= this.#options.movingPxPerS);
-    const still = matched.filter((delta) => Math.abs(delta.speed!) < this.#options.stillPx);
-    if (moving.length === 0 || still.length === 0) return;
-    // Two still rings would be ambiguous (the hand-glow is circular too); the drawn gate is the
-    // crisper of them, and the glow measured 38 against the gate's 113.
-    const gate = still.reduce((a, b) => (b.peak.prominence > a.peak.prominence ? b : a));
-    this.#rF = gate.peak.radius;
+  #learnGate(): void {
+    if (this.#history.length < this.#options.gateFrames) return;
+    const candidates = new Map<number, number>();
+    for (const frame of this.#history) {
+      for (const peak of frame.peaks) {
+        for (let radius = peak.radius - this.#options.gatePx; radius <= peak.radius + this.#options.gatePx; radius += 1) {
+          candidates.set(radius, (candidates.get(radius) ?? 0) + 1);
+        }
+      }
+    }
+    let bestRadius = -1;
+    let bestSupport = 0;
+    for (const [radius, support] of candidates) {
+      if (support > bestSupport) { bestSupport = support; bestRadius = radius; }
+    }
+    const needed = Math.max(this.#options.gateFrames, Math.ceil(this.#history.length * this.#options.gateShare));
+    if (bestSupport < needed) return;
+    // The median of the matched radii is the gate's own centre, not a bin edge.
+    const matched: number[] = [];
+    for (const frame of this.#history) {
+      for (const peak of frame.peaks) {
+        if (Math.abs(peak.radius - bestRadius) <= this.#options.gatePx) matched.push(peak.radius);
+      }
+    }
+    matched.sort((a, b) => a - b);
+    this.#rF = matched[Math.floor(matched.length / 2)]!;
   }
 
-  #track(reading: ReviveRingReading, deltas: readonly Delta[]): void {
-    const gateRadius = this.#rF!;
-    const others = reading.peaks.filter((peak) => Math.abs(peak.radius - gateRadius) > 3);
+  /** The V-ring is the peak farthest from the gate; its radius feeds the period fit. */
+  #track(reading: ReviveRingReading): void {
+    const gate = this.#rF!;
+    const others = reading.peaks.filter((peak) => Math.abs(peak.radius - gate) > this.#options.ringPx);
     if (others.length === 0) {
-      // One edge: the rings have crossed into each other, or the trial is not drawn yet.
       this.#rV = null;
       return;
     }
-    const speedOf = (peak: { radius: number }): number => {
-      const delta = deltas.find((d) => d.peak.radius === peak.radius);
-      return delta?.speed === null || delta?.speed === undefined ? 0 : Math.abs(delta.speed);
-    };
-    const moving = others.reduce((a, b) => (speedOf(b) > speedOf(a) ? b : a));
-    const previous = this.#rV;
-    const dt = this.#last === null ? 0 : reading.atMs - this.#last.atMs;
-    const outward = previous !== null && dt > 0 ? ((moving.radius - previous) / dt) * 1000 : 0;
-    const jumped = previous !== null && (Math.abs(moving.radius - previous) > this.#options.matchPx);
-    if (previous !== null && (outward >= this.#options.resetPxPerS || (jumped && moving.radius > previous))) {
-      // The ring snapped back out: the sweep that was being fitted is over.
+    const moving = others.reduce((a, b) => (Math.abs(b.radius - gate) > Math.abs(a.radius - gate) ? b : a));
+    if (this.#lastRing !== null && moving.radius - this.#lastRing > 60) {
+      // The snap back out: the ring jumped to its largest.
       this.#loops += 1;
       this.#reset = true;
-      this.#sweep = [];
-      this.#rV = moving.radius;
-      this.#note(moving.radius);
-      return;
     }
-    this.#sweep.push({ atMs: reading.atMs, r: moving.radius });
-    if (this.#sweep.length > 12) this.#sweep.shift();
+    this.#lastRing = moving.radius;
     this.#rV = moving.radius;
-    this.#note(moving.radius);
+    this.#samples.push({ atMs: reading.atMs, r: moving.radius });
+    if (this.#samples.length > this.#options.fitSamples) this.#samples.shift();
   }
 
-  #note(radius: number): void {
-    this.#rMin = this.#rMin === null ? radius : Math.min(this.#rMin, radius);
-    this.#rMax = this.#rMax === null ? radius : Math.max(this.#rMax, radius);
-  }
-
-  /** Least squares of radius against time over the current sweep; positive = shrinking. */
-  #fitSpeed(): number | null {
-    const samples = this.#sweep;
-    if (samples.length < 3) return null;
+  /**
+   * Fit the sawtooth across loops: for each candidate period and phase, least squares of the radius
+   * against the phase, and keep the best explanation. Cheap enough at ~12 Hz (the grid is ~9 k fits
+   * over at most 60 samples) and refitted four times a second, not every frame.
+   */
+  #fitSweep(atMs: number): void {
+    const samples = this.#samples;
     const n = samples.length;
-    let st = 0;
-    let sr = 0;
-    let stt = 0;
-    let str = 0;
-    for (const sample of samples) {
-      st += sample.atMs;
-      sr += sample.r;
-      stt += sample.atMs * sample.atMs;
-      str += sample.atMs * sample.r;
+    let best: SweepFit | null = null;
+    for (let period = this.#options.minPeriodMs; period <= this.#options.maxPeriodMs; period += 5) {
+      for (let k = 0; k < 24; k += 1) {
+        const anchor = (k / 24) * period;
+        let st = 0, sr = 0, stt = 0, str_ = 0, ssTot = 0;
+        for (const sample of samples) {
+          const tau = ((sample.atMs - anchor) % period + period) % period;
+          st += tau; sr += sample.r; stt += tau * tau; str_ += tau * sample.r;
+        }
+        const denominator = n * stt - st * st;
+        if (denominator === 0) continue;
+        const slope = (n * str_ - st * sr) / denominator;
+        if (slope >= 0) continue;
+        const intercept = (sr - slope * st) / n;
+        const mean = sr / n;
+        let residual = 0;
+        for (const sample of samples) {
+          const tau = ((sample.atMs - anchor) % period + period) % period;
+          const predicted = intercept + slope * tau;
+          residual += (sample.r - predicted) ** 2;
+          ssTot += (sample.r - mean) ** 2;
+        }
+        if (ssTot === 0) continue;
+        const rSquared = 1 - residual / ssTot;
+        if (rSquared < this.#options.minFit) continue;
+        if (best === null || rSquared > best.rSquared) {
+          best = {
+            periodMs: period, phaseMs: 0, speed: -slope * 1000,
+            rMax: intercept, rMin: intercept + slope * period, rSquared,
+          };
+          this.#fitAnchorMs = anchor;
+        }
+      }
     }
-    const denominator = n * stt - st * st;
-    if (denominator === 0) return null;
-    const slope = (n * str - st * sr) / denominator;
-    return -slope * 1000;
+    if (best !== null) this.#fit = best;
+    this.#fitAtMs = atMs;
   }
 }
 
@@ -250,13 +306,18 @@ export interface RevivePressBook {
 export const NEW_REVIVE_PRESS_BOOK: RevivePressBook = { presses: 0, misses: 0, lastAtMs: null };
 
 export type ReviveDecision =
-  | { readonly kind: 'wait'; readonly reason: 'no-gate' | 'no-speed' | 'warming-up' | 'outside-window' | 'cooldown' }
+  | {
+    readonly kind: 'wait';
+    readonly reason: 'no-gate' | 'no-speed' | 'warming-up' | 'outside-window' | 'cooldown'
+    | 'reset-before-judgement';
+  }
   | { readonly kind: 'press'; readonly targetRadius: number; readonly predictedRadius: number }
   | { readonly kind: 'close'; readonly reason: 'empty-window' | 'misses-spent' };
 
 /**
- * Press, wait or close. The target is the band's midpoint and the press is armed when the radius
- * arrives at it `L` early, so the judgement instant lands on the midpoint and both margins are equal.
+ * Press, wait or close. The prediction is where the ring will be when the tap is judged
+ * (`phase + L`); the press is armed when that radius is inside the gate band, and refused when the
+ * loop would snap back first — a tap judged after the reset is a certain miss.
  */
 export function chooseRevivePress(
   snapshot: ReviveRingSnapshot,
@@ -268,20 +329,27 @@ export function chooseRevivePress(
     return { kind: 'wait', reason: 'cooldown' };
   }
   if (snapshot.rF === null) return { kind: 'wait', reason: 'no-gate' };
-  if (snapshot.rMin === null || snapshot.s === null) return { kind: 'wait', reason: 'no-speed' };
-  // Three sweeps first: `rMin` is only the ring's bottom once a sweep has finished below the gate,
-  // and judging the window before that would read the first sweep's start as the ring's minimum.
+  if (
+    snapshot.rMin === null || snapshot.s === null
+    || snapshot.periodMs === null || snapshot.phaseMs === null || snapshot.rMax === null
+  ) {
+    return { kind: 'wait', reason: 'no-speed' };
+  }
+  // Three sweeps first: the fit is the number the press is built on.
   if (snapshot.loops < options.warmupLoops) return { kind: 'wait', reason: 'warming-up' };
+
   const target = (snapshot.rF + snapshot.rMin) / 2;
-  const windowHalf = (snapshot.rF - snapshot.rMin) / 2 - options.strokeHalfWidth;
-  if (windowHalf <= 0) return { kind: 'close', reason: 'empty-window' };
-  if (snapshot.rV === null) return { kind: 'wait', reason: 'outside-window' };
-  const carry = (snapshot.s * options.latencyMs) / 1000;
-  const inside = snapshot.rV <= target + carry;
-  const notPast = snapshot.rV - carry >= snapshot.rMin + options.strokeHalfWidth;
-  if (inside && notPast) {
-    return { kind: 'press', targetRadius: target, predictedRadius: snapshot.rV - carry };
+  const bandTop = snapshot.rF - options.strokeHalfWidth;
+  const bandBottom = snapshot.rMin + options.strokeHalfWidth;
+  if (bandTop <= bandBottom) return { kind: 'close', reason: 'empty-window' };
+
+  // A press whose judgement falls past the snap-back lands on the ring at its largest: certain miss.
+  const judgedAtMs = snapshot.phaseMs + options.latencyMs;
+  if (judgedAtMs >= snapshot.periodMs) return { kind: 'wait', reason: 'reset-before-judgement' };
+
+  const predicted = snapshot.rMax - (snapshot.s * judgedAtMs) / 1000;
+  if (predicted >= bandBottom && predicted <= bandTop) {
+    return { kind: 'press', targetRadius: target, predictedRadius: predicted };
   }
   return { kind: 'wait', reason: 'outside-window' };
 }
-

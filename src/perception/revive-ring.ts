@@ -37,7 +37,7 @@ export interface ReviveRingFacts {
 
 /** The radii a revive trial can draw in: below this is the fallen member, above is the HUD. */
 export const REVIVE_RADIUS_MIN = 40;
-export const REVIVE_RADIUS_MAX = 260;
+export const REVIVE_RADIUS_MAX = 320;
 /** Angles per circle: 2° steps resolve a 1 px radius change at 260 px (4.5 px of arc). */
 const ANGLES = 180;
 /** The annulus offset the background is read at — the width of the ring's own stroke, near enough. */

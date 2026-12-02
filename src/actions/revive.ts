@@ -177,7 +177,12 @@ export interface ReviveQteResult {
   readonly firstPressAtMs: number | null;
 }
 
-const DEFAULT_BUDGET_MS = 15_000;
+/**
+ * Whole-call cap. The rings appear ~1.7 s after the engage tap, the gate is known ~0.8 s later, and
+ * the loop is ~280 ms, so 8 s leaves several press opportunities inside the game's 1 s tap interval
+ * while still ending a hopeless trial long before the 20 s the 2026-12-02 run spent learning "no
+ * gate". */
+const DEFAULT_BUDGET_MS = 8_000;
 const DEFAULT_VERIFY_MS = 800;
 /** Empty frames that end the trial: one is a frame mid-animation, two is the trial gone. */
 const EMPTY_FRAMES = 2;
@@ -258,19 +263,23 @@ export async function reviveQte(env: ReviveQteEnv): Promise<ReviveQteResult> {
     say(
       'revive QTE: frame atMs=' + reading.atMs + ' peaks=' + peaksText(reading.peaks)
       + ' rF=' + f1(snapshot.rF) + ' rV=' + f1(snapshot.rV) + ' s=' + f1(snapshot.s)
+      + ' period=' + (snapshot.periodMs === null ? '-' : snapshot.periodMs)
+      + ' phase=' + f1(snapshot.phaseMs)
       + ' loops=' + snapshot.loops + ' empty=' + emptyRun,
     );
     // Only after one sweep has finished: before that `rMin` is the ring's *start*, and the window it
     // would print is negative by the whole diameter. The model's real window is a completed sweep's.
     if (
-      snapshot.loops >= 1 && snapshot.rF !== null && snapshot.rMin !== null && snapshot.s !== null
-      && snapshot.loops !== gateLoops
+      snapshot.rF !== null && snapshot.rMin !== null && snapshot.rMax !== null
+      && snapshot.s !== null && snapshot.periodMs !== null && snapshot.loops !== gateLoops
     ) {
       gateLoops = snapshot.loops;
       const windowPx = snapshot.rF - snapshot.rMin - 2 * options.strokeHalfWidth;
       say(
         'revive QTE: gate rF=' + f1(snapshot.rF) + ' rMin=' + f1(snapshot.rMin)
-        + ' s=' + f1(snapshot.s) + 'px/s window=' + f1(windowPx) + 'px'
+        + ' rMax=' + f1(snapshot.rMax)
+        + ' s=' + f1(snapshot.s) + 'px/s period=' + snapshot.periodMs + 'ms'
+        + ' window=' + f1(windowPx) + 'px'
         + ' windowMs=' + (snapshot.s > 0 ? Math.round((windowPx / snapshot.s) * 1000) : '-')
         + ' target=' + f1((snapshot.rF + snapshot.rMin) / 2)
         + ' carry=' + f1((snapshot.s * options.latencyMs) / 1000) + 'px',

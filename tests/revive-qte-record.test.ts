@@ -7,7 +7,8 @@ import type { ReviveRecordEvent } from '../src/actions/revive.ts';
 import type { ReviveRingSnapshot } from '../src/policy/revive-qte.ts';
 
 const snapshot: ReviveRingSnapshot = {
-  atMs: 10, rF: 214, rV: 300, s: 200, rMin: 40, rMax: 300, loops: 0, reset: false,
+  atMs: 10, rF: 214, rV: 300, s: 200, rMin: 40, rMax: 300,
+  periodMs: 280, phaseMs: 0, loops: 0, reset: false,
 };
 
 describe('the revive QTE recorder', () => {

@@ -122,7 +122,11 @@ describe('playing one revive trial', () => {
     expect(gate!).toMatch(/carry=1[12]\.[0-9]px/);
     const pressed = lines.find((line) => line.startsWith('revive QTE: pressed'));
     expect(pressed).toBeDefined();
-    expect(pressed!).toContain('target=65.0');
+    // target = (gate + ring bottom)/2; the bottom is the fit's extrapolation, so near 65 rather than
+    // exactly 65: (90 + ~35)/2.
+    const target = Number(/target=([0-9.]+)/.exec(pressed!)![1]);
+    expect(target).toBeGreaterThan(58);
+    expect(target).toBeLessThan(68);
     expect(pressed!).toContain('latencyMs=64');
     expect(pressed!).toContain('gapMs=');
     expect(lines[lines.length - 1]).toContain('revive QTE: end reason=resolved');
@@ -134,6 +138,9 @@ describe('playing one revive trial', () => {
       sampler: tape(series({ rF: 90, rStart: 300, rEnd: 40, s: 200, sweeps: 9 }), 4),
       actuator,
       verifyMs: 300,
+      // Two presses need two sweeps past the warm-up and a cooldown between them; the default 6 s
+      // budget is for the live loop (~280 ms) and would end this 1.3 s-sweep synthetic early.
+      budgetMs: 20_000,
     });
     expect(taps.length).toBe(2);
     expect(result.ok).toBe(false);

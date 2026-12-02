@@ -226,3 +226,37 @@ in `world.log` with the run's timestamp:
 | `end` | the reason, presses, misses, sweeps, elapsed, the engage and first-press clocks |
 
 Nothing in these lines is inferred: each number is the value the decision itself used.
+
+## 12. 2026-12-02 — the first live trial, and the rule it falsified
+
+One death, 238 frames at 12.5 Hz (`.tmp/runs/2026-12-02-soak-100/seg-01`, fixture
+`testdata/revive-2026-12-02-trial/`), and **zero presses**: the trial burned its budget and the run
+stopped, because `#learnGate` never named the gate.
+
+What the recording measures:
+
+- the **gate** is the ring at **68–70 px**, present in **219 of 238 frames (92 %)**;
+- the **V-ring** sweeps **259 → 42 px**, detected in **97 of 238 frames (41 %)** — a ~3.5-frame stride
+  between detections, ~30 px of travel per sampled frame;
+- a sawtooth fit over all samples prefers a **280 ms** loop (R² 0.66 against 0.03–0.06 for every other
+  candidate), **~820–950 px/s**, `R_max ≈ 266`, `R_min ≈ 36` → the gate band is open ~30 ms a loop;
+- the "214 px judgment ring" of §2.1 is the **V-ring near its top**, not the gate.
+
+Why it never pressed: the motion rule needed a peak matched within `matchPx = 6` that was moving. With
+the ring moving ~30 px per frame and often undetected, **0 of 237 frame pairs** carried one — the
+still peak matched 169 times, the moving one never. `rF` stayed `null`, the decision stayed
+`wait(no-gate)`, and the trial timed out.
+
+The rules that replace it (2026-12-02):
+
+| what | now |
+| --- | --- |
+| the gate | **persistence**: the radius in ≥55 % of the last 16 frames (the gate is in 92 %, the V-ring in 41 %) |
+| the speed and period | a **sawtooth fit across loops**, period grid 150–2000 ms, least squares of radius against phase |
+| the press | predicted radius at `phase + L` inside `[R_min + w, R_F − w]`; refused when the snap-back lands before the judgement |
+| the profile band | 320 px, so the ring's top is measured instead of clipped at 260 |
+| the budget | 8 s (the rings appear ~1.7 s after the engage tap; 20 s was 20 s of blocked tick) |
+
+Replayed through the fixture the tracker now learns `rF = 69` at +2.5 s, fits `s ≈ 821 px/s`,
+`period = 280 ms`, `R_min = 36`, `R_max = 266`, and the press rule fires on 26 of the 238 frames (the
+game's 1 s tap interval is the real limiter, not the rule).

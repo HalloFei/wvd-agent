@@ -24,10 +24,6 @@ function series(o: { rF: number; rStart: number; rEnd: number; s: number; sweeps
   return frames;
 }
 
-const snap = (o: Partial<ReviveRingSnapshot> = {}): ReviveRingSnapshot => ({
-  atMs: 10_000, rF: 90, rV: 80, s: 200, rMin: 40, rMax: 300, loops: 3, reset: false, ...o,
-});
-
 describe('reading a revive trial', () => {
   it('tells the fixed gate from the moving ring and fits the speed over three sweeps', () => {
     const tracker = new ReviveRingTracker();
@@ -51,21 +47,38 @@ describe('reading a revive trial', () => {
 });
 
 describe('when to press', () => {
-  it('presses once the predicted radius is inside the gate, ahead by the latency carry', () => {
-    // target 65, carry 200 px/s * 64 ms = 12.8 -> press at or below 77.8 px
-    expect(chooseRevivePress(snap({ rV: 80 }), NEW_REVIVE_PRESS_BOOK).kind).toBe('wait');
-    const press = chooseRevivePress(snap({ rV: 76 }), NEW_REVIVE_PRESS_BOOK);
+  const snap = (o: Partial<ReviveRingSnapshot> = {}): ReviveRingSnapshot => (({
+    // The live trial's shape: gate 69, ring 269 -> 4 px at 950 px/s over one 280 ms loop.
+    atMs: 10_000, rF: 69, rV: 120, s: 950, rMin: 4, rMax: 269,
+    periodMs: 280, phaseMs: 200, loops: 3, reset: false, ...o,
+  }) as ReviveRingSnapshot);
+
+  it('presses when the ring is predicted to be inside the gate at the judgement instant', () => {
+    // phase 200 + latency 64 = 264 ms into the loop, still before the 280 ms snap:
+    // r = 269 - 950 * 0.264 = 18.2 px, inside the band [8, 65].
+    const press = chooseRevivePress(snap(), NEW_REVIVE_PRESS_BOOK);
     expect(press.kind).toBe('press');
-    expect(press.kind === 'press' ? press.targetRadius : 0).toBe(65);
+    expect(press.kind === 'press' ? Math.round(press.predictedRadius) : 0).toBe(18);
+  });
+
+  it('waits while the prediction is still above the gate', () => {
+    // phase 150 + 64 = 214 ms -> r = 269 - 950 * 0.214 = 65.7 px, outside [8, 65].
+    expect(chooseRevivePress(snap({ phaseMs: 150 }), NEW_REVIVE_PRESS_BOOK).kind).toBe('wait');
+  });
+
+  it('refuses a press whose judgement would land after the snap back out', () => {
+    // phase 240 + 64 = 304 ms > the 280 ms loop: the ring resets first, so the tap is a certain miss.
+    expect(chooseRevivePress(snap({ phaseMs: 240 }), NEW_REVIVE_PRESS_BOOK))
+      .toEqual({ kind: 'wait', reason: 'reset-before-judgement' });
   });
 
   it('waits out the warm-up sweeps', () => {
-    const decision = chooseRevivePress(snap({ loops: 1 }), NEW_REVIVE_PRESS_BOOK);
-    expect(decision).toEqual({ kind: 'wait', reason: 'warming-up' });
+    expect(chooseRevivePress(snap({ loops: 1 }), NEW_REVIVE_PRESS_BOOK))
+      .toEqual({ kind: 'wait', reason: 'warming-up' });
   });
 
   it('closes a gate too small to hold the ring', () => {
-    expect(chooseRevivePress(snap({ rF: 44, rMin: 40 }), NEW_REVIVE_PRESS_BOOK))
+    expect(chooseRevivePress(snap({ rF: 12, rMin: 4 }), NEW_REVIVE_PRESS_BOOK))
       .toEqual({ kind: 'close', reason: 'empty-window' });
   });
 
@@ -75,10 +88,9 @@ describe('when to press', () => {
   });
 
   it('refuses a tap inside the game’s own interval between accepted taps', () => {
-    // Operator, 2026-12-01: taps less than ~1 s apart are ignored by the game — only the first counts.
     const inside = { presses: 1, misses: 0, lastAtMs: 10_000 - 500 };
-    expect(chooseRevivePress(snap({ rV: 76 }), inside)).toEqual({ kind: 'wait', reason: 'cooldown' });
+    expect(chooseRevivePress(snap(), inside)).toEqual({ kind: 'wait', reason: 'cooldown' });
     const ready = { presses: 1, misses: 0, lastAtMs: 10_000 - 1_000 };
-    expect(chooseRevivePress(snap({ rV: 76 }), ready).kind).toBe('press');
+    expect(chooseRevivePress(snap(), ready).kind).toBe('press');
   });
 });
